@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24.22.2
+          node-version-file: '.node-version'
           cache: npm
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -36,9 +36,10 @@ jobs:
         run: python3 scripts/check_repository_hygiene.py
       - name: Install pinned npm toolchain
         run: npm install --global npm@12.2.2 --no-audit --no-fund
-      - name: Verify pinned Node/npm toolchain
+      - name: Test pinned Node/npm toolchain
         run: |
-          test "$(node --version)" = "v24.22.2"
+          test "$(node --version)" = "v$(cat "$GITHUB_WORKSPACE/.node-version")"
+          test "$(node -p 'require(process.env.GITHUB_WORKSPACE + "/package.json").engines.node')" = "$(cat "$GITHUB_WORKSPACE/.node-version")"
           test "$(npm --version)" = "12.2.2"
       - run: npm ci
       - name: Reject legacy envBootstrap imports
