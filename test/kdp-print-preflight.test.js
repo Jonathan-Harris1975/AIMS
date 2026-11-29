@@ -69,8 +69,9 @@ test("print rollout provides three weekday title slots but never more than ten p
 });
 
 test("configured weekly print creation/submission cap accepts up to ten and rejects more", () => {
-  for (const value of [undefined, "", "12", "0", "101", "abc"]) {
-    assert.equal(parsePrintWeeklyLimit(value), 10);
+  assert.equal(parsePrintWeeklyLimit(undefined), 10);
+  for (const value of ["", " ", "12", "0", "101", "abc", "-1", "2.5", null, 2]) {
+    assert.throws(() => parsePrintWeeklyLimit(value), /Invalid KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT/);
   }
   assert.equal(parsePrintWeeklyLimit("2"), 2);
   assert.equal(parsePrintWeeklyLimit("10"), 10);
