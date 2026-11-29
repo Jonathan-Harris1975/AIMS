@@ -58,7 +58,7 @@ jobs:
             case "${SCHEDULE_EXPR}:${london_offset}" in
               "0 9 * * 6:+0100"|"0 10 * * 6:+0000")
                 phase="ci"; workflow="ci.yml" ;;
-              "0 21 1 * *:+0100"|"0 22 1 * *:+0000")
+              "17 21 1 * *:+0100"|"17 22 1 * *:+0000")
                 phase="dast"; workflow="dast.yml" ;;
               "30 17 * * 0:+0100"|"30 18 * * 0:+0000")
                 phase="council"; workflow="council.yml" ;;
