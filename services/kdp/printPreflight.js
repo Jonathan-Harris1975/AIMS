@@ -11,11 +11,13 @@ export const PRINT_DAILY_TARGET_TITLES = 3;
 export const PRINT_ROLLOUT_WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday"]);
 
 export function parsePrintWeeklyLimit(configuredLimit) {
+  if (configuredLimit === undefined) return PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT;
   const normalized = typeof configuredLimit === "string" ? configuredLimit.trim() : "";
-  if (!/^\d+$/.test(normalized)) return PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT;
-  const parsed = Number(normalized);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT
-    ? parsed : PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT;
+  const parsed = /^\d+$/.test(normalized) ? Number(normalized) : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT) {
+    throw new Error("Invalid KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT: expected an integer from 1 to 10");
+  }
+  return parsed;
 }
 
 export function buildPrintPreflight(books, {
