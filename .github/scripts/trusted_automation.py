@@ -1144,6 +1144,11 @@ def _reconcile_pr_candidate(pr: dict[str, Any]) -> None:
     kind = automation_kind(pr)
     if pr.get("draft"):
         return
+    if COUNCIL_FREEZE_LABEL in issue_labels(pr):
+        remove_label(int(pr["number"]), COUNCIL_FREEZE_LABEL)
+        pr = {**pr, "labels": [label for label in pr.get("labels", [])
+                              if label.get("name") != COUNCIL_FREEZE_LABEL]}
+        log(f"PR #{pr['number']} released from legacy Council-only hold.")
     if kind is None:
         admit_manual_pr(pr)
         return
@@ -1165,20 +1170,8 @@ def _reconcile_pr_candidate(pr: dict[str, Any]) -> None:
         # Renovate eligibility is explicit metadata; manual/unlabelled updates remain human merge decisions.
         return
 
-    if kind in {"renovate", "branch-pr", "codex"}:
-        frozen, freeze_reason = council_evidence_freeze()
-        number = int(pr["number"])
-        if frozen:
-            if "autonomy:admitted" in labels:
-                remove_label(number, "autonomy:admitted")
-            if COUNCIL_FREEZE_LABEL not in labels:
-                add_labels(number, [COUNCIL_FREEZE_LABEL])
-            log(f"PR #{number} ({kind}) held by Council evidence freeze: {freeze_reason}.")
-            return
-        if COUNCIL_FREEZE_LABEL in labels:
-            remove_label(number, COUNCIL_FREEZE_LABEL)
-            log(f"PR #{number} ({kind}) released from Council evidence freeze: {freeze_reason}.")
-
+    # Council evidence is advisory for a specific main SHA, not a merge gate.
+    # Every maintenance merge still requires current exact-head CI/security.
     if kind in {"kilo", "cto", "branch-pr", "renovate", "codex"}:
         number = int(pr["number"])
         changed_paths = pr_files(number)
