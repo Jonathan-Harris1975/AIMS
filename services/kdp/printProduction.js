@@ -309,6 +309,9 @@ export async function runPrintProduction({
   let writeAttempted = false;
   try {
     if (lease.lease.backend !== "r2") throw new Error("Remote R2 lease is mandatory for live print publication.");
+    failureStage = "print_quota_configuration";
+    const weekLimit = parsePrintWeeklyLimit(process.env.KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT);
+    failureStage = "durable_state_preflight";
     await ensureTables();
     failureStage = "signed_in_bookshelf_scan";
     const shelf = await inspectPrintBookshelfWithRetry(inspectBookshelf); // Verified read-only retry.
@@ -336,7 +339,6 @@ export async function runPrintProduction({
       }
     }
     const interruptedReconciliation = await reconcileInterrupted(books, shelf, { now });
-    const weekLimit = parsePrintWeeklyLimit(process.env.KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT);
     const capacity = getPrintRolloutCapacity({ observedAt: now().toISOString(), weeklyLimit: weekLimit });
     failureStage = "quota_and_listing_reconciliation";
     const quotaUsageBefore = await getPrintQuotaUsage(utcPrintWeek(now()));
