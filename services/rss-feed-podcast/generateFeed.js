@@ -212,6 +212,16 @@ export function podseoEnclosureUrl(podcastUrl) {
   return `${PODSEO_HOPR_PREFIX}${original}`;
 }
 
+// Canonical weekly sessions are released at 14:00 London time (GMT/BST).
+export function podcastReleaseAt(sessionId) {
+  const match = /^TT-(\d{4}-\d{2}-\d{2})$/.exec(String(sessionId || ""));
+  if (!match) return null;
+  const utc = new Date(match[1] + "T14:00:00Z");
+  if (!Number.isFinite(utc.getTime()) || utc.toISOString().slice(0, 10) !== match[1] || utc.getUTCDay() !== 5) return null;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", hourCycle: "h23" }).format(utc));
+  return new Date(utc.getTime() - (hour - 14) * 3600000);
+}
+
 export function mapMetaToEpisode(meta, channelDiscovery = {}) {
   const sessionId = meta.sessionId || meta.session?.sessionId || null;
   const {
@@ -254,9 +264,11 @@ export function mapMetaToEpisode(meta, channelDiscovery = {}) {
     return null;
   }
 
+  const releaseAt = podcastReleaseAt(sessionId);
+  if (releaseAt && Date.now() < releaseAt.getTime()) return null;
   const guid = sessionId;
   const pubDateStr = pubDate
-    ? new Date(pubDate).toUTCString()
+    ? new Date(Math.max(new Date(pubDate).getTime(), releaseAt?.getTime() || 0)).toUTCString()
     : updatedAt
     ? new Date(updatedAt).toUTCString()
     : new Date().toUTCString();
