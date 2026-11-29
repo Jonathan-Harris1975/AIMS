@@ -25,6 +25,12 @@ import { info, warn } from "../../logger.js";
 const router = express.Router();
 let podcastGrowthSnapshotInFlight = null;
 
+// Weekly podcast releases poll until the scheduled 14:00 London RSS release,
+// so the async job window must outlive the generic six-hour operation timeout.
+// Keep this named (not an inline magic number) so the podcast wait contract is
+// greppable and can be tuned independently of the default async job timeout.
+const PODCAST_RELEASE_TIMEOUT_MS = 32_400_000;
+
 // Suite bearer authentication is applied by routes/index.js before this router.
 router.get("/spend/openrouter/daily", async (req, res) => {
   res.set("Cache-Control", "no-store");
@@ -598,7 +604,7 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
         statusUrl,
         token,
         pollIntervalMs: Math.max(1_000, Number(process.env.AIMS_OPERATION_ASYNC_POLL_INTERVAL_MS || 15_000)),
-        timeoutMs: Math.max(60_000, Number(process.env.AIMS_OPERATION_ASYNC_JOB_TIMEOUT_MS || 21_600_000), name === "podcast" ? 32_400_000 : 0),
+        timeoutMs: Math.max(60_000, Number(process.env.AIMS_OPERATION_ASYNC_JOB_TIMEOUT_MS || 21_600_000), name === "podcast" ? PODCAST_RELEASE_TIMEOUT_MS : 0),
         requestTimeoutMs: Math.max(5_000, Number(process.env.AIMS_OPERATION_ASYNC_REQUEST_TIMEOUT_MS || 60_000)),
         maxConsecutiveErrors: Math.max(1, Number(process.env.AIMS_OPERATION_ASYNC_MAX_POLL_ERRORS || 8)),
         notFoundGraceMs: Math.max(0, Number(process.env.AIMS_OPERATION_ASYNC_NOT_FOUND_GRACE_MS || 120_000)),
