@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **551**
-- Present in curated templates: **416**
+- Runtime variables referenced in production code: **550**
+- Present in curated templates: **415**
 - Not present in curated templates: **135**
 
 | Variable | Curated template | Production references |
@@ -33,7 +33,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AI_SUITE_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>server.js:200<br>server.js:201<br>services/shared/middleware/suiteAuth.js:60 |
 | `AI_SUITE_AUDIT_CALLBACK_TOKEN` | Yes | audits/utils/callbackAuth.js:9<br>audits/utils/orchestrator.js:147<br>services/shared/middleware/suiteAuth.js:64 |
 | `AI_TIMEOUT` | Yes | services/artwork/createPodcastArtwork.js:14<br>services/artwork/createQuizArtwork.js:11<br>services/blotato/utils/newsShortsService.js:1369<br>services/script/utils/getSponsor.js:38<br>services/tts/utils/mergeProcessor.js:26 |
-| `AI_USAGE_LOG_ENABLED` | Yes | services/shared/utils/ai-service.js:269 |
+| `AI_USAGE_LOG_ENABLED` | Yes | services/shared/utils/ai-service.js:267 |
 | `ALLOW_EPHEMERAL_STATE` | Yes | scripts/performanceGate.js:10<br>scripts/startupCheck.js:40<br>server.js:186<br>services/outreach/services/batchService.js:47<br>services/shared/utils/stateFile.js:76 |
 | `API_HUNTER_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:27 |
 | `API_KEY_PODCAST_INDEX` | Yes | services/shared/utils/podcastIndexClient.js:31 |
@@ -326,11 +326,10 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `OPENROUTER_DATA_COLLECTION` | No | services/shared/utils/ai-service.js:214 |
 | `OPENROUTER_ENABLE_FALLBACKS` | Yes | services/shared/utils/ai-service.js:200 |
 | `OPENROUTER_MODEL_MIGRATION_ENABLED` | Yes | ai-config.js:27 |
-| `OPENROUTER_OUTREACH_ARTICLE_FLEX_ENABLED` | Yes | services/shared/utils/ai-service.js:246 |
 | `OPENROUTER_PROVIDER_IGNORE` | No | services/shared/utils/ai-service.js:197 |
 | `OPENROUTER_PROVIDER_ONLY` | No | services/shared/utils/ai-service.js:194 |
 | `OPENROUTER_PROVIDER_ORDER` | No | services/shared/utils/ai-service.js:191 |
-| `OPENROUTER_REASONING_EFFORT` | No | services/shared/utils/ai-service.js:260 |
+| `OPENROUTER_REASONING_EFFORT` | No | services/shared/utils/ai-service.js:258 |
 | `OPENROUTER_REQUIRE_PARAMETERS` | No | services/shared/utils/ai-service.js:203 |
 | `OPENROUTER_REQUIRE_PARAMETERS_FOR_JSON` | Yes | services/shared/utils/ai-service.js:204 |
 | `OPENROUTER_SCHEDULED_FLEX_ENABLED` | Yes | services/shared/utils/ai-service.js:240 |

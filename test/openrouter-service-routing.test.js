@@ -628,7 +628,6 @@ test("Flex covers all approved background workloads only on verified models", as
     assert.equal(getServiceTier("newsletterCompose", "openai/gpt-6.1-terra"), "flex");
     assert.equal(getServiceTier("scriptMainSynthesis", "openai/gpt-6.1-sol"), "flex");
     const routes = [
-      "commsHubOutreachPitch", "commsHubOutreachReply", "commsHubOutreachArticle", "commsHubOutreachArticleReview",
       "onBrandAudit", "auditForensic", "auditEvidenceReview", "auditFinalReport",
       "kdpResearchDraft", "kdpResearchCritic", "kdpResearchPaidFallback",
     ];
@@ -641,6 +640,11 @@ test("Flex covers all approved background workloads only on verified models", as
     assert.equal(getServiceTier("auditFinalReport", "google/gemini-2.5-flash-lite"), "flex");
     assert.equal(getServiceTier("auditForensic", "google/gemini-3.5-flash-lite-20260721"), "flex");
     assert.equal(getServiceTier("commsHubDraftComplex", "openai/gpt-6.1-terra"), "default");
+    assert.equal(getServiceTier("newsletterCompose", "openai/gpt-6-luna"), "flex");
+    for (const route of ["commsHubOutreachPitch", "commsHubOutreachReply", "commsHubOutreachArticle", "commsHubOutreachArticleReview"]) {
+      assert.equal(getServiceTier(route, "openai/gpt-6-luna"), "default");
+      assert.equal(getServiceTier(route, "openai/gpt-6.1-terra"), "default");
+    }
     process.env.OPENROUTER_SCHEDULED_FLEX_ENABLED = "false";
     assert.equal(getServiceTier("auditForensic", "openai/gpt-6.1-terra"), "default");
   } finally { restoreEnv(previous); }
