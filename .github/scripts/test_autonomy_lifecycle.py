@@ -483,6 +483,22 @@ class ManagedBranchOwnershipTests(unittest.TestCase):
         admit.assert_called_once_with(22, self.sha)
         approve.assert_not_called()
 
+    def test_legacy_council_hold_cannot_block_green_routine_maintenance(self):
+        candidate = copy.deepcopy(self.pr)
+        candidate["labels"].append({"name": automation.COUNCIL_FREEZE_LABEL})
+        with (
+            patch.object(automation, "council_evidence_freeze", return_value=(True, "advisory pending")) as council,
+            patch.object(automation, "remove_label") as remove,
+            patch.object(automation, "pr_files", return_value=["services/example.js"]),
+            patch.object(automation, "all_required_checks_green", return_value=(True, "green")),
+            patch.object(automation, "current_head_unchanged", return_value=self.pr),
+            patch.object(automation, "admit_to_github_native_auto_merge") as admit,
+        ):
+            automation.reconcile_pr(candidate)
+        council.assert_not_called()
+        remove.assert_any_call(22, automation.COUNCIL_FREEZE_LABEL)
+        admit.assert_called_once_with(22, self.sha)
+
     def test_managed_branch_pr_touching_protected_controls_gets_human_hold(self):
         risk_label = self.enterContext(patch.object(automation, "add_labels"))
         self.enterContext(patch.object(automation, "comment"))
