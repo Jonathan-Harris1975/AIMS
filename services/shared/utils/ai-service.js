@@ -225,7 +225,7 @@ function getOpenRouterProviderOptions({ response_format, routeKey } = {}) {
 // Flex is a route-specific opt-in, never a global model-family assumption.
 // OpenRouter explicitly lists Flex for each of these configured models.
 const FLEX_MODELS = new Set([
-  "openai/gpt-5.6-luna", "openai/gpt-5.6-sol", "openai/gpt-6.1-terra", "openai/gpt-6.1-sol",
+  "openai/gpt-6-luna", "openai/gpt-5.6-luna", "openai/gpt-5.6-sol", "openai/gpt-6.1-terra", "openai/gpt-6.1-sol",
   "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite-20260721", "google/gemini-3.5-flash-lite",
 ]);
 const FLEX_ROUTES = new Set([
@@ -238,13 +238,11 @@ const FLEX_ROUTES = new Set([
 export function getServiceTier(routeKey, model) {
   const value = String(process.env.OPENROUTER_SERVICE_TIER || "").trim().toLowerCase();
   const enabled = String(process.env.OPENROUTER_SCHEDULED_FLEX_ENABLED || "").toLowerCase() === "true";
-  // Outreach, audit and KDP are explicitly approved for asynchronous Flex.
-  // Interactive Comms Hub remains outside this policy, as do unsupported models.
-  const background = /^(commsHubOutreach|audit|kdp)/i.test(String(routeKey || "")) ||
-    ["onBrandAudit", "artworkVisualQa", "blotatoVisualQa"].includes(routeKey);
-  const outreachLegacy = routeKey === "commsHubOutreachArticle" &&
-    String(process.env.OPENROUTER_OUTREACH_ARTICLE_FLEX_ENABLED || "").toLowerCase() === "true";
-  if ((enabled || value === "flex" || outreachLegacy) && (FLEX_ROUTES.has(routeKey) || background) && FLEX_MODELS.has(model)) return "flex";
+  // Comms Hub must never request Flex, including outreach.
+  if (/^commsHub/i.test(String(routeKey || ""))) return "default";
+  const background = /^(audit|kdp)/i.test(String(routeKey || "")) ||
+    ["onBrandAudit", "artworkVisualQa", "blotatoVisualQa", "blotatoAudioQa"].includes(routeKey);
+  if ((enabled || value === "flex") && (FLEX_ROUTES.has(routeKey) || background) && FLEX_MODELS.has(model)) return "flex";
   if (value === "flex") return "default";
   if (["auto", "default", "priority"].includes(value)) return value;
   return undefined;
