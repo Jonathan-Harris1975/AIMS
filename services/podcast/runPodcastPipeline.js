@@ -3,6 +3,8 @@ import { getScriptForPodcast } from "../script/index.js";
 import { processArtwork } from "../artwork/index.js";
 import { orchestrateTTS } from "../tts/index.js";
 import { runRssFeedCreator } from "../rss-feed-podcast/index.js";
+import { podcastReleaseAt } from "../rss-feed-podcast/generateFeed.js";
+import { setTimeout as sleep } from "node:timers/promises";
 import cleanupSession from "../shared/utils/cleanupSession.js";
 import finalCleanupSession from "../shared/utils/cleanupSessionFinal.js";
 import cleanupTempMemory from "../shared/utils/cleanupTempMemory.js";
@@ -191,6 +193,14 @@ export async function runPodcastPipeline(input = {}, maybeOptions = {}) {
     }
     log.info("🗣️ TTS pipeline complete", { sessionId });
 
+    pipelineStage = "rss-release-wait";
+    const releaseAt = podcastReleaseAt(sessionId);
+    if (releaseAt && Date.now() < releaseAt.getTime()) {
+      log.info("podcast.release.waiting", { sessionId, releaseAt: releaseAt.toISOString() });
+      while (Date.now() < releaseAt.getTime()) {
+        await sleep(Math.min(60_000, Math.max(0, releaseAt.getTime() - Date.now())));
+      }
+    }
     pipelineStage = "rss-publication";
     log.info("📡 Updating RSS feed…");
     let rss;
