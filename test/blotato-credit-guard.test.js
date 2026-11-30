@@ -133,7 +133,8 @@ test("durably linked legacy duplicates are removed even after job expiry and mul
     {id: "am:attempt-2", date: day, credits: 5, visualId: "two"},
     {id: "legacy:two", date: day, credits: 5}
   ]});
-  await reservePaidRender({reservationId: "pm:attempt-1", scheduleDate: day, expectedCredits: 5, dailyCap: 3, monthlyCap: 15, priorRenders: [{sessionId: "am", visualId: "two", date: day, expectedCredits: 5}]}, store);
+  await reservePaidRender({reservationId: "pm:attempt-1", scheduleDate: day, expectedCredits: 5, dailyCap: 3, monthlyCap: 15,
+    priorRenders: [{sessionId: "am", visualId: "two", date: day, expectedCredits: 5}]}, store);
   assert.deepEqual(store.snapshot().entries.map(e => e.id), ["am:attempt-1", "am:attempt-2", "pm:attempt-1"]);
 });
 test("expired job metadata is not needed to remove an exact durable duplicate", async () => {
