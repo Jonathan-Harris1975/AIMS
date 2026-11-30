@@ -62,14 +62,16 @@ function matchingReservation(entries, render) {
   const reservationId = String(render?.reservationId || "").trim();
   const sessionId = String(render?.sessionId || "").trim();
   const visualId = String(render?.visualId || "").trim();
-  const candidates = entries.filter((entry) => !entry.id.startsWith("legacy:")
-    && entry.date === render.date
-    && ((reservationId && entry.id === reservationId)
-      || (visualId && entry.visualId === visualId)
-      || (sessionId && entry.id.startsWith(`${sessionId}:attempt-`))));
-  // Multiple reservations for one session may indicate several paid render attempts.
-  // Never collapse them without a unique, durable match.
-  return candidates.length === 1 ? candidates[0] : null;
+  const eligible = entries.filter((entry) => !entry.id.startsWith("legacy:") && entry.date === render.date);
+  // Durable visual identity takes precedence over a session containing several attempts.
+  const exact = eligible.filter((entry) => visualId && entry.visualId === visualId);
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  if (reservationId) {
+    const reserved = eligible.filter((entry) => entry.id === reservationId && (!entry.visualId || entry.visualId === visualId));
+    return reserved.length === 1 ? reserved[0] : null;
+  }
+  const candidates = eligible.filter((entry) => sessionId && entry.id.startsWith(`${sessionId}:attempt-`));
+  return candidates.length === 1 && !candidates[0].visualId ? candidates[0] : null;
 }
 
 function capError(code, message, details) {
@@ -106,6 +108,8 @@ export async function reservePaidRender({
     // Do not silently refund any uncorrelated provider render.
     const entries = ledger.entries.filter((entry) => {
       if (!entry.id.startsWith("legacy:")) return true;
+      const linked = ledger.entries.filter((item) => !item.id.startsWith("legacy:") && item.date === entry.date && item.visualId && entry.id === `legacy:${item.visualId}`);
+      if (linked.length === 1) return false;
       const render = reconciledRenders.find((item) => entry.id === `legacy:${item.visualId}`);
       return !render || !matchingReservation(ledger.entries, render);
     });
