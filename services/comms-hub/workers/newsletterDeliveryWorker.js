@@ -6,10 +6,13 @@ export class NewsletterDeliveryWorker {
   async runOnce() {
     if (this.running || this.stopping) return { skipped: true, reason: this.stopping ? 'stopping' : 'already_running' };
     this.running = true;
-    try { return await this.context.newsletterDeliveryMonitor.run(); }
+    try {
+      await this.context.newsletterDeliveryMonitor.alertUnconfirmed(new Date());
+      return await this.context.newsletterDeliveryMonitor.run();
+    }
     catch (error) {
       await this.context.newsletterDeliveryMonitor.notify('monitor_unavailable', new Date().toISOString().slice(0, 10),
-        'Newsletter delivery monitoring is unavailable. Check worker health and Newsletter mailbox connectivity. Receipt cannot be verified.').catch(() => null);
+        'Optional newsletter bounce monitoring is unavailable. Check worker health and Newsletter mailbox connectivity. SMTP submission status is unaffected.').catch(() => null);
       throw error;
     } finally { this.running = false; }
   }

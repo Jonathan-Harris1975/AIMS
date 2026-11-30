@@ -82,8 +82,13 @@ test('requires exact Message-ID and recipient, preserves DSN evidence and dedupl
 
 test('delivery reports, relay reports and missing reports never claim inbox receipt', async t => {
   const f = fixture(); t.after(f.close);
-  for (let i = 0; i < 2; i++) await f.monitor.alertUnconfirmed(now);
-  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM comms_hub_notifications').get().n, 1);
+  for (let i = 0; i < 2; i++) assert.equal(await f.monitor.alertUnconfirmed(now), 0);
+  assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM comms_hub_notifications').get().n, 0);
+  await f.monitor.notify('unconfirmed', 'issue', 'Legacy missing receipt warning');
+  await f.monitor.notify('failed_5.7.1', 'issue', 'Actual bounce', 'critical');
+  await f.monitor.alertUnconfirmed(now);
+  assert.equal(f.db.prepare("SELECT status FROM comms_hub_notifications WHERE severity='warning'").get().status, 'dismissed');
+  assert.equal(f.db.prepare("SELECT status FROM comms_hub_notifications WHERE severity='critical'").get().status, 'unread');
   await f.monitor.recordReport(parseRawEmail(dsn({ action: 'relayed', status: '2.0.0' })), now);
   assert.equal(f.row().transport_status, 'smtp_accepted');
   await f.monitor.recordReport(parseRawEmail(dsn({ action: 'delivered', status: '2.0.0', reportId: 'delivered@one.com' })), now);

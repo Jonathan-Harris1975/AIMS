@@ -77,16 +77,12 @@ export class NewsletterDeliveryMonitor {
   }
 
   async alertUnconfirmed(now) {
-    const cutoff = new Date(now.getTime() - this.context.config.newsletterDeliveryUnconfirmedMs).toISOString();
-    const since = new Date(now.getTime() - 7 * 86400000).toISOString();
-    const rows = await this.context.d1.query(`SELECT issue_id,COUNT(*) AS count FROM newsletter_delivery_recipients
-      WHERE status='sent' AND attempted_at>=? AND attempted_at<=? AND transport_status IN ('unknown','smtp_accepted')
-      GROUP BY issue_id LIMIT 100`, [since, cutoff]);
-    for (const row of rows.results || []) {
-      await this.notify('unconfirmed', row.issue_id,
-        'This issue has SMTP submissions without a matched delivery report after the monitoring interval. Receipt remains unconfirmed; absence of a report is not proof of failure.');
-    }
-    return rows.results?.length || 0;
+    // SMTP acceptance is sufficient for submission success. Missing DSNs are normal.
+    // Retire only legacy missing-receipt warnings; preserve genuine bounce evidence.
+    await this.context.d1.query(`UPDATE comms_hub_notifications SET status='dismissed'
+      WHERE title='AI Edge delivery evidence' AND status IN ('unread','read')
+        AND CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json,'$.event') END='newsletter_unconfirmed'`);
+    return 0;
   }
 
   async run({ now = this.clock() } = {}) {
