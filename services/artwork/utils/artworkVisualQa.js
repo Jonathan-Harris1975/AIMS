@@ -169,6 +169,8 @@ identifiable person as the named individual or identity itself is an explicit ve
   return [
     "Audit this generated image. Judge the actual pixels, not the claimed prompt compliance.",
     "Check topical relevance, focal clarity, composition, brand fit, anatomy, object coherence and text behaviour.",
+    "Calibrate scores for publication readiness, not award-winning art. A clear, relevant, technically sound daily editorial image should score 80 or above even if its lighting, originality or composition is ordinary. Reserve scores below 40 for major observable failures. Do not penalise the same defect across multiple dimensions without independent evidence.",
+    "Judge relevance against the editorial subject and consequence, not literal compliance with every optional staging detail. A credible alternative depiction of the same idea is acceptable; unrelated imagery remains a failure.",
     ...modeRules,
     `Mode: ${mode}.`,
     `Creative brief: ${compact(creativePrompt, 3000)}`,
