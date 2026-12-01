@@ -300,20 +300,21 @@ test("OpenRouter artwork image providers resolve through shared ai-config", asyn
 
     assert.deepEqual(
       diagnostics.map((provider) => provider.providerId),
-      ["artworkPrimary", "artworkBackup"]
+      ["image", "artworkPrimary", "artworkBackup"]
     );
 
     const primary = diagnostics.find((provider) => provider.providerId === "artworkPrimary");
     assert.equal(primary?.configured, true);
-    assert.equal(primary?.modelEnv, "OPENROUTER_ART");
+    assert.equal(primary?.modelEnv, "");
     assert.equal(primary?.apiKeyEnv, "OPENROUTER_API_KEY");
-    assert.equal(primary?.model, "recraft/recraft-v4.1");
+    assert.equal(primary?.model, "meta/muse-image");
 
     const backup = diagnostics.find((provider) => provider.providerId === "artworkBackup");
     assert.equal(backup?.configured, true);
-    assert.equal(backup?.modelEnv, "OPENROUTER_ART_BACKUP");
+    assert.equal(backup?.modelEnv, "");
     assert.equal(backup?.apiKeyEnv, "OPENROUTER_API_KEY");
-    assert.equal(backup?.model, "bytedance-seed/seedream-4.5");
+    assert.equal(backup?.model, "black-forest-labs/flux-3-image-klein");
+    assert.equal(diagnostics.find((provider) => provider.providerId === "image")?.model, primary.model);
   } finally {
     restoreEnv(oldEnv);
   }
