@@ -49,7 +49,11 @@ const fallback = provider("fallback", ["AI_MODEL_FALLBACK"], SHARED_OPENROUTER_K
 const json = provider("json", ["AI_MODEL_JSON"], SHARED_OPENROUTER_KEY);
 const summary = provider("summary", ["AI_MODEL_SUMMARY"], SHARED_OPENROUTER_KEY);
 const audit = provider("audit", ["AI_MODEL_AUDIT"], SHARED_OPENROUTER_KEY);
-const image = provider("image", ["AI_MODEL_IMAGE"], SHARED_OPENROUTER_KEY);
+export const IMAGE_MODELS = Object.freeze({ primary: "meta/muse-image", fallback: "black-forest-labs/flux-3-image-klein" });
+function fixedImageProvider(id, model) {
+  return { ...provider(id, [], SHARED_OPENROUTER_KEY), name: model, get apiKey() { return envValue("OPENROUTER_API_KEY"); } };
+}
+const image = fixedImageProvider("image", IMAGE_MODELS.primary);
 
 const anthropic46 = provider(
   "anthropic46",
@@ -194,12 +198,8 @@ const blotatoScript = provider(
 
 const meta = provider("meta", ["OPENROUTER_META"], [...SHARED_OPENROUTER_KEY, "OPENROUTER_API_KEY_META"]);
 const art = provider("art", ["OPENROUTER_ART", "OPENROUTER_ART_BACKUP"], [...SHARED_OPENROUTER_KEY, ...ART_OPENROUTER_KEY_FALLBACKS]);
-// Seedream 4.5 is the production artwork primary. FLUX.2 Pro is the
-// deliberately different backup family; Recraft V4.1 was removed after
-// repeated production 404s, and Nano Banana is avoided for this artwork
-// route because its observed output skewed too corporate for the brand.
-const artworkPrimary = provider("artworkPrimary", ["OPENROUTER_ART"], [...SHARED_OPENROUTER_KEY, "OPENROUTER_API_KEY_ART"]);
-const artworkBackup = provider("artworkBackup", ["OPENROUTER_ART_BACKUP"], [...SHARED_OPENROUTER_KEY, "OPENROUTER_API_KEY_ART_BACKUP", "OPENROUTER_API_KEY_ART"]);
+const artworkPrimary = fixedImageProvider("artworkPrimary", IMAGE_MODELS.primary);
+const artworkBackup = fixedImageProvider("artworkBackup", IMAGE_MODELS.fallback);
 
 const modelRegistry = {
   fast,
