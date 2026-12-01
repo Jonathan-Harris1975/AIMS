@@ -108,6 +108,8 @@ export async function publishBook(
     const recoveryLog: RecoveryAttempt[] = []
     let titleId = request.titleId?.trim() || 'new'
     let onDetailsPage = false
+    const pricingOnly = !shouldCreate && Boolean(request.pricing) && !hasMetadata(request.details) &&
+      !request.categories?.length && !request.content?.interiorPath && !request.content?.coverPath
 
     if (shouldCreate) {
       titleId = await createTitleOnPage(page, format)
@@ -119,7 +121,7 @@ export async function publishBook(
         detail: { titleId, url: page.url() },
         errors: [],
       })
-    } else if (titleId) {
+    } else if (titleId && !pricingOnly) {
       await openSetupStep(page, format, titleId, 'details')
       onDetailsPage = true
     }
@@ -177,9 +179,7 @@ export async function publishBook(
       }
     }
 
-    if (request.publish && !dryRun) {
-      await setReleaseNow(page)
-    } else if (!dryRun) {
+    if (!dryRun && !pricingOnly) {
       await setReleaseNow(page)
     }
 
