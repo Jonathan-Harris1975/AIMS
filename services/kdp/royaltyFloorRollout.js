@@ -92,7 +92,18 @@ export async function reconcileRoyaltyFloor({
   sync = syncBookMetadata, publish = publishBook, audit = auditPublicCatalogue,
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
-  const plan = buildRoyaltyFloorPlan(await snapshot(), await catalogue());
+  let plan;
+  try {
+    plan = buildRoyaltyFloorPlan(await snapshot(), await catalogue());
+  } catch (error) {
+    if (dryRun) throw error;
+    const report = { ok: false, dryRun: false, status: 'preflight_failed',
+      failureStage: 'signed_in_metadata_plan', kdpWritesPerformed: false,
+      errorCode: String(error?.code || error?.name || 'unknown').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60),
+      checkedAt: now().toISOString() };
+    await save(REPORT_KEY, report);
+    return report;
+  }
   if (dryRun) return { ok: true, dryRun: true, kdpWritesPerformed: false,
     total: plan.total, belowFloor: plan.belowFloor, unverifiedPlan: plan.unverifiedPlan,
     missingPriceOrSize: plan.missingPriceOrSize, syncedAt: plan.syncedAt,
