@@ -233,8 +233,11 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
   scanPage = scanCurrentBookshelfPage, navigate = kdpGoto, throttle = kdpThrottle,
 } = {}): Promise<BookshelfScan> {
   await navigate(page, BOOKSHELF_URL, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-  await page.waitForFunction(`(${SCAN_BOOKSHELF_FN})().refs.length > 0`, undefined, { timeout: 45_000 })
   if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+  if (!(await scanPage(page)).refs.length) {
+    await page.waitForFunction(`(${SCAN_BOOKSHELF_FN})().refs.length > 0`, undefined, { timeout: 45_000 })
+    if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+  }
 
   let refs: TitleFormatRef[] = []
   let totalRows = 0
