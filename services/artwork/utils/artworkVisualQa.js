@@ -9,8 +9,8 @@ import { visualQaCache, qaFingerprint } from "../../shared/utils/validatedResult
 import { detectImageFormat } from "./imageFormat.js";
 import { parseStructuredJson, strictJsonResponseFormat } from "../../shared/utils/structuredJson.js";
 
-const DEFAULT_THRESHOLD = Math.max(1, Math.min(100, Number(process.env.ARTWORK_VISUAL_QA_THRESHOLD || 80)));
-const DEFAULT_MIN_RELEVANCE = Math.max(0, Math.min(100, Number(process.env.ARTWORK_VISUAL_QA_MIN_RELEVANCE || 70)));
+const DEFAULT_THRESHOLD = Math.max(1, Math.min(100, Number(process.env.ARTWORK_VISUAL_QA_THRESHOLD || 70)));
+const DEFAULT_MIN_RELEVANCE = Math.max(0, Math.min(100, Number(process.env.ARTWORK_VISUAL_QA_MIN_RELEVANCE || 65)));
 const DEFAULT_MIN_TEXT_SAFETY = Math.max(0, Math.min(100, Number(process.env.ARTWORK_VISUAL_QA_MIN_TEXT_SAFETY || 90)));
 
 function modeQaNumber(mode, suffix, fallback) {
@@ -170,7 +170,7 @@ identifiable person as the named individual or identity itself is an explicit ve
     "Audit this generated image. Judge the actual pixels, not the claimed prompt compliance.",
     "Check topical relevance, focal clarity, composition, brand fit, anatomy, object coherence and text behaviour.",
     "Calibrate scores for publication readiness, not award-winning art. " +
-      "A clear, relevant, technically sound daily editorial image should score 80 or above even if its lighting, originality or composition is ordinary. " +
+      "A clear, relevant, technically sound daily editorial image should score 70 or above even if its lighting, originality or composition is ordinary. " +
       "Reserve scores below 40 for major observable failures. Do not penalise the same defect across multiple dimensions without independent evidence.",
     "Judge relevance against the editorial subject and consequence, not literal compliance with every optional staging detail. " +
       "A credible alternative depiction of the same idea is acceptable; unrelated imagery remains a failure.",
