@@ -316,11 +316,11 @@ export function selectPublishableSocialArtworkCandidate(candidates = [], options
 function imageProviderPlan() {
   return resolveImageProviderPlan({
     providers,
-    primary: process.env.ARTWORK_IMAGE_MODEL_PRIMARY,
-    qualityTier: process.env.ARTWORK_IMAGE_MODEL_QUALITY_TIER,
-    fallback: process.env.ARTWORK_IMAGE_MODEL_FALLBACK,
-    strategy: process.env.ARTWORK_IMAGE_MODEL_STRATEGY || "existing-first",
-    escalationEnabled: process.env.ARTWORK_IMAGE_MODEL_ESCALATION_ENABLED,
+    primary: "meta/muse-image",
+    qualityTier: undefined,
+    fallback: "black-forest-labs/flux-3-image-klein",
+    strategy: "existing-first",
+    escalationEnabled: false,
     fallbackEnabled: process.env.ARTWORK_IMAGE_MODEL_FALLBACK_ENABLED,
     maxAttempts: process.env.ARTWORK_IMAGE_MODEL_MAX_ATTEMPTS,
     maxEscalations: process.env.ARTWORK_IMAGE_MODEL_MAX_ESCALATIONS,
@@ -594,7 +594,7 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
       lastError = e;
       if (e?.artworkCandidate) {
         qaCandidates.push(e.artworkCandidate);
-        if (["social", "newsletter"].includes(String(mode).toLowerCase())) {
+        if (["social", "newsletter", "social-blog", "blog"].includes(String(mode).toLowerCase())) {
           nextPrompt = buildQaRepairPrompt(prompt, e.artworkCandidate.qa, mode);
         }
       }
@@ -617,7 +617,9 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
     for (const provider of selectedProviders) {
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Artwork generation aborted");
       try {
-        const image = await requestArtworkFromProvider(provider, prompt, mode, date, { useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", evidence });
+        const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, {
+          useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", originalBrief: prompt, evidence,
+        });
         info("🎨 Artwork generated with shortened prompt after full-prompt failures", {
           provider: provider.id,
           modelEnv: provider.modelEnv,

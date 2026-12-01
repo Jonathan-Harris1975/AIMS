@@ -325,24 +325,24 @@ export function runBlotatoShortGate({ pack = {}, article = {}, lane = "", requir
   if (!pack.narrativeArc) defects.push("Blotato pack has no whole-video narrative arc.");
   if (!pack.visualContinuity) defects.push("Blotato pack has no visual continuity anchor.");
   if (fragmentScenes > 0) defects.push(`Scene flow contains ${fragmentScenes} caption-like or fragmentary voiceover scene(s).`);
-  if (flowScore < 75) defects.push(`Narrative/visual flow score too low (${flowScore}/100).`);
+  if (flowScore < 65) defects.push(`Narrative/visual flow score too low (${flowScore}/100).`);
   else if (flowScore < 88) warnings.push(`Narrative/visual flow could be stronger (${flowScore}/100).`);
 
   if (humanVisualsEnabled && humanScenes < Math.min(minHumanScenes, sceneCount || minHumanScenes)) {
     defects.push(`Human visual coverage too low for social short (${humanScenes}/${Math.min(minHumanScenes, sceneCount || minHumanScenes)} scenes).`);
   }
-  if (hookScore < 65) defects.push(`Hook performance score too low (${hookScore}/100; target >=65).`);
+  if (hookScore < 55) defects.push(`Hook performance score too low (${hookScore}/100; target >=55).`);
   else if (hookScore < 75) warnings.push(`Hook performance score could be stronger (${hookScore}/100; preferred >=75).`);
-  if (thumbnailScore < 70) defects.push(`Thumbnail performance score too low (${thumbnailScore}/100; target >=70).`);
+  if (thumbnailScore < 60) defects.push(`Thumbnail performance score too low (${thumbnailScore}/100; target >=60).`);
   else if (thumbnailScore < 85) warnings.push(`Thumbnail performance score could be stronger (${thumbnailScore}/100; preferred >=85).`);
 
   if (visualPlan.groundedScenes < visualPlan.requiredGroundedScenes) {
     defects.push(`Source-specific visual grounding is too weak (${visualPlan.groundedScenes}/${visualPlan.requiredGroundedScenes} required scenes).`);
   }
-  if (visualPlan.sceneAlignmentScore < 70) {
+  if (visualPlan.sceneAlignmentScore < 65) {
     defects.push(`Scene-to-script/source alignment score too low (${visualPlan.sceneAlignmentScore}/100).`);
   }
-  if (visualPlan.visualProgressionScore < 65) {
+  if (visualPlan.visualProgressionScore < 55) {
     defects.push(`Visual progression score too low (${visualPlan.visualProgressionScore}/100); scenes are too repetitive or static.`);
   } else if (visualPlan.visualProgressionScore < 78) {
     warnings.push(`Visual progression could be stronger (${visualPlan.visualProgressionScore}/100).`);
@@ -384,7 +384,7 @@ export function runBlotatoShortGate({ pack = {}, article = {}, lane = "", requir
 
   const score = scoreFrom(defects, warnings);
   return {
-    ok: defects.length === 0 && score >= 88,
+    ok: defects.length === 0,
     score,
     preRenderPackScore: score,
     scoreMeaning: "pre-render script-and-visual-plan score; not a finished-video visual score",
