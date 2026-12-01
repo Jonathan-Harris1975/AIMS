@@ -169,3 +169,14 @@ test('browser timeout during read-only royalty preflight is reported and retried
   assert.equal(calls, 1);
   assert.ok(!h.events.includes('publish'));
 });
+
+test('live royalty preflight failure records a failed report without publishing', async () => {
+  const h = harness();
+  h.deps.snapshot = async () => { throw new Error('snapshot unavailable'); };
+  const result = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 'preflight_failed');
+  assert.equal(result.kdpWritesPerformed, false);
+  assert.equal(h.saved.get('pricing/royalty-floor/latest.json').failureStage, 'signed_in_metadata_plan');
+  assert.equal(h.events.includes('publish'), false);
+});
