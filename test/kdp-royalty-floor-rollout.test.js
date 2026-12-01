@@ -180,3 +180,14 @@ test('live royalty preflight failure records a failed report without publishing'
   assert.equal(h.saved.get('pricing/royalty-floor/latest.json').failureStage, 'signed_in_metadata_plan');
   assert.equal(h.events.includes('publish'), false);
 });
+
+test('live royalty preflight recovers a missing snapshot before claiming the write lease', async () => {
+  const h = harness();
+  h.deps.snapshot = async () => null;
+  let refreshed = 0;
+  const result = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false,
+    refreshSnapshot: async () => { refreshed++; return snapshot(); } });
+  assert.equal(refreshed, 1);
+  assert.equal(result.total, 1);
+  assert.equal(h.events.includes('publish'), true);
+});
