@@ -242,7 +242,7 @@ export function getServiceTier(routeKey, model) {
   if (/^commsHub/i.test(String(routeKey || ""))) return "default";
   const background = /^(audit|kdp)/i.test(String(routeKey || "")) ||
     ["onBrandAudit", "artworkVisualQa", "blotatoVisualQa", "blotatoAudioQa"].includes(routeKey);
-  if ((enabled || value === "flex") && (FLEX_ROUTES.has(routeKey) || background) && FLEX_MODELS.has(model)) return "flex";
+  if ((enabled || value === "flex") && (FLEX_ROUTES.has(routeKey) || background) && (FLEX_MODELS.has(model) || FLEX_MODELS.has(String(model).replace(/[-:]\d{8}$/, "")))) return "flex";
   if (value === "flex") return "default";
   if (["auto", "default", "priority"].includes(value)) return value;
   return undefined;
@@ -386,8 +386,6 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
     payload.top_p = top_p;
     if (response_format) payload.response_format = response_format;
 
-    const serviceTier = standardTier ? "default" : getServiceTier(routeKey, model);
-    if (serviceTier) payload.service_tier = serviceTier;
 
     const effectiveReasoning = reasoning === undefined ? getReasoningOptions() : reasoning;
     if (effectiveReasoning) payload.reasoning = effectiveReasoning;
@@ -395,10 +393,15 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
 
   // Schema compatibility must not silently re-enable expensive default reasoning.
   if (relaxedParameters && reasoning?.effort) payload.reasoning = reasoning;
-  const serviceTier = relaxedParameters ? undefined : payload.service_tier;
+  const serviceTier = standardTier ? "default" : getServiceTier(routeKey, model);
+  if (serviceTier) payload.service_tier = serviceTier;
+  if (serviceTier === "flex") {
+    payload.provider = { ...payload.provider, require_parameters: true };
+  }
 
   const reqHeaders = {
     "Content-Type": "application/json",
+    "X-OpenRouter-Metadata": "enabled",
     Authorization: `Bearer ${apiKey}`,
     ...(aiConfig?.headers || {}),
     ...(headers || {}),
@@ -438,7 +441,7 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
     // Account for every returned attempt before empty-content or caller validation.
     onUsage?.({ usage, model: json?.model || model, responseId: json?.id,
       finishReason: json?.choices?.[0]?.finish_reason || null,
-      durationMs: Date.now() - startedAt, serviceTier: json?.service_tier || serviceTier });
+      durationMs: Date.now() - startedAt, requestedServiceTier: serviceTier, serviceTier: json?.service_tier ?? null });
     const content = extractMessageContent(json);
 
     if (!content) {
@@ -472,7 +475,7 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
       usage,
       id: json?.id,
       model: json?.model || model,
-      serviceTier: json?.service_tier || serviceTier,
+      serviceTier: json?.service_tier ?? null,
       durationMs: Date.now() - startedAt,
     };
   } catch (err) {
