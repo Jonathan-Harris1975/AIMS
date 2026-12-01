@@ -232,7 +232,8 @@ async function collectBookshelfRefs(
 export async function collectBookshelfRefsViaBrowser(page: Page, {
   scanPage = scanCurrentBookshelfPage, navigate = kdpGoto, throttle = kdpThrottle,
 } = {}): Promise<BookshelfScan> {
-  await navigate(page, BOOKSHELF_URL, { waitUntil: 'networkidle', timeout: 120_000 })
+  await navigate(page, BOOKSHELF_URL, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForFunction(`(${SCAN_BOOKSHELF_FN})().refs.length > 0`, undefined, { timeout: 45_000 })
   if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
 
   let refs: TitleFormatRef[] = []
@@ -293,6 +294,19 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
         const reloaded = await scanPage(page)
         const afterReload = reloaded.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
         if (reloaded.refs.length > 0 && afterReload !== signature) continue
+      }
+      // A direct URL can be ignored by a client-side paginator. Retry the
+      // actual next control once, only if the original page is still visible.
+      if (nextUrl && await next.count() > 0) {
+        await next.click({ timeout: 15_000 })
+        await page.waitForFunction(`(() => {
+          const scan = (${SCAN_BOOKSHELF_FN})()
+          return scan.refs.length > 0 && scan.refs.map(r => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
+        })()`, undefined, { timeout: 30_000 }).catch(() => null)
+        if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+        const retried = await scanPage(page)
+        const retrySignature = retried.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
+        if (retried.refs.length > 0 && retrySignature !== signature && !seen.has(retrySignature)) continue
       }
       throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}`)
     }
