@@ -148,6 +148,7 @@ export function buildModelAwareArtworkPrompt({ model, mode = "podcast", creative
     spec.composition,
     spec.style,
     spec.textRule,
+    finalSceneGuard(mode),
   ].filter(Boolean).join("\n");
 }
 
