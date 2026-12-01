@@ -1,8 +1,8 @@
 import { getObjectAsText, putPrivateJson } from '../shared/utils/r2-client.js';
 import { claimDurableLease, releaseDurableLease } from '../shared/utils/durableLease.js';
 import { listKdpEbooks } from './catalogue.js';
-import { readKdpMetadataSnapshot } from './storage.js';
-import { syncBookMetadata } from './engine/kdpMetadata.ts';
+import { readKdpMetadataSnapshot, persistKdpMetadata } from './storage.js';
+import { syncBookMetadata, syncAllBookMetadata } from './engine/kdpMetadata.ts';
 import { publishBook } from './engine/kdpPublish.ts';
 import { auditPublicCatalogue } from './publicListingAudit.js';
 import { currentKdpPrice } from './metadataValues.js';
@@ -89,12 +89,20 @@ export async function reconcileRoyaltyFloor({
   dryRun = true, now = () => new Date(), load = defaultLoad,
   save = (key, record) => putPrivateJson('kdp', key, record),
   snapshot = readKdpMetadataSnapshot, catalogue = listKdpEbooks,
+  refreshSnapshot = async () => { const cache = await syncAllBookMetadata(); await persistKdpMetadata(cache); return cache; },
   sync = syncBookMetadata, publish = publishBook, audit = auditPublicCatalogue,
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
   let plan;
   try {
-    plan = buildRoyaltyFloorPlan(await snapshot(), await catalogue());
+    const books = await catalogue();
+    const cached = await snapshot();
+    try {
+      plan = buildRoyaltyFloorPlan(cached, books);
+    } catch (error) {
+      if (dryRun) throw error;
+      plan = buildRoyaltyFloorPlan(await refreshSnapshot(), books);
+    }
   } catch (error) {
     if (dryRun) throw error;
     const report = { ok: false, dryRun: false, status: 'preflight_failed',
