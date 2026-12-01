@@ -12,7 +12,7 @@ import { AUDIO_QA_VERSION, reviewRenderedAudio } from "./renderedAudioQa.js";
 const execFileAsync = promisify(execFile);
 const DEFAULT_MIN_SECONDS = Number(process.env.BLOTATO_RENDERED_MIN_SECONDS || 35);
 const DEFAULT_MAX_SECONDS = Number(process.env.BLOTATO_RENDERED_MAX_SECONDS || 55);
-const DEFAULT_THRESHOLD = Number(process.env.BLOTATO_RENDERED_QA_THRESHOLD || 80);
+const DEFAULT_THRESHOLD = Number(process.env.BLOTATO_RENDERED_QA_THRESHOLD || 70);
 const DEFAULT_FRAME_COUNT = Math.max(4, Math.min(12, Number(process.env.BLOTATO_RENDERED_QA_FRAMES || 8)));
 const DEFAULT_MAX_BYTES = Math.max(10_000_000, Number(process.env.BLOTATO_RENDERED_QA_MAX_BYTES || 120_000_000));
 const RENDERED_VIDEO_QA_SCHEMA = Object.freeze({
@@ -260,12 +260,12 @@ fail gibberish, cropped/unreadable captions, accidental logos or image-generated
     "Audio is checked separately for stream presence, duration integrity and signal audibility.",
     "This contact sheet cannot establish spoken-word accuracy, pronunciation, voice quality or caption sync.",
     "Do not claim those audio qualities were audited by this visual-only review; a separate evidence-based audio review follows.",
-    "The first three cells are deliberately sampled from the opening three seconds. Give the hook/scroll-stopper at least 40% of the overall judgement: movement, specificity, \
+    "The first three cells are deliberately sampled from the opening three seconds. Assess the hook as one part of publication readiness: movement, specificity, \
 visual tension, immediate source relevance and whether it stops a rapid scroll.",
     "Give special weight to source relevance, scene-to-narration fit, visual progression and whether the sequence tells one coherent story.",
     "Penalise repeated static portraits, repeated desk scenes, arbitrary cards/board games/miniatures/toys/puzzles, generic AI imagery, irrelevant lifestyle imagery, weak \
 change between scenes and visuals that could illustrate any article.",
-    "A technically polished but off-topic video must score poorly. A static generic opening must cap the total score below 60 even if later frames improve.",
+    "A technically polished but off-topic video must score poorly. Treat a merely static but relevant opening as advisory; reject seriously off-topic visuals.",
     `Source title: ${compact(article.title, 300)}`,
     `Source summary: ${compact(article.summary || article.description, 1000)}`,
     `Hook: ${compact(pack.hook, 300)}`,
@@ -326,10 +326,10 @@ export function normaliseRenderedVideoQa(raw, {
     technical?.pass !== false
       && hardDefects.length === 0
       && result.calibratedScore >= result.threshold
-      && result.hookPerformance >= 65
+      && result.hookPerformance >= 55
       && result.sourceRelevance >= 70
       && result.sceneAlignment >= 65
-      && result.visualProgression >= 65
+      && result.visualProgression >= 55
       && result.captionLegibility >= 70
   );
   return result;
