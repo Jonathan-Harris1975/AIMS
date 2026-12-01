@@ -617,7 +617,9 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
     for (const provider of selectedProviders) {
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Artwork generation aborted");
       try {
-        const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, { useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", originalBrief: prompt, evidence });
+        const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, {
+          useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", originalBrief: prompt, evidence,
+        });
         info("🎨 Artwork generated with shortened prompt after full-prompt failures", {
           provider: provider.id,
           modelEnv: provider.modelEnv,
