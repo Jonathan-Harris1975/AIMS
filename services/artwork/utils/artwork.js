@@ -316,11 +316,11 @@ export function selectPublishableSocialArtworkCandidate(candidates = [], options
 function imageProviderPlan() {
   return resolveImageProviderPlan({
     providers,
-    primary: process.env.ARTWORK_IMAGE_MODEL_PRIMARY,
-    qualityTier: process.env.ARTWORK_IMAGE_MODEL_QUALITY_TIER,
-    fallback: process.env.ARTWORK_IMAGE_MODEL_FALLBACK,
-    strategy: process.env.ARTWORK_IMAGE_MODEL_STRATEGY || "existing-first",
-    escalationEnabled: process.env.ARTWORK_IMAGE_MODEL_ESCALATION_ENABLED,
+    primary: "meta/muse-image",
+    qualityTier: undefined,
+    fallback: "black-forest-labs/flux-3-image-klein",
+    strategy: "existing-first",
+    escalationEnabled: false,
     fallbackEnabled: process.env.ARTWORK_IMAGE_MODEL_FALLBACK_ENABLED,
     maxAttempts: process.env.ARTWORK_IMAGE_MODEL_MAX_ATTEMPTS,
     maxEscalations: process.env.ARTWORK_IMAGE_MODEL_MAX_ESCALATIONS,
