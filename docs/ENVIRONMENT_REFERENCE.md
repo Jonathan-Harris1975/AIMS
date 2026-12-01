@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **550**
-- Present in curated templates: **415**
+- Runtime variables referenced in production code: **545**
+- Present in curated templates: **410**
 - Not present in curated templates: **135**
 
 | Variable | Curated template | Production references |
@@ -51,14 +51,9 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ARTWORK_CAPABILITY_CACHE_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:21 |
 | `ARTWORK_CAPABILITY_DISCOVERY_ENABLED` | No | services/artwork/utils/openrouterImageCapabilities.js:55 |
 | `ARTWORK_CAPABILITY_TIMEOUT_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:67 |
-| `ARTWORK_IMAGE_MODEL_ESCALATION_ENABLED` | Yes | services/artwork/utils/artwork.js:323 |
-| `ARTWORK_IMAGE_MODEL_FALLBACK` | Yes | services/artwork/utils/artwork.js:321 |
 | `ARTWORK_IMAGE_MODEL_FALLBACK_ENABLED` | Yes | services/artwork/utils/artwork.js:324 |
 | `ARTWORK_IMAGE_MODEL_MAX_ATTEMPTS` | Yes | services/artwork/utils/artwork.js:325 |
 | `ARTWORK_IMAGE_MODEL_MAX_ESCALATIONS` | Yes | services/artwork/utils/artwork.js:326 |
-| `ARTWORK_IMAGE_MODEL_PRIMARY` | Yes | services/artwork/utils/artwork.js:319 |
-| `ARTWORK_IMAGE_MODEL_QUALITY_TIER` | Yes | services/artwork/utils/artwork.js:320 |
-| `ARTWORK_IMAGE_MODEL_STRATEGY` | Yes | services/artwork/utils/artwork.js:322 |
 | `ARTWORK_PROVIDER_ATTEMPTS` | Yes | services/artwork/utils/openrouterImagePayload.js:167 |
 | `ARTWORK_PROVIDER_RETRIES` | No | services/artwork/utils/openrouterImagePayload.js:167 |
 | `ARTWORK_PROVIDER_TIMEOUT_MS` | No | services/artwork/artwork.js:39<br>services/artwork/utils/artwork.js:50<br>services/artwork/utils/openrouterImagePayload.js:173 |
@@ -71,7 +66,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ARTWORK_VISUAL_QA_MIN_RELEVANCE` | No | services/artwork/utils/artworkVisualQa.js:13 |
 | `ARTWORK_VISUAL_QA_MIN_TEXT_SAFETY` | No | services/artwork/utils/artworkVisualQa.js:14 |
 | `ARTWORK_VISUAL_QA_MODES` | Yes | services/artwork/artwork.js:199 |
-| `ARTWORK_VISUAL_QA_PARSE_ATTEMPTS` | No | services/artwork/utils/artworkVisualQa.js:196 |
+| `ARTWORK_VISUAL_QA_PARSE_ATTEMPTS` | No | services/artwork/utils/artworkVisualQa.js:201 |
 | `ARTWORK_VISUAL_QA_REQUIRED` | Yes | services/artwork/artwork.js:337 |
 | `ARTWORK_VISUAL_QA_THRESHOLD` | Yes | services/artwork/utils/artworkVisualQa.js:12 |
 | `AUDIT_ARTEFACT_READY_POLL_MS` | Yes | audits/utils/websiteAuditPipeline.js:45 |
