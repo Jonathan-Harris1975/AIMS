@@ -137,6 +137,51 @@ test("the free first-pass route only accepts an explicit free model ID", async (
   }
 });
 
+test("scheduled Flex route sends the Flex tier and captures the upstream tier", async () => {
+  const oldEnv = snapshotEnv([...OPENROUTER_ENV_NAMES, "OPENROUTER_SERVICE_TIER", "OPENROUTER_SCHEDULED_FLEX_ENABLED"]);
+  const oldFetch = globalThis.fetch;
+  applySpreadsheetOpenRouterEnv();
+  Object.assign(process.env, {
+    OPENROUTER_SERVICE_TIER: "auto",
+    OPENROUTER_SCHEDULED_FLEX_ENABLED: "true",
+    AI_MODEL_STANDARD: "openai/gpt-6.1-terra",
+  });
+  const payloads = [];
+  const observedUsage = [];
+  globalThis.fetch = async (_url, options = {}) => {
+    payloads.push(JSON.parse(options.body));
+    return {
+      ok: true,
+      json: async () => ({
+        id: "flex-route-test",
+        model: "openai/gpt-6.1-terra",
+        service_tier: "flex",
+        choices: [{ message: { content: "Flex route accepted" }, finish_reason: "stop" }],
+        usage: {},
+      }),
+      headers: { get: () => null },
+    };
+  };
+
+  try {
+    const { resilientRequest } = await import(`../services/shared/utils/ai-service.js?flexDispatch=${Date.now()}`);
+    await resilientRequest("rssRewrite", {
+      messages: [{ role: "user", content: "Summarise this public test item." }],
+      maxRetries: 0,
+      timeoutMs: 1000,
+      onUsage: (usage) => observedUsage.push(usage),
+    });
+    assert.equal(payloads.length, 1);
+    assert.equal(payloads[0].model, "openai/gpt-5.6-luna");
+    assert.equal(payloads[0].service_tier, "flex");
+    assert.equal(observedUsage[0]?.requestedServiceTier, "flex");
+    assert.equal(observedUsage[0]?.serviceTier, "flex");
+  } finally {
+    restoreEnv(oldEnv);
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test("retry budget is capped at one retry per provider", async () => {
   const oldEnv = snapshotEnv([...OPENROUTER_ENV_NAMES, "AI_MAX_RETRIES"]);
   const oldFetch = globalThis.fetch;
@@ -207,8 +252,23 @@ test("Comms Hub skips known-bad free routes and uses the economy paid safety net
     assert.deepEqual(complex.map((p) => p.model), [
       "anthropic/claude-sonnet-5.5",
       "openai/gpt-5.6-luna",
-      "anthropic/claude-opus-5.5",
     ]);
+  } finally {
+    restoreEnv(oldEnv);
+  }
+});
+
+test("Claude Opus 5 is blocked even when a deployment alias selects it", async () => {
+  const oldEnv = snapshotEnv(OPENROUTER_ENV_NAMES);
+  applySpreadsheetOpenRouterEnv();
+  process.env.OPENROUTER_CLAUDE_OPUS = "anthropic/claude-opus-5.5";
+
+  try {
+    const { getProviderDiagnosticsForRoute } = await import(`../services/shared/utils/ai-service.js?blockOpus5=${Date.now()}`);
+    for (const route of ["newsletterCompose", "commsHubDraftComplex"]) {
+      const configured = getProviderDiagnosticsForRoute(route).configuredProviders.filter((provider) => provider.configured);
+      assert.ok(configured.every((provider) => !/^anthropic\/claude-opus-5(?:[.:/-]|$)/i.test(provider.model)), route);
+    }
   } finally {
     restoreEnv(oldEnv);
   }
@@ -642,6 +702,14 @@ test("Flex covers all approved background workloads only on verified models", as
     assert.equal(getServiceTier("auditForensic", "google/gemini-3.5-flash-lite-20260721"), "flex");
     assert.equal(getServiceTier("commsHubDraftComplex", "openai/gpt-6.1-terra"), "default");
     assert.equal(getServiceTier("newsletterCompose", "openai/gpt-6-luna"), "flex");
+    for (const route of [
+      "rssRewriteFirstPass", "rssRelevance", "rssRewrite", "rssShortTitle", "ebookManuscript",
+      "newsletterSubject", "newsletterSelfImprove", "newsletterVoiceReview", "newsletterAudienceReview",
+      "newsletterHeroPrompt", "zernioMiniSeriesResearch", "intro", "main", "outro", "compose",
+      "editAndFormat", "metadata", "podcastHelper", "seoKeywords", "targetedRepair",
+    ]) {
+      assert.equal(getServiceTier(route, "openai/gpt-6.1-terra"), "flex", route);
+    }
     for (const route of ["commsHubOutreachPitch", "commsHubOutreachReply", "commsHubOutreachArticle", "commsHubOutreachArticleReview"]) {
       assert.equal(getServiceTier(route, "openai/gpt-6-luna"), "default");
       assert.equal(getServiceTier(route, "openai/gpt-6.1-terra"), "default");
