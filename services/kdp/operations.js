@@ -8,11 +8,11 @@ import { analyzeKdpPriceFloors } from "./engine/kdpPriceRules.ts";
 import { uploadBookContent } from "./engine/kdpContentUpdate.ts";
 import { createTitle, publishBook, updateCategories } from "./engine/kdpPublish.ts";
 import { archiveTitle, deleteTitle, unpublishTitle } from "./engine/kdpTitleActions.ts";
-import { checkSession, downloadLifetimeRoyaltiesReport, downloadRoyaltiesReport, KdpAuthError, KdpClientError } from "./engine/kdpClient.ts";
+import { checkSession, connectSession, downloadLifetimeRoyaltiesReport, downloadRoyaltiesReport, KdpAuthError, KdpClientError } from "./engine/kdpClient.ts";
 import { listBookshelf, syncAllBookMetadata, syncBookMetadata } from "./engine/kdpMetadata.ts";
 import { updateBookMetadata, updateBookMetadataBatch } from "./engine/kdpMetadataUpdate.ts";
 import { updateBookPricing, updateBookPricingBatch } from "./engine/kdpPricingUpdate.ts";
-import { ensureKdpLogin, getLoginState } from "./engine/login.ts";
+import { getLoginState } from "./engine/login.ts";
 import { readMetadataCache, removeMetadataCache, METADATA_CACHE_VERSION } from "./engine/metadataStore.ts";
 import { readRecoveryLearnings } from "./engine/kdpRecoveryStore.ts";
 import { readSessionMeta, removeSession } from "./engine/session.ts";
@@ -388,9 +388,7 @@ router.get("/readiness", (_req, res) => {
 });
 
 router.post("/session/connect", requestDedupe("kdp:session-connect"), asyncRoute(async (req, res) => startJob(req, res, "session-connect", async () => {
-  await ensureKdpLogin();
-  const session = await checkSession();
-  if (!session.connected) throw new KdpAuthError("KDP sign-in did not produce a usable Amazon session.");
+  const session = await connectSession();
   return { ok: true, connected: true, accountCreationDate: session.accountCreationDate || null, sessionSavedAt: (await readSessionMeta()).savedAt };
 })));
 

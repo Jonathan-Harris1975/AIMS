@@ -7,6 +7,18 @@ import type { KdpBookMetadata } from './metadataStore.ts'
 export const KDP_PRICE_RULES_REVIEWED_AT = '2026-11-12'
 export const KDP_PRICE_RULES_SOURCE = 'https://kdp.amazon.com/en_US/help/topic/G200634560'
 export const KDP_UK_TARGET_ROYALTY_MINOR = 450
+export const KDP_UK_QUALIFYING_EBOOK_VAT_PERCENT = 0
+export const KDP_UK_ROYALTY_POLICY_SOURCE = 'https://kdp.amazon.com/en_US/help/topic/G200634500'
+
+export function isKdp70RoyaltyPlan(plan: unknown): boolean {
+  return /^(?:70|70_PERCENT)$/.test(String(plan ?? '').trim())
+}
+
+/** UK form fields are configured in GBP; do not strip arbitrary price text. */
+export function parseKdpUkPriceMinor(raw: unknown): number | null {
+  const value = String(raw ?? '').trim()
+  return /^(?:£\s*)?\d+(?:[.,]\d{1,2})?$/.test(value) ? parseKdpPriceMinorUnits(value) : null
+}
 
 /**
  * Minimum UK list-price floor yielding at least £4.50 at the
@@ -26,7 +38,7 @@ export function uk70RoyaltyFloorMinor(fileSizeKb: string | number | null | undef
   const raw = String(fileSizeKb ?? '').trim()
   if (!/^\d+$/.test(raw)) return null
   const kb = Number(raw)
-  if (!Number.isSafeInteger(kb) || kb > 1_000_000) return null
+  if (!Number.isSafeInteger(kb) || kb <= 0 || kb > 1_000_000) return null
   const deliveryMinor = deliveryCostMinorForKb(kb)
   const minimumMinor = Math.ceil((KDP_UK_TARGET_ROYALTY_MINOR * 10) / 7) + deliveryMinor
   return minimumMinor
@@ -53,6 +65,7 @@ export function uk70RoyaltyPriceRange(fileSizeKb: string | number | null | undef
   const maximumMinor = Math.min(1299, minimumMinor + sizeTier * 100)
   return {
     fileSizeKb: kb, deliveryCostMinor, minimumMinor, maximumMinor,
+    ukVatPercent: KDP_UK_QUALIFYING_EBOOK_VAT_PERCENT, royaltyPolicySource: KDP_UK_ROYALTY_POLICY_SOURCE,
     minimumPrice: (minimumMinor / 100).toFixed(2),
     maximumPrice: (maximumMinor / 100).toFixed(2),
     estimatedRoyaltyAtMinimum: Number((0.70 * (minimumMinor - deliveryCostMinor) / 100).toFixed(2)),
@@ -173,8 +186,8 @@ export function validateKdpPriceChanges(
   const proposed = Object.entries(changes.prices || {})
   if (changes.listPriceUsd !== undefined) proposed.push(['USD', changes.listPriceUsd])
   const effectiveRoyaltyPlan = changes.royaltyPlan ?? currentRoyaltyPlan
-  const require70Maximum = /70/.test(String(effectiveRoyaltyPlan || ''))
-  const royaltyPlanUnknown = !String(effectiveRoyaltyPlan || '').trim()
+  const require70Maximum = isKdp70RoyaltyPlan(effectiveRoyaltyPlan)
+  const royaltyPlanUnknown = !/^(?:35|35_PERCENT|70|70_PERCENT)$/.test(String(effectiveRoyaltyPlan ?? '').trim())
 
   for (const [key, raw] of proposed) {
     const band = kdpPriceBandForKey(key)

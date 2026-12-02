@@ -123,6 +123,7 @@ test('UK 70% pricing floors use the lowest penny price above £4.50 after KDP de
   assert.equal(uk70RoyaltyFloorMinor('358'), 646,
     'KDP rounds file size up to KB before rounding the delivery charge to pennies')
   assert.equal(uk70RoyaltyFloorMinor(''), null)
+  assert.equal(uk70RoyaltyFloorMinor("0"), null, "A zero-length file cannot establish a delivery charge")
   assert.equal(uk70RoyaltyFloorMinor('-1'), null)
   assert.equal(uk70RoyaltyFloorMinor('1.5'), null)
   for (const [fileSizeKb, floorMinor] of [['1024', 653], ['5120', 693]]) {
@@ -139,7 +140,7 @@ test('UK 70% pricing floors use the lowest penny price above £4.50 after KDP de
 })
 
 test('eBook £4.50 is an estimated per-sale royalty floor, NOT a list price', () => {
-  for (const kb of [0, 1, 313, 437, 1024, 2048, 5120, 10000]) {
+  for (const kb of [1, 313, 437, 1024, 2048, 5120, 10000]) {
     const price = uk70RoyaltyFloorMinor(String(kb))
     const deliveryPennies = Math.max(1, Math.round((kb * 10) / 1024))
     const estimatedRoyalty = 0.70 * (price - deliveryPennies)

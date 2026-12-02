@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Page } from 'playwright-core'
 import { KdpAuthError, KdpClientError } from './kdpClient.ts'
-import { fetchBookMetadata, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
+import { fetchBookMetadata, requireFreshPricingAsin, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
 import { kdpGoto } from './kdpHttp.ts'
 import { kdpThrottle } from './kdpRateLimit.ts'
 import {
@@ -14,8 +14,14 @@ import {
 } from './metadataStore.ts'
 import { clickKdpActionButton, dismissKdpOverlays } from './kdpUiHelpers.ts'
 import { gatherBlockers, recoverFromBlockers, type RecoveryAttempt } from './kdpRecovery.ts'
-import { kdpPriceBandForKey, parseKdpPriceMinorUnits, validateKdpPriceChanges } from './kdpPriceRules.ts'
+import { isKdp70RoyaltyPlan, kdpPriceBandForKey, parseKdpPriceMinorUnits, parseKdpUkPriceMinor, validateKdpPriceChanges } from './kdpPriceRules.ts'
 
+import { clickPublish, collectPageErrors } from './kdpWizard.ts'
+
+const PARSE_PRICING_FN = fs.readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), './browser/parseBookPricing.js'),
+  'utf8',
+)
 const FILL_PRICING_FN = fs.readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), './browser/fillBookPricing.js'),
   'utf8',
@@ -46,6 +52,109 @@ export type KdpPricingUpdateResult = {
 }
 
 type FillResult = { filled: string[]; skipped: string[] }
+
+type ExactUkPriceIntent = {
+  titleId: string
+  asin: string
+  previousMinor: number
+  targetMinor: number
+}
+
+export class KdpGuardedPricePreflightError extends KdpClientError {
+  constructor(message: string) {
+    super(message)
+    this.name = 'KdpGuardedPricePreflightError'
+  }
+}
+
+type GuardedPricingPage = {
+  asin: string
+  royaltyPlan: string
+  fileSizeKb: string
+  prices: Record<string, string>
+}
+
+function exactPricingUrl(url: string, titleId: string): boolean {
+  try {
+    const actual = new URL(url)
+    const expected = new URL(setupPageUrl('kindle', titleId, 'pricing'))
+    return actual.origin === expected.origin && actual.pathname === expected.pathname
+  } catch { return false }
+}
+
+async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number) {
+  if (!exactPricingUrl(page.url(), intent.titleId)) {
+    throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.')
+  }
+  const pricing = await page.evaluate(`(${PARSE_PRICING_FN})()`) as GuardedPricingPage
+  requireFreshPricingAsin(pricing.asin, intent.asin)
+  const current = parseKdpUkPriceMinor(pricing.prices?.UK || pricing.prices?.GB || pricing.prices?.GBP)
+  if (!isKdp70RoyaltyPlan(pricing.royaltyPlan) || current !== expectedMinor) {
+    throw new KdpGuardedPricePreflightError('Signed-in UK price or 70% plan no longer matches the guarded title.')
+  }
+  return pricing
+}
+
+/**
+ * A guarded UK price update uses Amazon's Publish Your Kindle eBook action
+ * once, without changing metadata, release settings or other marketplace fields.
+ * All pre-click rejections are distinguishable from an uncertain submission.
+ */
+export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
+  usePage = withKdpPage, navigate = kdpGoto, fill = fillPricingPage, submit = clickPublish,
+  dismiss = dismissKdpOverlays, pageErrors = collectPageErrors,
+} = {}) {
+  if (!/^[A-Z0-9]{10,20}$/.test(intent.titleId) || !/^B0[A-Z0-9]{8}$/.test(intent.asin) ||
+      !Number.isSafeInteger(intent.previousMinor) || !Number.isSafeInteger(intent.targetMinor) ||
+      intent.previousMinor < 0 || intent.targetMinor <= intent.previousMinor) {
+    throw new KdpGuardedPricePreflightError('Invalid exact-title Kindle price intent.')
+  }
+  let submissionStarted = false
+  try {
+    return await usePage(async (page) => {
+      const response = await navigate(page, setupPageUrl('kindle', intent.titleId, 'pricing'), {
+        waitUntil: 'domcontentloaded', timeout: 45_000,
+      })
+      if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+      if (!response?.ok()) throw new KdpGuardedPricePreflightError('KDP pricing page could not be loaded.')
+      await dismiss(page)
+      // The signed-in royalty option is rendered after hydration on some
+      // accounts. Use the already observed parser rather than inventing a new selector.
+      await page.waitForFunction(`(() => {
+        const pricing = (${PARSE_PRICING_FN})()
+        return !!(pricing.asin && pricing.royaltyPlan && pricing.fileSizeKb &&
+          (pricing.prices.UK || pricing.prices.GB || pricing.prices.GBP))
+      })()`, undefined, { timeout: 6_000 })
+      const signedIn = await readGuardedPricingPage(page, intent, intent.previousMinor)
+      const changes = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
+      const errors = validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb)
+      if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '))
+      const filled = await fill(page, 'kindle', changes)
+      if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
+        throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.')
+      }
+      const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor)
+      const otherPrices = (prices: Record<string, string>) => Object.entries(prices)
+        .filter(([currency]) => !['UK', 'GB', 'GBP'].includes(currency)).sort(([left], [right]) => left.localeCompare(right))
+      if (afterFill.royaltyPlan !== signedIn.royaltyPlan || afterFill.fileSizeKb !== signedIn.fileSizeKb ||
+          JSON.stringify(otherPrices(afterFill.prices)) !== JSON.stringify(otherPrices(signedIn.prices))) {
+        throw new KdpGuardedPricePreflightError('UK price entry changed pricing fields outside the intended marketplace.')
+      }
+      submissionStarted = true
+      await submit(page) // Any failure here is uncertain: never replay the click.
+      const submissionErrors = await pageErrors(page)
+      return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [] }
+    })
+  } catch (error) {
+    if (submissionStarted) throw error
+    if (error instanceof KdpGuardedPricePreflightError) throw error
+    // A failure to start the signed-in browser is also known not to have submitted anything.
+    throw new KdpGuardedPricePreflightError(error instanceof KdpAuthError
+      ? 'The authorised KDP session is unavailable for the exact-title price preflight.'
+      : 'Exact-title pricing preflight could not be verified.')
+  }
+}
+
 
 function buildFillPayload(changes: KdpPricingChanges): Record<string, unknown> {
   const payload: Record<string, unknown> = {}

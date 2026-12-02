@@ -18,3 +18,18 @@ test("conflicting report rows cannot provide an ASIN", () => {
   ]);
   assert.equal(refs[0].asin, undefined);
 });
+
+
+test('Reports missing or ambiguous format does not become paperback', () => {
+  assert.deepEqual(parseBooksMetadataRefs([{ titleId: 'A123456789012', asin: 'B012345678' },
+    { titleId: 'A123456789013', format: 'print', asin: 'B023456789' }]), []);
+});
+
+test('a multi-format Reports row cannot apply its parent Kindle ASIN to print', () => {
+  const [kindle, paperback, hardcover] = parseBooksMetadataRefs([{ titleId: 'A123456789012',
+    asin: 'B012345678', formats: ['kindle', 'paperback', { type: 'hardback', asin: 'B023456789' }] }]);
+  assert.equal(kindle.asin, undefined);
+  assert.equal(paperback.asin, undefined);
+  assert.equal(hardcover.format, 'hardcover');
+  assert.equal(hardcover.asin, 'B023456789');
+});

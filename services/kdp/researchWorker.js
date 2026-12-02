@@ -73,6 +73,69 @@ function batchSize(env) {
 }
 
 const MAX_TECHNICAL_ATTEMPTS_PER_BOOK = 2;
+const METADATA_RETRY_MS = 4 * 3600000;
+const MAX_METADATA_ATTEMPTS = 4;
+const VERIFIED_UPDATE = new Set(["publication_verified", "catalogue_updated", "website_pending", "complete"]);
+const TERMINAL_UPDATE_FAILURE = new Set(["conflict", "expired", "needs_attention", "price_cooldown"]);
+
+function metadataRetryReason(proposal) {
+  const blocked = proposal?.status === "blocked" ? proposal.reason : null;
+  return ["kdp_identity_unmatched", "kdp_identity_ambiguous", "metadata_stale", "live_listing_unverified"].includes(blocked)
+    ? blocked : null;
+}
+
+function retainedResearch(result) {
+  const { optimisation: _proposal, update: _update, updateDispatch: _dispatch, ...research } = result;
+  return research;
+}
+
+function seedMetadataRetries(state, now) {
+  state.metadataRecovery ||= {};
+  for (const result of state.results || []) {
+    const reason = metadataRetryReason(result.optimisation);
+    if (!reason || result.update?.key || state.metadataRecovery[result.ebookId] ||
+        !Number.isSafeInteger(result.ebookId) || result.ebookId < 1 || !result.trendSources) continue;
+    state.metadataRecovery[result.ebookId] = {
+      research: retainedResearch(result), reason, stage: "awaiting_metadata", attempts: 0,
+      nextRetryAt: now.toISOString(),
+    };
+  }
+}
+
+function reconcileUpdateEvidence(state, outcome) {
+  if (!Array.isArray(outcome?.results)) return;
+  const byKey = new Map(outcome.results.filter((row) => row?.key).map((row) => [row.key, row.status]));
+  // Preserve the last observed stage across ticks (the update worker may have no work).
+  for (const result of state.results || []) {
+    const status = byKey.get(result.update?.key);
+    if (status) result.update.observedStatus = status;
+  }
+}
+
+function summariseState(state) {
+  const items = state.results || [];
+  const recovery = Object.values(state.metadataRecovery || {});
+  const queued = items.filter((item) => item.update?.status === "prepared" || item.update?.key);
+  const updateStatus = (item) => item.update.observedStatus || item.update.status;
+  const verifiedPublications = queued.filter((item) => VERIFIED_UPDATE.has(updateStatus(item))).length;
+  const awaitingVerification = queued.filter((item) => !VERIFIED_UPDATE.has(updateStatus(item)) &&
+    !TERMINAL_UPDATE_FAILURE.has(updateStatus(item))).length;
+  return {
+    researchComplete: (state.pending || []).length === 0,
+    metadataRetriesPending: recovery.filter((item) => item.stage !== "needs_attention").length,
+    metadataRetryExhausted: recovery.filter((item) => item.stage === "needs_attention").length,
+    verifiedPublications, awaitingVerification,
+    updateFailures: queued.filter((item) => TERMINAL_UPDATE_FAILURE.has(updateStatus(item))).length,
+    listingUpdates: verifiedPublications,
+  };
+}
+
+function completionStatus(summary, completeStatus = "complete") {
+  return !summary.researchComplete ? "pending"
+    : summary.metadataRetriesPending || summary.metadataRetryExhausted ? "optimisation_blocked"
+    : summary.awaitingVerification ? "optimisation_verification_pending"
+    : summary.updateFailures ? "optimisation_update_failed" : completeStatus;
+}
 
 // Persist identifiers, not provider text or source snippets, in operational failure records.
 export function researchFailureDetail(error, stage) {
@@ -86,7 +149,7 @@ export function researchFailureDetail(error, stage) {
 
 export function countTechnicalFailures(results = []) {
   return results.filter((result) => result.optimisation?.technical === true ||
-    result.updateDispatch?.ok === false).length;
+    (result.updateDispatch?.ok === false && !VERIFIED_UPDATE.has(result.update?.observedStatus))).length;
 }
 
 export async function runResearchTick({
@@ -105,14 +168,24 @@ export async function runResearchTick({
   if (!acquired.claimed) return { status: "already_running" };
   try {
     if (acquired.lease.backend !== "r2") return { status: "durable_state_not_configured" };
-    await updateTick();
     const week = londonWeek(started);
     const cycle = reviewCycle(started);
     const state = await readState() || { cursor: 0 };
+    // "completed" remains the legacy research-plan flag. Persist a distinct
+    // outcome so a drained search queue cannot be mistaken for published edits.
+    const refreshCompletion = () => {
+      const summary = summariseState(state);
+      state.completion = { ...summary, status: completionStatus(summary) };
+    };
+    const persist = async () => { refreshCompletion(); await writeState(state); };
+    const archiveState = async (archiveWeek) => { refreshCompletion(); await archive(archiveWeek, state); };
+    seedMetadataRetries(state, started);
+    const updateOutcome = await updateTick({ trackedKeys: (state.results || []).map((row) => row.update?.key).filter(Boolean) });
+    reconcileUpdateEvidence(state, updateOutcome);
     if (state.week !== week) {
       const audit = await getAudit(started);
       if (!validMondayAudit(audit, started)) return { status: "monday_audit_unavailable" };
-      if (state.week && !state.completed) await archive(state.week, state);
+      if (state.week && !state.completed) await archiveState(state.week);
       const currentCatalogue = await getBooks();
       const limit = batchSize(env);
       const selection = selectWeeklyBatch(currentCatalogue, state.cursor || 0, limit);
@@ -130,7 +203,7 @@ export async function runResearchTick({
       const next = new Map();
       for (const item of [...carryPending, ...failed, ...selection.books]) {
         if (next.size >= limit) break;
-        if (Number.isSafeInteger(item.ebookId) && item.ebookId > 0) next.set(item.ebookId, item);
+        if (Number.isSafeInteger(item.ebookId) && item.ebookId > 0 && !state.metadataRecovery[item.ebookId]) next.set(item.ebookId, item);
       }
       state.week = week;
       state.cycle = cycle;
@@ -140,14 +213,89 @@ export async function runResearchTick({
         ebookId: row.ebookId, publicListing: row.publicListing,
       }));
       state.results = [];
-      state.inProgress = null;
-      state.technicalRetry = null;
+      // A rollover is not permission to repeat a reserved search or draft.
+      const resumed = next.get(state.inProgress?.ebookId);
+      const preserveCheckpoint = resumed && (!state.inProgress.asin || resumed.asin === state.inProgress.asin);
+      if (!preserveCheckpoint) state.inProgress = null;
+      if (!state.technicalRetry || !next.has(state.technicalRetry.ebookId)) state.technicalRetry = null;
       state.lastTechnicalFailure = null;
       state.completed = false;
-      await writeState(state);
+      await persist();
     }
-    if (state.completed) return { status: "already_complete", week, cycle, listingUpdates: 0,
-      proposalCounts: countProposals(state.results), technicalFailures: countTechnicalFailures(state.results) };
+    // Do not rerun search or competitor capture for a title whose saved evidence
+    // was blocked only by identity/metadata. Prior completed weekly records are
+    // migrated in place, including the original evidence and exact ebook IDs.
+    const hasDueRetry = () => Object.entries(state.metadataRecovery).some(([, item]) =>
+      item.stage !== "needs_attention" && +now() >= Date.parse(item.nextRetryAt));
+    const retry = !state.pending?.length && Object.entries(state.metadataRecovery).find(([, item]) =>
+      item.stage !== "needs_attention" && +started >= Date.parse(item.nextRetryAt));
+    if (retry) {
+      const [id, entry] = retry;
+      const currentBook = (await getBooks()).find((item) => item.ebookId === Number(id));
+      const evidence = state.auditEvidence?.find((row) => row.ebookId === Number(id))
+        || (await getAudit(started))?.publicAudit?.listings?.find((row) => row.ebookId === Number(id));
+      const pendingProposal = entry.stage === "ready_to_queue";
+      if (!currentBook || entry.stage === "proposal_running" || entry.research.asin !== currentBook.asin) {
+        entry.reason = !currentBook ? "catalogue_title_unavailable"
+          : entry.stage === "proposal_running" ? "previous_proposal_outcome_unknown" : "saved_research_identity_changed";
+        entry.stage = "needs_attention";
+      } else {
+        try {
+          if (!pendingProposal) {
+            entry.attempts += 1;
+            const metadata = await getMetadata();
+            entry.stage = "proposal_running";
+            await persist();
+            const markets = entry.research.competitorEvidence?.markets || {};
+            const safeEvidence = Object.values(markets).some((market) => market.status === "blocked") ? {
+              ...entry.research, competitorEvidence: {
+                ...entry.research.competitorEvidence,
+                markets: Object.fromEntries(Object.entries(markets).map(([market, value]) => [market, { ...value, listings: [] }])),
+              },
+            } : entry.research;
+            entry.proposal = await draft(currentBook, safeEvidence, metadata, { now: started, liveListing: evidence });
+            entry.reason = metadataRetryReason(entry.proposal);
+            entry.stage = entry.reason ? "awaiting_metadata" : "ready_to_queue";
+            await persist();
+          }
+          if (entry.reason && entry.stage === "awaiting_metadata") {
+            if (entry.attempts >= MAX_METADATA_ATTEMPTS) entry.stage = "needs_attention";
+          } else {
+            const recovered = { ...entry.research, ebookId: Number(id), optimisation: entry.proposal };
+            if (entry.proposal?.status === "approved") recovered.update = await queueUpdate(week, currentBook, entry.proposal);
+            const index = state.results.findIndex((result) => result.ebookId === Number(id));
+            if (index < 0) state.results.push(recovered); else state.results[index] = recovered;
+            delete state.metadataRecovery[id];
+            if (recovered.update?.status === "prepared") {
+              await persist();
+              const dispatched = await updateTick({ trackedKeys: [recovered.update.key].filter(Boolean) });
+              recovered.updateDispatch = dispatched;
+              reconcileUpdateEvidence(state, dispatched);
+            }
+          }
+        } catch (error) {
+          if (entry.stage === "proposal_running") entry.stage = "needs_attention";
+          entry.reason = researchFailureDetail(error, "optimisation_recovery").code;
+          entry.failure = researchFailureDetail(error, "optimisation_recovery");
+          if (entry.stage === "awaiting_metadata" && entry.attempts >= MAX_METADATA_ATTEMPTS) entry.stage = "needs_attention";
+          if (entry.stage === "ready_to_queue") {
+            entry.queueAttempts = (entry.queueAttempts || 0) + 1;
+            if (entry.queueAttempts >= MAX_METADATA_ATTEMPTS) entry.stage = "needs_attention";
+          }
+        }
+        entry.nextRetryAt = new Date(+started + METADATA_RETRY_MS).toISOString();
+      }
+      await persist();
+      if (state.completed) await archiveState(week);
+    }
+    if (state.completed) {
+      // Save migrations and reconciled downstream verification even if no
+      // new research was scheduled.
+      await persist();
+      const summary = summariseState(state);
+      return { status: hasDueRetry() ? "pending" : completionStatus(summary, "already_complete"), week, cycle, ...summary,
+        proposalCounts: countProposals(state.results), technicalFailures: countTechnicalFailures(state.results) };
+    }
     if (state.pending.length && inWeeklyWindow(now(), "update") && londonWeek(now()) === week) {
       const book = state.pending[0];
       const recordFailure = async (stage, error, partial = {}) => {
@@ -165,11 +313,11 @@ export async function runResearchTick({
           state.technicalRetry = null;
         }
         state.updatedAt = now().toISOString();
-        await writeState(state);
+        await persist();
         if (!state.pending.length) {
           state.completed = true;
-          await archive(week, state);
-          await writeState(state);
+          await archiveState(week);
+          await persist();
         }
         return { status: state.completed ? "complete" : "pending", week, cycle,
           processed: state.results.length, pending: state.pending.length,
@@ -188,7 +336,7 @@ export async function runResearchTick({
           throw error;
         }
         state.requestsReserved += 1;
-        await writeState(state);
+        await persist();
       };
       let result = state.inProgress;
       if (!result || result.ebookId !== book.ebookId) {
@@ -197,13 +345,13 @@ export async function runResearchTick({
           if (error?.code === 'research_monthly_limit') {
             state.lastTechnicalFailure = { ebookId: book.ebookId,
               ...researchFailureDetail(error, "discovery"), at: now().toISOString() };
-            await writeState(state);
+            await persist();
             return { status: 'research_monthly_limit', week, ebookId: book.ebookId };
           }
           return recordFailure("discovery", error);
         }
         state.inProgress = result;
-        await writeState(state);
+        await persist();
       }
       const auditedBook = state.auditEvidence?.find((row) => row.ebookId === book.ebookId)?.publicListing;
       if (auditedBook?.status === "captured" && auditedBook.data?.asin === book.asin) {
@@ -214,8 +362,10 @@ export async function runResearchTick({
           result.competitors[market] = [...leads, ...(result.competitors[market] || [])].filter((lead, i, all) => all.findIndex((x) => x.asin === lead.asin) === i);
         }
       }
-      try { result.competitorEvidence = await captureEvidence(result); }
-      catch (error) { return recordFailure("competitor_evidence", error, result); }
+      if (!result.competitorEvidence) {
+        try { result.competitorEvidence = await captureEvidence(result); await persist(); }
+        catch (error) { return recordFailure("competitor_evidence", error, result); }
+      }
       // Amazon may deny competitor product-page capture while its own public
       // Kindle listing and independent dated topic sources remain verifiable.
       // Do not keep the entire 40-book research queue stuck on this one title.
@@ -234,8 +384,8 @@ export async function runResearchTick({
           }
         : result;
       if (amazonBlocked) {
-        result.limitations = [...(result.limitations || []),
-          "Amazon competitor pages blocked: comparable-price proposals disabled; evidence-backed metadata review may continue."];
+        const warning = "Amazon competitor pages blocked: comparable-price proposals disabled; evidence-backed metadata review may continue.";
+        result.limitations = [...new Set([...(result.limitations || []), warning])];
       }
       try {
         let liveListing = state.auditEvidence?.find((row) => row.ebookId === book.ebookId);
@@ -245,7 +395,11 @@ export async function runResearchTick({
             ? currentAudit.publicAudit?.listings?.find((row) => row.ebookId === book.ebookId)
             : null;
         }
-        result.optimisation = await draft(book, draftResearch, await getMetadata(), { now: now(), liveListing });
+        if (!result.optimisation) {
+          const metadata = await getMetadata();
+          result.optimisation = await draft(book, draftResearch, metadata, { now: now(), liveListing });
+          await persist(); // retain a paid proposal before attempting the queue
+        }
       } catch (error) {
         return recordFailure("proposal", error, result);
       }
@@ -254,6 +408,12 @@ export async function runResearchTick({
         catch (error) { return recordFailure("queue", error, result); }
       }
       state.results.push(result);
+      seedMetadataRetries(state, now());
+      const recovery = state.metadataRecovery[book.ebookId];
+      if (recovery?.attempts === 0) {
+        recovery.attempts = 1;
+        recovery.nextRetryAt = new Date(+now() + METADATA_RETRY_MS).toISOString();
+      }
       state.inProgress = null;
       state.cursor = book.ebookId;
       state.pending.shift();
@@ -261,19 +421,23 @@ export async function runResearchTick({
       state.updatedAt = now().toISOString();
       // Cursor and result are committed together. A crash can repeat a search,
       // but cannot silently skip an ebook or trigger a KDP listing update.
-      await writeState(state);
+      await persist();
       // A final research tick can otherwise leave a prepared update stranded
       // until after Thursday's submission cutoff. Reconcile immediately.
       if (result.update?.status === "prepared") {
-        try { result.updateDispatch = await updateTick(); }
+        try {
+          result.updateDispatch = await updateTick({ trackedKeys: [result.update.key].filter(Boolean) });
+          reconcileUpdateEvidence(state, result.updateDispatch);
+        }
         catch (error) { result.updateDispatch = { ok: false, status: "update_dispatch_failed",
           failure: researchFailureDetail(error, "update_dispatch") }; }
-        await writeState(state);
+        await persist();
       }
     }
-    if (!state.pending.length) { state.completed = true; await archive(week, state); await writeState(state); }
-    return { status: state.completed ? "complete" : "pending", week, cycle, processed: state.results.length, pending: state.pending.length,
-      listingUpdates: 0, proposalCounts: countProposals(state.results),
+    if (!state.pending.length) { state.completed = true; await archiveState(week); await persist(); }
+    const summary = summariseState(state);
+    return { status: hasDueRetry() ? "pending" : completionStatus(summary), week, cycle, processed: state.results.length, pending: state.pending.length,
+      ...summary, proposalCounts: countProposals(state.results),
       technicalFailures: countTechnicalFailures(state.results) };
   } finally { await release(acquired.lease); }
 }

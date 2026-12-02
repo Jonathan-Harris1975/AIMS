@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef } from '../services/kdp/engine/kdpMetadata.ts';
+import { assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef } from '../services/kdp/engine/kdpMetadata.ts';
 
 const source = fs.readFileSync(new URL('../services/kdp/engine/browser/scanBookshelf.js', import.meta.url), 'utf8');
 const edit = (id, format = 'kindle') => `/action/dualbookshelf.editkindledetails/en_US/title-setup/${format}/${id}/details`;
@@ -142,4 +142,61 @@ test('Bookshelf timeout after a failed page transition reports a bounded identit
     /Bookshelf pagination stalled after page 1/,
   );
   assert.equal(reloads, 0, 'click-only pagination must not reset to an unverified first page');
+});
+
+
+test('browser rejects a superficially changed page which repeats any stable title/format', async () => {
+  const page = paginatedPage(2);
+  await assert.rejects(collectBookshelfRefsViaBrowser(page, {
+    scanPage: async p => p.index ? { ...pageScan(1), refs: [...pageScan(0).refs, ...pageScan(1).refs] } : pageScan(0),
+    navigate: async () => {}, throttle: async () => {},
+  }), /repeated a title\/format/);
+});
+
+test('after a next URL is reached with stale rows, do not click Next and skip an unseen page', async () => {
+  let url = 'https://kdp.amazon.com/en_US/bookshelf?page=1';
+  let clicks = 0;
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({
+      count: async () => 1, getAttribute: async () => '/en_US/bookshelf?page=2', click: async () => { clicks++; },
+    }) }),
+    waitForFunction: async () => { throw new Error('rows incomplete'); }, reload: async () => {},
+  };
+  await assert.rejects(collectBookshelfRefsViaBrowser(page, {
+    scanPage: async () => pageScan(0),
+    navigate: async (_, next) => { url = String(next).includes('page=2') ? next : url; },
+    throttle: async () => {},
+  }), /pagination stalled/);
+  assert.equal(clicks, 0);
+});
+
+test('a terminated browser scan cannot be complete below the signed-in catalogue count', () => {
+  assert.throws(() => assertBookshelfCoverage(20, 40), /incomplete inventory/);
+  assert.doesNotThrow(() => assertBookshelfCoverage(40, 40));
+});
+
+
+test('a timed-out direct next URL can recover on that verified URL without another click', async () => {
+  let index = 0, clicks = 0, reloads = 0;
+  let url = 'https://kdp.amazon.com/en_US/bookshelf?page=1';
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({
+      count: async () => index === 0 ? 1 : 0, getAttribute: async () => '/en_US/bookshelf?page=2', click: async () => { clicks++; },
+    }) }),
+    reload: async () => { assert.match(url, /page=2/); reloads++; index = 1; },
+  };
+  const result = await collectBookshelfRefsViaBrowser(page, {
+    scanPage: async () => pageScan(index),
+    navigate: async (_, next) => {
+      if (!next.includes('page=2')) return;
+      url = next;
+      throw new Error('navigation timed out after URL committed');
+    },
+    throttle: async () => {},
+  });
+  assert.equal(result.pagesScanned, 2);
+  assert.equal(reloads, 1);
+  assert.equal(clicks, 0);
 });

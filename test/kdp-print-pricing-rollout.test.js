@@ -156,3 +156,53 @@ test("different final page counts set different automatic print maximums", () =>
   assert.deepEqual(plan.changes, { GBP: "16.99", USD: "19.99" });
   assert.match(plan.priceExplanations.GBP, /185 final PDF pages/);
 });
+
+
+test("print inventory with no live edition is explicit no work, not repricing success", async () => {
+  const h = harness({ jobs: async () => [], sync: async () => assert.fail("must not sign in") });
+  const report = await h.run();
+  assert.equal(report.status, "no_live_print_editions");
+  assert.equal(report.examined, 0);
+  assert.equal(report.ok, false);
+  assert.equal(report.kdpWritesPerformed, false);
+  assert.deepEqual(h.store.get("pricing/print/latest.json"), report);
+});
+
+test("a pending print price intent with no exact target is not falsely verified or resubmitted", async () => {
+  const h = harness({ sync: async () => assert.fail("malformed intent must be held before browsing") });
+  h.store.set("pricing/print/ledger.json", {
+    version: 1,
+    entries: { "12:paperback": { status: "submitted", titleId: job.titleId, format: job.format,
+      startedAt: "2026-11-01T00:00:00Z", changes: {} } },
+  });
+  const result = await h.run();
+  assert.equal(result.ok, false);
+  assert.equal(result.examined, 0);
+  assert.deepEqual(result.results, [{ key: "12:paperback", status: "needs_attention",
+    reason: "invalid_pending_print_price_intent" }]);
+  assert.equal(h.published.length, 0);
+});
+
+test("a signed-in verification outage cannot erase an earlier print price submission intent", async () => {
+  let unavailable = false;
+  const h = harness({ sync: async () => {
+    if (unavailable) throw new Error("sign-in temporarily unavailable");
+    return signedIn;
+  } });
+  await h.run();
+  h.setNow("2026-11-23T18:00:00Z");
+  unavailable = true;
+  const result = await h.run();
+  assert.equal(result.ok, false);
+  assert.equal(result.examined, 0);
+  assert.equal(result.results[0].status, "print_price_verification_blocked");
+  const saved = h.store.get("pricing/print/ledger.json").entries["12:paperback"];
+  assert.equal(saved.status, "submitted");
+  assert.deepEqual(saved.changes, { GBP: "15.99", USD: "19.99" });
+  unavailable = false;
+  h.setNow("2026-11-25T18:00:00Z");
+  const later = await h.run();
+  assert.equal(later.kdpWritesPerformed, false);
+  assert.equal(later.results[0].status, "needs_attention");
+  assert.equal(h.published.length, 1);
+});

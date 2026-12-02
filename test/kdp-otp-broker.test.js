@@ -113,3 +113,25 @@ test("stale retry from an earlier login cannot satisfy the current OTP challenge
   assert.equal(getKdpOtpDeliveryStatus().reason, "consumed");
   assert.equal(JSON.stringify(getKdpOtpDeliveryStatus()).includes("987654"), false);
 });
+
+test("an authorized SMS arriving after a delay satisfies an active challenge only", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  process.env.KDP_OTP_ALLOWED_SENDERS = "Amazon";
+  const challenge = beginKdpOtpChallenge({ timeoutMs: 45_000 });
+  t.mock.timers.tick(20_000);
+  assert.equal(deliverKdpOtpFromTextBee({
+    sender: "Amazon", message: "Amazon security code 123456", receivedAt: new Date().toISOString(),
+  }).accepted, true);
+  assert.equal(await challenge.promise, "123456");
+});
+
+test("no SMS results in a bounded timeout and leaves no challenge to consume", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const challenge = beginKdpOtpChallenge({ timeoutMs: 30_000 });
+  const rejected = assert.rejects(challenge.promise, /challenge timed out/);
+  t.mock.timers.tick(30_000);
+  await rejected;
+  assert.deepEqual(getKdpOtpChallengeStatus(), { active: false });
+  assert.equal(deliverKdpOtpFromTextBee({ sender: "Amazon", message: "Amazon code 123456" }).reason,
+    "no_active_challenge");
+});

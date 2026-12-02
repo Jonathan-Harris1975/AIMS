@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pricingApplied } from '../services/kdp/engine/kdpPricingUpdate.ts'
+import { KdpGuardedPricePreflightError, pricingApplied, publishGuardedUkKindlePrice } from '../services/kdp/engine/kdpPricingUpdate.ts'
 import { normalizeBookMetadata } from '../services/kdp/engine/metadataStore.ts'
 
 function book(overrides = {}) {
@@ -83,4 +83,60 @@ test('KDP pricing verification prefers exact storefront values and matches legac
     ),
     true,
   )
+})
+
+function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPrice = false } = {}) {
+  const intent = { titleId: 'A123456789012', asin: 'B012345678', previousMinor: 499, targetMinor: 647 }
+  const signedIn = { asin: liveAsin, royaltyPlan: '70_PERCENT', fileSizeKb: '400',
+    prices: { UK: ukPrice, US: '7.99', DE: '6.49' } }
+  let url, clicks = 0, fills = 0
+  const page = { url: () => url, waitForFunction: async () => {}, evaluate: async () => structuredClone(signedIn) }
+  const deps = {
+    usePage: fn => fn(page),
+    navigate: async (_, dest) => { url = dest; return { ok: () => true } },
+    dismiss: async () => {},
+    fill: async (_, format, changes) => {
+      fills++
+      assert.equal(format, 'kindle')
+      assert.deepEqual(changes, { prices: { GBP: '6.47' } })
+      signedIn.prices.UK = changes.prices.GBP
+      if (changeOtherPrice) signedIn.prices.DE = '6.89'
+      return { filled: ['prices'], skipped: [] }
+    },
+    submit: async () => { clicks++; return 'Publish Your Kindle eBook' },
+    pageErrors: async () => [],
+  }
+  return { intent, deps, clicks: () => clicks, fills: () => fills }
+}
+
+test('guarded royalty submission touches only the verified UK price then clicks Publish once', async () => {
+  const p = guardedPage()
+  const r = await publishGuardedUkKindlePrice(p.intent, p.deps)
+  assert.equal(r.published, true)
+  assert.equal(p.clicks(), 1)
+  assert.equal(p.fills(), 1)
+})
+
+test('guarded royalty preflight refuses a changed ASIN or stale current price before editing', async () => {
+  for (const bad of [{ liveAsin: 'B099999999' }, { ukPrice: '5.99' }]) {
+    const p = guardedPage(bad)
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), KdpGuardedPricePreflightError)
+    assert.equal(p.fills(), 0)
+    assert.equal(p.clicks(), 0)
+  }
+})
+
+test('guarded pricing blocks an auto-recomputed foreign marketplace price', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /outside the intended marketplace/)
+  assert.equal(p.fills(), 1)
+  assert.equal(p.clicks(), 0)
+})
+
+test('the only submission click is never retried after an ambiguous result', async () => {
+  const p = guardedPage()
+  let clicks = 0
+  p.deps.submit = async () => { clicks++; throw new Error('response lost during submit') }
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
+  assert.equal(clicks, 1)
 })

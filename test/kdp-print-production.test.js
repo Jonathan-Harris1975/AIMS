@@ -4,7 +4,7 @@ import { calculatePrintCover, parsePdfInfo, validatePrintSourceText } from "../s
 import { calculatePrintPrice, planPrintPrices } from "../services/kdp/printPricePolicy.js";
 import { utcPrintWeek, canAttemptPrintJob } from "../services/kdp/printState.js";
 import { categorySpecsFromKindle, existingPrintMatches, choosePrintCandidates, printWindowAllowsAction, isPlatformQuotaRejection,
-  runPrintProduction, successfulPrintRun, inspectPrintBookshelfWithRetry } from "../services/kdp/printProduction.js";
+  runPrintProduction, successfulPrintRun, inspectPrintBookshelfWithRetry, verifyKindleCatalogueInventory } from "../services/kdp/printProduction.js";
 import { normalizeAiDeclaration } from "../services/kdp/printAiDisclosure.js";
 import { publicPurchaseControls, verifyPrintIdentity } from "../services/kdp/printVerification.js";
 
@@ -214,4 +214,15 @@ test("Friday print submission stays closed even when a live run is requested", a
   assert.equal(result.ok, false);
   assert.equal(result.status, "outside_print_window");
   assert.equal(result.kdpWritesPerformed, false);
+});
+
+test("print inventory cannot substitute print rows for missing or conflicting Kindle identities", () => {
+  const book = { ebookId: 7, asin: "B012345678" };
+  const kindle = { titleId: "KINDLE7", format: "kindle", asin: book.asin };
+  const print = { titleId: "PRINT7", format: "paperback", asin: book.asin };
+  const checks = refs => verifyKindleCatalogueInventory({ refs, pagesScanned: 2 }, [book]);
+  assert.doesNotThrow(() => checks([kindle, print]));
+  assert.throws(() => checks([print]), /ebook 7/);
+  assert.throws(() => checks([kindle, { ...kindle, titleId: "KINDLEDUP" }]), /ebook 7/);
+  assert.throws(() => checks([{ ...kindle, asinConflict: true }]), /ebook 7/);
 });
