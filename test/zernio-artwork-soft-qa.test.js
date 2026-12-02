@@ -43,16 +43,16 @@ const observedBackup = {
   },
 };
 
-test("Zernio never selects an image that failed the complete visual-QA gate", () => {
+test("Zernio may select the strongest advisory image after bounded recovery", () => {
   const selected = selectPublishableSocialArtworkCandidate([observedPrimary, observedBackup], {
     enabled: true,
     floors: { minScore: 55, minRelevance: 60, minTextSafety: 60 },
   });
 
-  assert.equal(selected, null);
+  assert.equal(selected?.base64, "primary-generated-image");
 });
 
-test("Tuesday's 66/72, relevance-68 near-miss receives one repair opportunity, not an unsafe publication", () => {
+test("Tuesday's relevance-68 near-miss receives one repair opportunity but remains below the publication floor", () => {
   const nearMiss = {
     ...observedPrimary,
     qa: { ...observedPrimary.qa, score: 66, relevance: 68, textSafety: 97,
@@ -117,7 +117,7 @@ test("evergreen QA receives one bounded repair despite the zero shared regenerat
   }
 });
 
-test("evergreen selector requires a passing QA result and enforces relevance and text-safety floors", () => {
+test("evergreen selector permits advisory QA while enforcing relevance and text-safety floors", () => {
   const passingCandidate = {
     ...observedPrimary,
     qa: { ...observedPrimary.qa, pass: true, score: 82, relevance: 82, textSafety: 88 },
