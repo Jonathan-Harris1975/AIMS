@@ -148,6 +148,7 @@ test("scheduled Flex route sends the Flex tier and captures the upstream tier", 
     AI_MODEL_STANDARD: "openai/gpt-6.1-terra",
   });
   const payloads = [];
+  const observedUsage = [];
   globalThis.fetch = async (_url, options = {}) => {
     payloads.push(JSON.parse(options.body));
     return {
@@ -165,15 +166,17 @@ test("scheduled Flex route sends the Flex tier and captures the upstream tier", 
 
   try {
     const { resilientRequest } = await import(`../services/shared/utils/ai-service.js?flexDispatch=${Date.now()}`);
-    const result = await resilientRequest("rssRewrite", {
+    await resilientRequest("rssRewrite", {
       messages: [{ role: "user", content: "Summarise this public test item." }],
       maxRetries: 0,
       timeoutMs: 1000,
+      onUsage: (usage) => observedUsage.push(usage),
     });
     assert.equal(payloads.length, 1);
     assert.equal(payloads[0].model, "openai/gpt-5.6-luna");
     assert.equal(payloads[0].service_tier, "flex");
-    assert.equal(result.serviceTier, "flex");
+    assert.equal(observedUsage[0]?.requestedServiceTier, "flex");
+    assert.equal(observedUsage[0]?.serviceTier, "flex");
   } finally {
     restoreEnv(oldEnv);
     globalThis.fetch = oldFetch;
