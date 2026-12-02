@@ -171,7 +171,7 @@ test("scheduled Flex route sends the Flex tier and captures the upstream tier", 
       timeoutMs: 1000,
     });
     assert.equal(payloads.length, 1);
-    assert.equal(payloads[0].model, "openai/gpt-6.1-terra");
+    assert.equal(payloads[0].model, "openai/gpt-5.6-luna");
     assert.equal(payloads[0].service_tier, "flex");
     assert.equal(result.serviceTier, "flex");
   } finally {
