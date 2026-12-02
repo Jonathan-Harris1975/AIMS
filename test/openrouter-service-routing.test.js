@@ -8,7 +8,6 @@ const OPENROUTER_ENV_NAMES = [
   "OPENROUTER_ANTHROPIC_4_6",
   "OPENROUTER_CLAUDE_SONNET_5",
   "OPENROUTER_CLAUDE_OPUS",
-  "OPENROUTER_CLAUDE_OPUS_TEST_OVERRIDE",
   "OPENROUTER_CLAUDE_OPUS_4_7",
   "OPENROUTER_GPT_5_6_SOL",
   "OPENROUTER_FREE_PRIMARY_MODEL",
@@ -259,11 +258,10 @@ test("Comms Hub skips known-bad free routes and uses the economy paid safety net
   }
 });
 
-test("Claude Opus 5 is blocked even when a deployment override selects it", async () => {
-  const oldEnv = snapshotEnv([...OPENROUTER_ENV_NAMES, "OPENROUTER_CLAUDE_OPUS_TEST_OVERRIDE"]);
+test("Claude Opus 5 is blocked even when a deployment alias selects it", async () => {
+  const oldEnv = snapshotEnv(OPENROUTER_ENV_NAMES);
   applySpreadsheetOpenRouterEnv();
-  process.env.OPENROUTER_CLAUDE_OPUS = "anthropic/claude-opus-5";
-  process.env.OPENROUTER_CLAUDE_OPUS_TEST_OVERRIDE = "anthropic/claude-opus-5.5";
+  process.env.OPENROUTER_CLAUDE_OPUS = "anthropic/claude-opus-5.5";
 
   try {
     const { getProviderDiagnosticsForRoute } = await import(`../services/shared/utils/ai-service.js?blockOpus5=${Date.now()}`);
