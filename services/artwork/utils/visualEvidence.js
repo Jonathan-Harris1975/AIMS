@@ -29,6 +29,11 @@ export function createVisualEvidenceTracker({ mode, prompt, now = new Date(), be
     },
     reviewed(row, qa) {
       row.qaPass = qa?.pass === true;
+      row.qaThreshold = qa?.threshold ?? null;
+      row.qaRelevance = qa?.relevance ?? null;
+      row.qaTextSafety = qa?.textSafety ?? null;
+      row.qaHardDefects = qa?.hardDefects || [];
+      row.qaDefects = qa?.defects || [];
       row.qaScore = typeof qa?.score === "number" && Number.isFinite(qa.score) ? qa.score : null;
     },
     qaUsage(event) {
