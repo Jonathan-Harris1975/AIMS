@@ -2206,10 +2206,12 @@ async function runPublishJobImpl({
       throw error;
     }
     if (!renderedVideoQa.pass) {
-      // A render that misses the configured quality score is not publishable.
-      // Keep the already-paid asset for bounded repair and recovery, but never
-      // convert a failed QA result into a successful schedule submission.
-      const blockSoftQaFailures = true;
+      // Technical failures and hard visual defects always block. A relevant,
+      // technically sound render with advisory composition/progression findings
+      // may continue to scheduling so the monthly audit can drive quality
+      // improvements without creating a missing daily post.
+      const blockSoftQaFailures = ["1", "true", "yes", "on"]
+        .includes(String(process.env.BLOTATO_RENDERED_QA_BLOCK_SOFT_FAILURES || "false").trim().toLowerCase());
       const qaPublication = assessRenderedVideoQaPublication(renderedVideoQa, {
         blockSoftFailures: blockSoftQaFailures,
       });
@@ -2223,11 +2225,11 @@ async function runPublishJobImpl({
         mediaUrl: video.mediaUrl,
         renderedVideoQa: {
           ...renderedVideoQa,
-          acceptedAfterSoftFailure: false,
-          acceptedForScheduling: false,
+          acceptedAfterSoftFailure: !qaPublication.block,
+          acceptedForScheduling: !qaPublication.block,
         },
       });
-      warn("blotato.finished_video.qa_failed", {
+      warn(qaPublication.block ? "blotato.finished_video.qa_failed" : "blotato.finished_video.qa_advisory", {
         sessionId,
         lane: lane.slug,
         visualId: video.visualId,
@@ -2241,7 +2243,12 @@ async function runPublishJobImpl({
         hardQaFailure,
         blockSoftQaFailures,
       });
-      throw buildRenderedVideoQaError(renderedVideoQa);
+      if (qaPublication.block) throw buildRenderedVideoQaError(renderedVideoQa);
+      renderedVideoQa = {
+        ...renderedVideoQa,
+        acceptedAfterSoftFailure: true,
+        acceptedForScheduling: true,
+      };
     }
     info(renderedVideoQa.pass ? "blotato.finished_video.qa_passed" : "blotato.finished_video.qa_accepted", {
       sessionId,
