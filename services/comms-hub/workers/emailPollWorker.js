@@ -99,7 +99,7 @@ export class CommsHubEmailPollWorker {
     return result;
   }
 
-  async runOnce({ limit, force = false, lookbackUids = 0, now: nowValue = new Date() } = {}) {
+  async runOnce({ limit, force = false, manual = false, lookbackUids = 0, now: nowValue = new Date() } = {}) {
     if (this.running || this.stopping) {
       const reason = this.stopping ? 'stopping' : 'already_running';
       log.info('commsHub.emailPoll.skipped', { workerId: this.workerId, reason });
@@ -142,6 +142,7 @@ export class CommsHubEmailPollWorker {
       accountKey,
       mailbox,
       force,
+      manual,
       requestedLimit: limit || null,
       requestedLookbackUids,
     });
@@ -159,6 +160,7 @@ export class CommsHubEmailPollWorker {
         workerId: this.workerId,
         now: now.toISOString(),
         leaseExpiresAt: new Date(now.getTime() + this.context.config.emailPollLeaseMs).toISOString(),
+        allowEarly: manual,
       });
 
       if (!state) {
@@ -170,6 +172,7 @@ export class CommsHubEmailPollWorker {
           accountKey,
           mailbox,
           reason: 'not_due',
+          manual,
           nextAttemptAt: current?.next_attempt_at || null,
           leaseExpiresAt: current?.lease_expires_at || null,
           leased: Boolean(current?.lease_owner),

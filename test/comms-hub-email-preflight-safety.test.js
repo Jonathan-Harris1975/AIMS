@@ -50,6 +50,42 @@ test("first email poll performs bounded recent recovery before establishing the 
   assert.equal(calls.complete[0].uidValidity, 77);
 });
 
+test("manual email poll runs without forcing a replay and still respects business hours", async () => {
+  const calls = { claim: [], reset: 0, cursor: 0 };
+  const context = {
+    config: {
+      emailPollWorkerEnabled: true, emailPollMs: 60_000, emailPollLeaseMs: 180_000, emailPollBatchSize: 25,
+      emailHistoricalBackfillEnabled: false, oneComEmailAccountKey: "info", oneComMailbox: "INBOX",
+      businessTimeZone: "Europe/London", businessStartHour: 9, businessEndHour: 17,
+    },
+    operationsRepository: {
+      async resetEmailPollStateForReplay() { calls.reset += 1; },
+      async claimEmailPollState(value) { calls.claim.push(value); return { last_uid: 50, uid_validity: 77, attempts: 1 }; },
+      async completeEmailPollState(value) { return value; },
+      async failEmailPollState() { throw new Error("must not fail"); },
+    },
+    oneComMail: {
+      async getMailboxCursor() { calls.cursor += 1; return { mailbox: "INBOX", uidValidity: 77, highestUid: 50 }; },
+      async fetchMessages() { return { uidValidity: 77, highestUid: 50, messages: [] }; },
+    },
+    emailService: { async persistFetched() { throw new Error("no messages expected"); } },
+    quarantineService: { async quarantine() {} },
+  };
+
+  const worker = new CommsHubEmailPollWorker({ context });
+  const result = await worker.runOnce({ manual: true, now: new Date("2026-09-07T10:00:00.000Z") });
+  assert.equal(result.processed, 0);
+  assert.equal(calls.reset, 0);
+  assert.equal(calls.claim.length, 1);
+  assert.equal(calls.claim[0].allowEarly, true);
+  assert.equal(calls.cursor, 1);
+
+  const closedHours = await worker.runOnce({ manual: true, now: new Date("2026-09-07T20:00:00.000Z") });
+  assert.equal(closedHours.skipped, true);
+  assert.equal(closedHours.reason, "outside_business_hours");
+  assert.equal(calls.claim.length, 1);
+});
+
 test("forced email poll can re-check a bounded UID window without moving the watermark backwards", async () => {
   const calls = { fetch: [], persist: [], complete: [] };
   const context = {

@@ -1895,7 +1895,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return rows(result)[0] || null;
   }
 
-  async claimEmailPollState({ accountKey, mailbox, workerId, now, leaseExpiresAt }) {
+  async claimEmailPollState({ accountKey, mailbox, workerId, now, leaseExpiresAt, allowEarly = false }) {
     const result = await this.d1.query(
       `INSERT INTO comms_hub_email_poll_state
         (account_key, mailbox, last_uid, next_attempt_at, attempts, lease_owner, lease_expires_at, created_at, updated_at)
@@ -1905,10 +1905,10 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          lease_expires_at = excluded.lease_expires_at,
          attempts = comms_hub_email_poll_state.attempts + 1,
          updated_at = excluded.updated_at
-       WHERE comms_hub_email_poll_state.next_attempt_at <= excluded.updated_at
+       WHERE (? = 1 OR comms_hub_email_poll_state.next_attempt_at <= excluded.updated_at)
          AND (comms_hub_email_poll_state.lease_expires_at IS NULL OR comms_hub_email_poll_state.lease_expires_at <= excluded.updated_at)
        RETURNING *`,
-      [accountKey, mailbox, now, workerId, leaseExpiresAt, now, now]
+      [accountKey, mailbox, now, workerId, leaseExpiresAt, now, now, allowEarly ? 1 : 0]
     );
     return rows(result)[0] || null;
   }

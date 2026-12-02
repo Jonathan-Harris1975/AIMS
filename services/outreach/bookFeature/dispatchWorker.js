@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getObjectAsText } from "../../shared/utils/r2-client.js";
 import { OutreachRepository } from "../services/outreachRepository.js";
 import { checkCurrentContactAssessment } from "./contactEligibility.js";
+import { scheduledLondonOccurrence } from "./core.js";
 
 function backoff(attempt, now) {
   const minutes = Math.min(60, Math.max(1, 2 ** Math.max(0, attempt - 1)));
@@ -20,6 +21,7 @@ export class BookFeatureDispatchWorker {
   }
 
   async runOnce() {
+    if (!scheduledLondonOccurrence(this.now())) return { processed: false, reason: "outside_authorised_session" };
     const lease = await this.repository.claimOutbox();
     if (!lease) return { processed: false, reason: "no_authorised_work" };
     let handoffStarted = false;
@@ -85,7 +87,7 @@ export class BookFeatureDispatchWorker {
         bodyText: archived.pitch.body, subject: archived.pitch.subject, recipients: [email],
         idempotencyKey: context.idempotency_key, scheduledDelivery: true, beforeProviderHandoff: async () => {
           const latest = await this.repository.mode();
-          return latest.effective === "controlled_test" && !latest.killSwitch && latest.testRecipients.includes(email) &&
+          return Boolean(scheduledLondonOccurrence(this.now())) && latest.effective === "controlled_test" && !latest.killSwitch && latest.testRecipients.includes(email) &&
             !(await this.shared.isSuppressed(email, context.official_domain)) &&
             !(context.intended_email && await this.shared.isSuppressed(context.intended_email, context.official_domain)) &&
             Date.parse(lease.lease_expires_at) > this.now().getTime() &&

@@ -66,6 +66,33 @@ test('email poll state is initialised and leased in one D1 request', async () =>
   assert.equal(skipped, null);
 });
 
+test('manual email poll can claim before the next cadence without resetting the UID cursor', async () => {
+  const repo = new CommsOperationsRepository(new SqliteD1());
+  const initial = await repo.claimEmailPollState({
+    accountKey: 'info', mailbox: 'INBOX', workerId: 'worker-1',
+    now: '2026-09-19T10:00:00.000Z', leaseExpiresAt: '2026-09-19T10:03:00.000Z',
+  });
+  assert.equal(initial.last_uid, 0);
+  await repo.completeEmailPollState({
+    accountKey: 'info', mailbox: 'INBOX', workerId: 'worker-1', lastUid: 4321, uidValidity: 77,
+    nextAttemptAt: '2026-09-19T10:30:00.000Z', at: '2026-09-19T10:00:05.000Z',
+  });
+
+  const scheduled = await repo.claimEmailPollState({
+    accountKey: 'info', mailbox: 'INBOX', workerId: 'worker-2',
+    now: '2026-09-19T10:05:00.000Z', leaseExpiresAt: '2026-09-19T10:08:00.000Z',
+  });
+  assert.equal(scheduled, null);
+
+  const manual = await repo.claimEmailPollState({
+    accountKey: 'info', mailbox: 'INBOX', workerId: 'operator-1',
+    now: '2026-09-19T10:05:00.000Z', leaseExpiresAt: '2026-09-19T10:08:00.000Z', allowEarly: true,
+  });
+  assert.equal(manual.lease_owner, 'operator-1');
+  assert.equal(manual.last_uid, 4321);
+  assert.equal(manual.uid_validity, 77);
+});
+
 test('delivery-uncertain outbound email remains reconciliation-required and is not resent automatically', async () => {
   const repo = new CommsOperationsRepository(new SqliteD1());
   const base = { id: 'act-2', idempotencyKey: 'email:uncertain:1', conversationId: 'conv-2', channel: 'email', actionType: 'reply', requestSha256: 'sha-2' };
