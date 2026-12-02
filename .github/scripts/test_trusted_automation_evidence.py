@@ -20,6 +20,7 @@ spec.loader.exec_module(module)
 
 
 class RiskPolicyTests(unittest.TestCase):
+    @patch.object(module, "REPO", "example/AIMS")
     def test_ordinary_aims_python_scripts_are_eligible(self):
         self.assertFalse(module.sensitive_file("scripts/comms_worker_watch.py"))
         self.assertFalse(module.sensitive_file("scripts/test_comms_worker_watch.py"))
