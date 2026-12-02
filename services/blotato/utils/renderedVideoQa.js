@@ -12,7 +12,7 @@ import { AUDIO_QA_VERSION, reviewRenderedAudio } from "./renderedAudioQa.js";
 const execFileAsync = promisify(execFile);
 const DEFAULT_MIN_SECONDS = Number(process.env.BLOTATO_RENDERED_MIN_SECONDS || 35);
 const DEFAULT_MAX_SECONDS = Number(process.env.BLOTATO_RENDERED_MAX_SECONDS || 55);
-const DEFAULT_THRESHOLD = Number(process.env.BLOTATO_RENDERED_QA_THRESHOLD || 70);
+const DEFAULT_THRESHOLD = Math.min(70, Number(process.env.BLOTATO_RENDERED_QA_THRESHOLD) || 70);
 const DEFAULT_FRAME_COUNT = Math.max(4, Math.min(12, Number(process.env.BLOTATO_RENDERED_QA_FRAMES || 8)));
 const DEFAULT_MAX_BYTES = Math.max(10_000_000, Number(process.env.BLOTATO_RENDERED_QA_MAX_BYTES || 120_000_000));
 const RENDERED_VIDEO_QA_SCHEMA = Object.freeze({
