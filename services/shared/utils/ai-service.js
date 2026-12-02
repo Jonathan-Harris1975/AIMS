@@ -356,6 +356,17 @@ async function callOpenRouter(args) {
     if (args.relaxedParameters || args.signal?.aborted ||
         getServiceTier(args.routeKey, args.model) !== "flex" ||
         !(error?.code === "OPENROUTER_TIMEOUT" || [408, 429, 502, 503, 504].includes(Number(error?.status)))) throw error;
+    // Preserve an operational record when Flex is unavailable so a later standard
+    // response cannot hide that the lower-priority tier was requested and rejected.
+    warn("ai.openrouter.flex_fallback", {
+      routeKey: args.routeKey,
+      provider: args.providerId,
+      model: args.model,
+      requestedServiceTier: "flex",
+      fallbackServiceTier: "default",
+      status: error?.status ?? null,
+      code: error?.code ?? null,
+    });
     // Same model, prompt, schema and privacy policy; one bounded standard attempt.
     return callOpenRouterAttempt({ ...args, standardTier: true });
   }
