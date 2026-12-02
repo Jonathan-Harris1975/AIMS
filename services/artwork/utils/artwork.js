@@ -16,7 +16,7 @@ import { buildModelAwareArtworkPrompt } from "./artworkModelPrompt.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
 import { auditArtworkBase64 } from "./artworkVisualQa.js";
 import { resolveImageProviderPlan } from "../../blotato/utils/imageQualityGovernance.js";
-import { checkArtworkDuplicate, createVisualEvidenceTracker, persistVisualEvidence } from "./visualEvidence.js";
+import { checkArtworkDuplicate, createVisualEvidenceTracker, imageDigest, persistVisualEvidence } from "./visualEvidence.js";
 import { filterImagePayloadByCapabilities, getImageSupportedParameters } from "./openrouterImageCapabilities.js";
 import {
   artworkRetryDelayMs,
@@ -296,8 +296,9 @@ function candidateRank(candidate = {}) {
 /**
  * Both configured image providers may return a good, relevant social image
  * that misses only subjective composition/brand scoring. Keep hard pixel
- * defects blocking, but after all providers have been tried prefer the best
- * candidate that has already passed the complete QA gate.
+ * defects and the relevance/text-safety floors blocking, but after all
+ * providers and the bounded rescue have been tried allow the strongest
+ * advisory candidate to proceed to the monthly quality audit.
  */
 export function selectPublishableSocialArtworkCandidate(candidates = [], options = {}) {
   const enabled = options.enabled ?? false;
@@ -305,7 +306,6 @@ export function selectPublishableSocialArtworkCandidate(candidates = [], options
   const floors = { ...socialAdvisoryFloors(), ...(options.floors || {}) };
   return (Array.isArray(candidates) ? candidates : [])
     .filter((candidate) => candidate?.base64 && candidate?.qa)
-    .filter((candidate) => candidate.qa.pass === true)
     .filter((candidate) => (candidate.qa.hardDefects || []).length === 0)
     .filter((candidate) => Number(candidate.qa.score || 0) >= floors.minScore)
     .filter((candidate) => Number(candidate.qa.relevance || 0) >= floors.minRelevance)
@@ -669,6 +669,41 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
           error: rescueError?.message || String(rescueError),
         });
       }
+    }
+
+    const advisoryCandidate = selectPublishableSocialArtworkCandidate(qaCandidates, {
+      enabled: parseBoolean(process.env.SOCIAL_ARTWORK_VISUAL_QA_ALLOW_SOFT_FAILURES, true),
+    });
+    if (advisoryCandidate) {
+      const duplication = await checkArtworkDuplicate({
+        image: advisoryCandidate.base64,
+        briefHash: evidence?.record?.briefHash,
+      });
+      if (duplication.status === "unavailable") {
+        const failure = new Error("Durable artwork duplication check unavailable: " + duplication.reason);
+        failure.visualEvidenceUnavailable = true;
+        throw failure;
+      }
+      if (!duplication.duplicate) {
+        const assetHash = imageDigest(advisoryCandidate.base64);
+        const evidenceRow = evidence?.record?.attempts?.filter((item) => item.assetHash === assetHash).at(-1);
+        if (evidenceRow) {
+          evidenceRow.qaAdvisoryAccepted = true;
+          evidenceRow.duplicateCheck = duplication.status;
+        }
+        info("artwork.social.qa_advisory_accepted", {
+          provider: advisoryCandidate.provider?.id || null,
+          model: advisoryCandidate.provider?.model || null,
+          score: advisoryCandidate.qa.score,
+          relevance: advisoryCandidate.qa.relevance,
+          textSafety: advisoryCandidate.qa.textSafety,
+        });
+        return advisoryCandidate.base64;
+      }
+      warn("artwork.social.qa_advisory_duplicate_rejected", {
+        provider: advisoryCandidate.provider?.id || null,
+        model: advisoryCandidate.provider?.model || null,
+      });
     }
   }
 

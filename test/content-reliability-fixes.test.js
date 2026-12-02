@@ -173,7 +173,7 @@ test("newsletter generated artwork rejects diagnostic fallback", async () => {
   assert.doesNotMatch(hero, /NEWSLETTER_AI_EDGE_FALLBACK_IMAGE_URL/);
 });
 
-test("Blotato schedules block failed or unavailable rendered QA and use structured output", async () => {
+test("Blotato blocks hard rendered-QA failures and records advisory acceptance", async () => {
   const publish = await readFile(new URL("../services/blotato/utils/autoPublishService.js", import.meta.url), "utf8");
   const qa = await readFile(new URL("../services/blotato/utils/renderedVideoQa.js", import.meta.url), "utf8");
   const env = await readFile(new URL("../config/production.defaults.env", import.meta.url), "utf8");
@@ -183,7 +183,8 @@ test("Blotato schedules block failed or unavailable rendered QA and use structur
   assert.match(publish, /blotato\.render_reuse\.hit/);
   assert.match(publish, /if \(!renderedVideoQa\.pass\)/);
   assert.match(publish, /blotato-rendered-qa-unavailable/);
-  assert.match(publish, /acceptedForScheduling: false/);
+  assert.match(publish, /acceptedForScheduling: !qaPublication\.block/);
+  assert.match(publish, /if \(qaPublication\.block\) throw buildRenderedVideoQaError/);
   assert.doesNotMatch(publish, /qa_soft_failure_accepted/);
   assert.match(qa, /strictJsonResponseFormat\("blotato_rendered_video_qa"/);
   assert.match(qa, /max_tokens: 1400/);
@@ -191,7 +192,8 @@ test("Blotato schedules block failed or unavailable rendered QA and use structur
   assert.match(qa, /qa_infrastructure_unavailable/);
   assert.match(env, /^BLOTATO_RENDERED_QA_JSON_ATTEMPTS=2$/m);
   assert.match(env, /^BLOTATO_RENDERED_QA_INFRASTRUCTURE_FALLBACK=true$/m);
-  assert.match(env, /^BLOTATO_RENDERED_QA_THRESHOLD=80$/m);
+  assert.match(env, /^BLOTATO_RENDERED_QA_THRESHOLD=70$/m);
+  assert.match(env, /^BLOTATO_RENDERED_QA_BLOCK_SOFT_FAILURES=false$/m);
   assert.match(env, /^BLOTATO_RENDER_REUSE_MAX_AGE_MS=21600000$/m);
 });
 

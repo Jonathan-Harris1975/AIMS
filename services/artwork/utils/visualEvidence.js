@@ -42,7 +42,11 @@ export function createVisualEvidenceTracker({ mode, prompt, now = new Date(), be
     finish(image) {
       record.assetHash = image ? imageDigest(image) : null;
       const accepted = image ? record.attempts.filter((item) => item.assetHash === record.assetHash).at(-1) : null;
-      record.status = image ? (accepted?.qaPass === true ? "qa-accepted" : "returned-unverified") : "failed";
+      record.status = image
+        ? (accepted?.qaPass === true
+          ? "qa-accepted"
+          : (accepted?.qaAdvisoryAccepted === true ? "qa-advisory-accepted" : "returned-unverified"))
+        : "failed";
       record.acceptedModel = accepted?.model || null;
       return record;
     },
@@ -65,10 +69,11 @@ export async function persistVisualEvidence(record) {
 
 export function summariseArtworkEvidence(records = [], { benchmarkOnly = false } = {}) {
   const models = new Map(), assets = new Set(), duplicateAssets = new Set();
-  let accepted = 0, knownCostUsd = 0, unknownCosts = 0;
+  let accepted = 0, advisoryAccepted = 0, knownCostUsd = 0, unknownCosts = 0;
   const production = records.filter((record) => record?.version === 1 && (record.benchmark === true) === benchmarkOnly);
   for (const record of production) {
     if (record.status === "qa-accepted") accepted++;
+    if (record.status === "qa-advisory-accepted") advisoryAccepted++;
     if (record.assetHash) {
       if (assets.has(record.assetHash)) duplicateAssets.add(record.assetHash);
       assets.add(record.assetHash);
@@ -93,7 +98,7 @@ export function summariseArtworkEvidence(records = [], { benchmarkOnly = false }
     ...model, averageQaScore: model.reviewed ? scoreTotal / model.reviewed : null,
     generationCostPerQaAcceptedUsd: model.qaAccepted && !model.unknownCosts ? model.knownCostUsd / model.qaAccepted : null,
   }));
-  return { records: production.length, qaAccepted: accepted, duplicateAssetCount: duplicateAssets.size,
+  return { records: production.length, qaAccepted: accepted, qaAdvisoryAccepted: advisoryAccepted, duplicateAssetCount: duplicateAssets.size,
     knownCostUsd, unknownCosts, costPerQaAcceptedUsd: accepted && !unknownCosts ? knownCostUsd / accepted : null,
     models: perModel, costBasis: "provider-reported image and returned QA usage; unknown costs are never estimated",
     comparisonBasis: "observational production outcomes; not a controlled benchmark" };
