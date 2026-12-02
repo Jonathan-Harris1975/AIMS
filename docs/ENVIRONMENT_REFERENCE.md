@@ -231,7 +231,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_HOUSEKEEPING_ENABLED` | Yes | services/comms-hub/routes/index.js:148 |
 | `COMMS_HUB_MAX_WEBHOOK_BYTES` | Yes | server.js:262<br>server.js:354 |
 | `COMMS_HUB_MONTH_END_ARCHIVE_ENABLED` | Yes | services/comms-hub/routes/index.js:149 |
-| `COMMS_HUB_OPENROUTER_DATA_COLLECTION` | Yes | services/shared/utils/ai-service.js:217 |
+| `COMMS_HUB_OPENROUTER_DATA_COLLECTION` | Yes | services/shared/utils/ai-service.js:214 |
 | `COMMS_HUB_OPENROUTER_ZDR_ONLY` | Yes | services/shared/utils/ai-service.js:221 |
 | `COMMS_HUB_PUBLIC_BASE_URL` | Yes | scripts/contentDeliveryDiagnostics.js:156<br>services/newsletter/delivery/aimsDelivery.js:32<br>services/newsletter/jotformIntake.js:108<br>services/newsletter/routes/subscriptions.js:53 |
 | `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:147 |
@@ -319,11 +319,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `OPENROUTER_APP_NAME` | Yes | ai-config.js:387<br>services/artwork/artwork.js:294<br>services/artwork/utils/artwork.js:388 |
 | `OPENROUTER_BASE_URL` | Yes | services/artwork/artwork.js:30<br>services/artwork/utils/artwork.js:41<br>services/shared/utils/ai-service.js:16 |
 | `OPENROUTER_DATA_COLLECTION` | No | services/shared/utils/ai-service.js:217 |
-| `OPENROUTER_ENABLE_FALLBACKS` | Yes | services/shared/utils/ai-service.js:206 |
+| `OPENROUTER_ENABLE_FALLBACKS` | Yes | services/shared/utils/ai-service.js:203 |
 | `OPENROUTER_MODEL_MIGRATION_ENABLED` | Yes | ai-config.js:27 |
-| `OPENROUTER_PROVIDER_IGNORE` | No | services/shared/utils/ai-service.js:206 |
-| `OPENROUTER_PROVIDER_ONLY` | No | services/shared/utils/ai-service.js:206 |
-| `OPENROUTER_PROVIDER_ORDER` | No | services/shared/utils/ai-service.js:206 |
+| `OPENROUTER_PROVIDER_IGNORE` | No | services/shared/utils/ai-service.js:200 |
+| `OPENROUTER_PROVIDER_ONLY` | No | services/shared/utils/ai-service.js:197 |
+| `OPENROUTER_PROVIDER_ORDER` | No | services/shared/utils/ai-service.js:194 |
 | `OPENROUTER_REASONING_EFFORT` | No | services/shared/utils/ai-service.js:266 |
 | `OPENROUTER_REQUIRE_PARAMETERS` | No | services/shared/utils/ai-service.js:206 |
 | `OPENROUTER_REQUIRE_PARAMETERS_FOR_JSON` | Yes | services/shared/utils/ai-service.js:207 |
