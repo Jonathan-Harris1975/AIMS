@@ -4,6 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getObjectAsBuffer, getObjectAsText, putPrivateJson, buildR2Reference, normaliseR2ObjectKey } from "../shared/utils/r2-client.js";
 
+import { isCompleteKdpMetadataSnapshot } from "./engine/metadataStore.ts";
+
 const MAX_KDP_CONTENT_BYTES = Number(process.env.KDP_CONTENT_MAX_BYTES || 200 * 1024 * 1024);
 
 export async function downloadKdpObjectToTempFile(key, { expectedPrefix = "", suffix = ".pdf" } = {}) {
@@ -38,9 +40,11 @@ export async function downloadKdpObjectToTempFile(key, { expectedPrefix = "", su
   };
 }
 
-export async function persistKdpMetadata(cache) {
+export async function persistKdpMetadata(cache, save = (key, value) => putPrivateJson("kdp", key, value)) {
+  // A single-title refresh is useful locally but must not replace last-known-good R2.
+  if (!isCompleteKdpMetadataSnapshot(cache)) return null;
   const key = "metadata/latest.json";
-  await putPrivateJson("kdp", key, cache);
+  await save(key, cache);
   return buildR2Reference("kdp", key);
 }
 

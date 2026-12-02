@@ -123,7 +123,7 @@ export async function processOptimisation(key, intent, {
     }
     intent.nextVerificationAt = new Date(+now() + 4 * 3600000).toISOString(); await persist();
     const current = await sync(intent.titleId, 'kindle', intent.asin);
-    if (current.asin !== intent.asin) return { status: 'identity_unverified' };
+    if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
     if (!/^live$/i.test(current.publishingStatus || '')) {
       intent.seenNonLive = true; await persist(); return { status: 'awaiting_publication' };
     }
@@ -179,7 +179,7 @@ export async function websiteMatchesOptimisation(intent, { fetchImpl = fetch } =
   return html.includes(intent.asin) && (!intent.details.description || norm(html).includes(norm(intent.details.description)));
 }
 
-export async function runOptimisationUpdates({ now = () => new Date(), list = () => listObjects('kdp', PREFIX), load = read, save = write,
+export async function runOptimisationUpdates({ now = () => new Date(), list = () => listObjects('kdp', PREFIX), load = read, save = write, trackedKeys = [],
   claim = claimDurableLease, release = releaseDurableLease, process = processOptimisation } = {}) {
   const acquired = await claim({ namespace: 'kdp-research', key: 'weekly-update-worker', pendingTtlMs: 60 * 60000 });
   if (!acquired.claimed) return { ok: true, status: 'already_running' };
@@ -188,10 +188,15 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
     const controlKey = 'research/update-control.json';
     const control = await load(controlKey) || {};
     const results = [];
+    const tracked = new Set(trackedKeys);
     let submittedThisTick = false;
     for (const object of await list()) {
       const intent = await load(object.key);
-      if (!intent || ['complete', 'expired'].includes(intent.status)) continue;
+      if (!intent) continue;
+      if (['complete', 'expired'].includes(intent.status)) {
+        if (tracked.has(object.key)) results.push({ key: object.key, status: intent.status });
+        continue;
+      }
       if (['conflict', 'needs_attention'].includes(intent.status)) { results.push({ key: object.key, status: intent.status }); continue; }
       if (intent.nextAttemptAt && +now() < Date.parse(intent.nextAttemptAt)) {
         results.push({ key: object.key, status: 'preflight_retry_waiting',

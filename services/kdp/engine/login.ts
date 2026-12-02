@@ -1,6 +1,5 @@
-import fs from 'node:fs/promises'
 import { KDP_ROYALTIES_PAGE, KDP_SIGNIN_PAGE } from './config.ts'
-import { ensureSessionDir, sessionFilePath, sessionExists } from './session.ts'
+import { saveSessionState, sessionExists } from './session.ts'
 import { launchKdpBrowser } from './browser.ts'
 import { beginKdpOtpChallenge } from '../otpBroker.js'
 
@@ -76,6 +75,7 @@ async function waitForOtpInput(page, timeoutMs = 45_000) {
     const input = await visibleOtpInput(page)
     if (input) return input
     if (isKdpReportsDashboardUrl(page.url()) || isKdpBookshelfUrl(page.url())) return null
+    await stopForKnownFailure(page, 'password')
     await page.waitForTimeout(500)
   }
   return null
@@ -87,82 +87,60 @@ async function isAuthenticated(page): Promise<boolean> {
   return html.includes('csrftoken') || html.includes('customerAccountInfoModel')
 }
 
-function safePageLocation(page): string {
-  try {
-    const url = new URL(page.url())
-    return url.hostname + url.pathname
-  } catch {
-    return 'unknown Amazon sign-in page'
+type SignInStage = 'navigation' | 'email' | 'password' | 'otp_delivery' | 'otp_submit' | 'verification' | 'session_save'
+
+const STAGE_FAILURE: Record<SignInStage, string> = {
+  navigation: 'Could not open Amazon sign-in; check browser and provider availability.',
+  email: 'Amazon did not show the password or verification form after the email step.',
+  password: 'Amazon did not reach OTP verification or a signed-in page after password submission.',
+  otp_delivery: 'No accepted Amazon SMS arrived in the active challenge. Check the authorized TextBee delivery status.',
+  otp_submit: 'The browser could not submit the Amazon verification form.',
+  verification: 'Could not verify access to the signed-in KDP reports dashboard.',
+  session_save: 'Could not save the verified KDP session in private local storage.',
+}
+
+export function classifyKdpLoginPage(text: string, stage: SignInStage, otpVisible = false): string | null {
+  if (/enter the characters|robot check|solve (?:this |the )?captcha|sorry, we just need to make sure/i.test(text)) {
+    return 'Amazon requires a robot check. Complete it in an authorized Amazon session before retrying.'
+  }
+  if (/suspicious activity|security check required|approve (?:the|this) (?:notification|sign.in)|passkey required/i.test(text) ||
+      (!otpVisible && /verify your identity|confirm your account/i.test(text))) {
+    return 'Amazon requires an identity or security verification this flow does not support. Check the account directly in Amazon before retrying.'
+  }
+  if (/something went wrong|temporarily unavailable|service unavailable|too many (?:requests|attempts)/i.test(text)) {
+    return 'Amazon sign-in is unavailable or rate limited. Wait and check provider status before retrying.'
+  }
+  if (/incorrect.*password|wrong.*password|password.*incorrect|email.*not found|account.*does not exist/i.test(text)) {
+    return 'Amazon rejected the sign-in details. Check the configured KDP credentials.'
+  }
+  if ((stage === 'otp_submit' || stage === 'verification') &&
+      /(?:code|otp).{0,30}(?:incorrect|invalid|expired)|(?:incorrect|invalid|expired).{0,30}(?:code|otp)/i.test(text)) {
+    return 'Amazon rejected the verification code as invalid or expired. No second code was submitted.'
+  }
+  return null
+}
+
+async function knownSignInFailure(page, stage: SignInStage): Promise<string | null> {
+  if (isKdpReportsDashboardUrl(page.url()) || isKdpBookshelfUrl(page.url())) return null
+  // Read only enough visible text to classify the step; never return, persist
+  // or log provider markup, user inputs, URLs, titles, or browser call logs.
+  if (await firstVisible(page, ['#auth-captcha-image', '#captchacharacters', 'input[name="guess"]'])) {
+    return 'Amazon requires a robot check. Complete it in an authorized Amazon session before retrying.'
+  }
+  const text = await page.locator('body').evaluate((body) => body.innerText.slice(0, 12_000), undefined, { timeout: 1_000 }).catch(() => '')
+  return classifyKdpLoginPage(text, stage, Boolean(await visibleOtpInput(page)))
+}
+
+class KdpLoginFailure extends Error {
+  constructor(stage: SignInStage, message = STAGE_FAILURE[stage]) {
+    super(`KDP login (${stage}): ${message}`)
+    this.name = 'KdpLoginFailure'
   }
 }
 
-async function safePageDiagnostics(page): Promise<string> {
-  const title = await page.title().catch(() => '')
-  const visibleInputs = await page.locator('input').evaluateAll((elements) => {
-    return elements
-      .filter((element) => {
-        const style = window.getComputedStyle(element)
-        const bounds = element.getBoundingClientRect()
-        return style.display !== 'none' && style.visibility !== 'hidden' && bounds.width > 0 && bounds.height > 0
-      })
-      .slice(0, 12)
-      .map((element) => ({
-        id: (element.id || '').replace(/[^a-z0-9_.:-]/gi, '').slice(0, 80) || null,
-        name: (element.getAttribute('name') || '').replace(/[^a-z0-9_.:-]/gi, '').slice(0, 80) || null,
-        type: (element.getAttribute('type') || 'text').toLowerCase().slice(0, 24),
-        autocomplete: (element.getAttribute('autocomplete') || '').replace(/[^a-z0-9_.:-]/gi, '').slice(0, 40) || null,
-      }))
-  }).catch(() => [])
-  const visibleActionCount = await page.locator('button, input[type="submit"]').evaluateAll((elements) => {
-    return elements.filter((element) => {
-      const style = window.getComputedStyle(element)
-      const bounds = element.getBoundingClientRect()
-      return style.display !== 'none' && style.visibility !== 'hidden' && bounds.width > 0 && bounds.height > 0
-    }).length
-  }).catch(() => 0)
-  const safeTitle = title
-    .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, '[email]')
-    .replace(/\b\d{6}\b/g, '[code]')
-    .replace(/\+?\d[\d\s().-]{6,}\d/g, '[phone]')
-    .replace(/\s+/g, ' ')
-    .slice(0, 100)
-
-  return JSON.stringify({
-    location: safePageLocation(page),
-    title: safeTitle,
-    visibleInputs,
-    visibleActionCount,
-  })
-}
-async function signInFailure(page, stage: 'email' | 'password' | 'otp'): Promise<Error> {
-  const bodyText = (await page.locator('body').innerText().catch(() => '')).toLowerCase()
-  const location = safePageLocation(page)
-  let diagnostics = ''
-  try { diagnostics = await safePageDiagnostics(page) } catch { diagnostics = '' }
-  const fail = (message: string) => new Error(message + ' Page diagnostics: ' + diagnostics)
-
-  if (/captcha|robot check|sorry, we just need to make sure/.test(bodyText)) {
-    return fail('Amazon presented a robot check that cannot be completed by the automated sign-in flow (' + location + ').')
-  }
-  if (/verify.{0,20}identity|confirm.{0,20}account|suspicious activity|security check/.test(bodyText)) {
-    return fail('Amazon presented an identity or security check that the automated sign-in flow cannot complete (' + location + ').')
-  }
-  if (/incorrect.*password|wrong.*password|password.*incorrect|email.*not found|account.*does not exist/.test(bodyText)) {
-    return fail('Amazon rejected the sign-in details at the ' + stage + ' step (' + location + '). Check the KDP_USERNAME and KDP_PASSWORD secrets.')
-  }
-  if (stage === 'email') {
-    return fail('Amazon did not show a password or verification field after the email step. Sign-in stopped before password submission (' + location + ').')
-  }
-  if (stage === 'password') {
-    return fail('Amazon did not show an OTP field or the KDP reports page after password submission (' + location + ').')
-  }
-  return fail('Amazon accepted the OTP step but did not reach the KDP reports page (' + location + ').')
-}
-async function saveSession(context): Promise<void> {
-  await ensureSessionDir()
-  const file = sessionFilePath()
-  await context.storageState({ path: file })
-  await fs.chmod(file, 0o600)
+async function stopForKnownFailure(page, stage: SignInStage): Promise<void> {
+  const message = await knownSignInFailure(page, stage)
+  if (message) throw new KdpLoginFailure(stage, message)
 }
 
 async function runAutomatedLogin(): Promise<void> {
@@ -170,8 +148,8 @@ async function runAutomatedLogin(): Promise<void> {
   const password = String(process.env.KDP_PASSWORD || '')
   if (!username || !password) throw new Error('KDP_USERNAME and KDP_PASSWORD must be configured in Koyeb secrets.')
 
-  await ensureSessionDir()
-  const browser = await launchKdpBrowser(true)
+  let stage: SignInStage = 'navigation'
+  let browser
   let otpChallenge = null
   const startOtpChallenge = () => {
     if (otpChallenge) return
@@ -182,11 +160,14 @@ async function runAutomatedLogin(): Promise<void> {
   }
 
   try {
+    browser = await launchKdpBrowser(true)
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
     const page = await context.newPage()
     await page.goto(KDP_SIGNIN_PAGE, { waitUntil: 'domcontentloaded', timeout: 60_000 })
 
     if (!(await isAuthenticated(page))) {
+      stage = 'email'
+      await stopForKnownFailure(page, stage)
       const emailInput = await firstVisible(page, EMAIL_SELECTORS)
       if (emailInput) {
         await emailInput.fill(username)
@@ -200,6 +181,7 @@ async function runAutomatedLogin(): Promise<void> {
       let otpInput = null
       const stepDeadline = Date.now() + 30_000
       while (Date.now() < stepDeadline) {
+        await stopForKnownFailure(page, stage)
         passwordInput = await firstVisible(page, PASSWORD_SELECTORS)
         if (passwordInput) break
         otpInput = await visibleOtpInput(page)
@@ -208,22 +190,26 @@ async function runAutomatedLogin(): Promise<void> {
       }
 
       if (passwordInput) {
+        stage = 'password'
         await passwordInput.fill(password)
         startOtpChallenge()
         if (!(await clickFirst(page, ['#signInSubmit', 'input#signInSubmit', 'button[type="submit"]']))) {
           await passwordInput.press('Enter')
         }
-        await passwordInput.fill('').catch(() => {})
         otpInput = await waitForOtpInput(page)
       } else if (!otpInput && !(await isAuthenticated(page)) && !isKdpBookshelfUrl(page.url())) {
-        throw await signInFailure(page, 'email')
+        throw new KdpLoginFailure(stage)
       }
 
+      await stopForKnownFailure(page, stage)
       if (otpInput) {
         startOtpChallenge()
         let code = ''
         try {
+          stage = 'otp_delivery'
           code = await otpChallenge.promise
+          stage = 'otp_submit'
+          await stopForKnownFailure(page, stage)
           await otpInput.fill(code)
           code = ''
           if (!(await clickFirst(page, ['#auth-signin-button', 'input#auth-signin-button', 'button[type="submit"]']))) {
@@ -235,30 +221,36 @@ async function runAutomatedLogin(): Promise<void> {
         }
       }
 
+      stage = 'verification'
       const deadline = Date.now() + 60_000
       let authenticated = await isAuthenticated(page)
       while (Date.now() < deadline && !authenticated && !isKdpBookshelfUrl(page.url())) {
         await page.waitForTimeout(750)
-        if (await visibleOtpInput(page)) {
-          throw new Error('Amazon requested another verification step; this login flow supports one SMS OTP challenge per sign-in.')
-        }
         authenticated = await isAuthenticated(page)
+        if (!authenticated && !isKdpBookshelfUrl(page.url())) await stopForKnownFailure(page, stage)
       }
       if (isKdpBookshelfUrl(page.url())) {
         await page.goto(KDP_ROYALTIES_PAGE, { waitUntil: 'domcontentloaded', timeout: 60_000 })
         authenticated = await isAuthenticated(page)
       }
       if (!authenticated) {
-        throw await signInFailure(page, otpInput ? 'otp' : 'password')
+        if (await visibleOtpInput(page)) {
+          throw new KdpLoginFailure(stage, 'Amazon still requires verification after the bounded wait. No second code was submitted.')
+        }
+        throw new KdpLoginFailure(stage, otpInput ? STAGE_FAILURE.verification : STAGE_FAILURE.password)
       }
       otpChallenge?.cancel('Amazon sign-in completed without consuming an OTP.')
     }
 
-    await saveSession(context)
-    await context.close()
+    stage = 'session_save'
+    await saveSessionState(await context.storageState())
+  } catch (error) {
+    if (error instanceof KdpLoginFailure) throw error
+    // Playwright errors can embed form arguments, URLs and call logs.
+    throw new KdpLoginFailure(stage)
   } finally {
     otpChallenge?.cancel('Amazon sign-in ended before the OTP was consumed.')
-    await browser.close()
+    await browser?.close().catch(() => {})
   }
 }
 

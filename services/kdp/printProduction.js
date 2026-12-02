@@ -71,6 +71,27 @@ export function existingPrintMatches(shelf, book, format) {
   return printRefs.filter(r => cleanTitle(r.title) === cleanTitle(book.title));
 }
 
+export function verifyKindleCatalogueInventory(shelf, books) {
+  const refs = Array.isArray(shelf?.refs) ? shelf.refs : [];
+  if (!refs.length || !Number.isInteger(shelf.pagesScanned) || shelf.pagesScanned < 0 || !books.length) {
+    throw new Error("Signed-in KDP Bookshelf inventory is incomplete.");
+  }
+  const asins = new Set();
+  const titleIds = new Set();
+  for (const book of books) {
+    const asin = String(book.asin ?? "").trim().toUpperCase();
+    const candidates = refs.filter(ref => ref.format === "kindle" &&
+      String(ref.asin ?? "").trim().toUpperCase() === asin);
+    const titleId = String(candidates[0]?.titleId ?? "").trim();
+    if (!/^[A-Z0-9]{10}$/.test(asin) || asins.has(asin) || candidates.length !== 1 ||
+        candidates[0].asinConflict || !titleId || titleIds.has(titleId)) {
+      throw new Error("Cannot verify exactly one signed-in Kindle identity for catalogue ebook " + book.ebookId + ".");
+    }
+    asins.add(asin);
+    titleIds.add(titleId);
+  }
+}
+
 export function choosePrintCandidates(books) {
   const seen = new Set();
   return [...books].filter(book => {
@@ -317,9 +338,7 @@ export async function runPrintProduction({
     const shelf = await inspectPrintBookshelfWithRetry(inspectBookshelf); // Verified read-only retry.
     failureStage = "catalogue_identity_and_reconciliation";
     const books = choosePrintCandidates(await listBooks());
-    if (shelf.refs.length < books.length) {
-      throw new Error("Signed-in KDP Bookshelf scan is smaller than the catalogue; completeness is not verified.");
-    }
+    verifyKindleCatalogueInventory(shelf, books);
     // Bookshelf scan gives exact setup IDs but not reliable title labels. Read
     // existing known title IDs from D1, then interrogate any foreign print
     // draft's signed-in setup before allowing another creation.

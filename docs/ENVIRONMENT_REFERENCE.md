@@ -280,13 +280,13 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `INTERNAL_ROUTE_TIMEOUT_MS` | Yes | routes/podcast-pipeline.js:11 |
 | `JOB_STATUS_TTL_MS` | Yes | services/shared/utils/jobStore.js:6<br>services/shared/utils/stateFile.js:198 |
 | `JSON_BODY_LIMIT` | Yes | server.js:386 |
-| `KDP_CONTENT_MAX_BYTES` | Yes | services/kdp/storage.js:7 |
+| `KDP_CONTENT_MAX_BYTES` | Yes | services/kdp/storage.js:9 |
 | `KDP_D1_DATABASE_ID` | Yes | services/kdp/catalogue.js:6<br>services/kdp/catalogue.js:142<br>services/kdp/catalogue.js:143 |
 | `KDP_D1_TIMEOUT_MS` | No | services/kdp/catalogue.js:20 |
 | `KDP_OTP_ALLOWED_SENDERS` | Yes | services/kdp/index.js:16<br>services/kdp/otpBroker.js:26 |
 | `KDP_OTP_CHALLENGE_TIMEOUT_MS` | Yes | services/kdp/otpBroker.js:19 |
 | `KDP_PASSWORD` | Yes | services/kdp/index.js:15 |
-| `KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT` | No | services/kdp/operations.js:186<br>services/kdp/printProduction.js:313 |
+| `KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT` | No | services/kdp/operations.js:186<br>services/kdp/printProduction.js:334 |
 | `KDP_RESEARCH_PRICE_FLOOR_GBP_MINOR` | No | services/kdp/optimisationProposal.js:131 |
 | `KDP_RESEARCH_PRICE_FLOOR_USD_MINOR` | No | services/kdp/optimisationProposal.js:131 |
 | `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:15 |

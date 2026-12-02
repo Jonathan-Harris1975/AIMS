@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { SESSION_DIR, SESSION_FILE } from './config.ts'
@@ -14,6 +15,19 @@ export async function sessionExists(): Promise<boolean> {
 export async function ensureSessionDir(): Promise<void> {
   await fs.mkdir(SESSION_DIR, { recursive: true, mode: 0o700 })
   await fs.chmod(SESSION_DIR, 0o700).catch(() => {})
+}
+
+// Atomically publish only complete storage state, with private permissions
+// from creation. Keep the existing local-only credential storage boundary.
+export async function saveSessionState(state: unknown): Promise<void> {
+  await ensureSessionDir()
+  const temporaryFile = path.join(SESSION_DIR, `.session-${randomUUID()}.tmp`)
+  try {
+    await fs.writeFile(temporaryFile, JSON.stringify(state), { mode: 0o600, flag: 'wx' })
+    await fs.rename(temporaryFile, SESSION_FILE)
+  } finally {
+    await fs.unlink(temporaryFile).catch(() => {})
+  }
 }
 
 export async function removeSession(): Promise<void> {

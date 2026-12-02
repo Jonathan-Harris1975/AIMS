@@ -242,10 +242,16 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
   let refs: TitleFormatRef[] = []
   let totalRows = 0
   const seen = new Set<string>()
+  const seenRefs = new Set<string>()
   for (let pagesScanned = 1; pagesScanned <= 200; pagesScanned++) {
     const scan = await scanPage(page)
     const signature = scan.refs.map((r) => `${r.titleId}:${r.format}`).sort().join(',')
     if (!signature || seen.has(signature)) throw new KdpClientError('KDP Bookshelf pagination did not advance; refusing an incomplete snapshot.')
+    const keys = normalizeRefs(scan.refs).map((r) => `${r.titleId}:${r.format}`)
+    if (keys.some((key) => seenRefs.has(key))) {
+      throw new KdpClientError('KDP Bookshelf repeated a title/format across pages; refusing an incomplete snapshot.')
+    }
+    keys.forEach((key) => seenRefs.add(key))
     seen.add(signature)
     totalRows += scan.bookshelfRows
     refs = normalizeRefs([...refs, ...scan.refs])
@@ -272,12 +278,12 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
         }
       } catch { /* Malformed pagination links are handled by a normal click. */ }
     }
-    if (nextUrl) {
-      await navigate(page, nextUrl.href, { waitUntil: 'domcontentloaded', timeout: 45_000 })
-    } else {
-      await next.click({ timeout: 15_000 })
-    }
     try {
+      if (nextUrl) {
+        await navigate(page, nextUrl.href, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+      } else {
+        await next.click({ timeout: 15_000 })
+      }
       await page.waitForFunction(`(() => {
         const scan = (${SCAN_BOOKSHELF_FN})()
         return scan.refs.length > 0 && scan.refs.map((r) => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
@@ -299,8 +305,9 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
         if (reloaded.refs.length > 0 && afterReload !== signature) continue
       }
       // A direct URL can be ignored by a client-side paginator. Retry the
-      // actual next control once, only if the original page is still visible.
-      if (nextUrl && await next.count() > 0) {
+      // actual next control once, only if the original URL and rows are still visible.
+      // A committed later URL with stale rows must never trigger another advance.
+      if (nextUrl && page.url() === currentUrl && await next.count() > 0) {
         await next.click({ timeout: 15_000 })
         await page.waitForFunction(`(() => {
           const scan = (${SCAN_BOOKSHELF_FN})()
@@ -433,7 +440,7 @@ export async function fetchBookMetadata(
       (!/^(?:35|70)(?:_PERCENT)?$/.test(pricing.royaltyPlan) ||
         (options.requireFreshPricingAsin && !/^B0[A-Z0-9]{8}$/i.test(pricing.asin)))) {
     const response = await kdpGoto(requestPage, setupPageUrl(ref.format, ref.titleId, 'pricing'), {
-      waitUntil: 'networkidle', timeout: 120_000,
+      waitUntil: 'domcontentloaded', timeout: 45_000,
     }).catch(() => null)
     if (requestPage.url().toLowerCase().includes('signin')) throw new KdpAuthError()
     if (response?.ok()) {
@@ -523,9 +530,28 @@ export async function fetchBookMetadata(
   }
 }
 
+/**
+ * A non-empty Sales Reports response is not proof of Bookshelf completeness:
+ * it can omit an unlisted title, draft, edition or unpublished format.
+ */
+async function scanCompleteBookshelf(action: Page): Promise<BookshelfScan> {
+  const scan = await collectBookshelfRefsViaBrowser(action)
+  // The signed-in count is corroboration, not a shortcut: it cannot prove
+  // that a Reports/HTML subset includes all existing Bookshelf editions.
+  const count = await fetchAccountCatalogSize(action)
+  assertBookshelfCoverage(scan.uniqueTitleIds, count)
+  return scan
+}
+
+export function assertBookshelfCoverage(uniqueTitleIds: number, accountCount: number | null) {
+  if (accountCount !== null && uniqueTitleIds < accountCount) {
+    throw new KdpClientError('KDP Bookshelf ended below the signed-in account catalogue count; refusing an incomplete inventory.')
+  }
+}
+
 export async function syncAllBookMetadata(): Promise<KdpMetadataCache> {
   return withKdpPages(async ({ action, parse }) => {
-    const scan = await collectBookshelfRefs(action, parse)
+    const scan = await scanCompleteBookshelf(action)
     return syncBooksFromRefs(action, parse, scan)
   })
 }
@@ -546,8 +572,8 @@ export type BookshelfListResult = {
 
 /** Fast Bookshelf scan — title/format refs only, no per-book metadata fetch. */
 export async function listBookshelf(): Promise<BookshelfListResult> {
-  return withKdpPages(async ({ action, parse }) => {
-    const scan = await collectBookshelfRefs(action, parse)
+  return withKdpPage(async (action) => {
+    const scan = await scanCompleteBookshelf(action)
     return {
       refs: scan.refs,
       bookshelfRows: scan.bookshelfRows,
@@ -628,8 +654,10 @@ async function syncBooksFromRefs(
     }
   }
 
-  if (books.length === 0) {
-    throw new KdpClientError('Could not read metadata from any Bookshelf title.')
+  if (skippedCount > 0 || books.length !== refs.length) {
+    throw new KdpClientError(
+      `KDP Bookshelf metadata sync was incomplete: ${books.length} of ${refs.length} title/format records read; previous snapshot retained.`,
+    )
   }
 
   books.sort((a, b) => {
@@ -639,6 +667,7 @@ async function syncBooksFromRefs(
   })
 
   const stats: KdpMetadataSyncStats = {
+    complete: true,
     bookshelfRows: scan.bookshelfRows,
     uniqueTitleIds: scan.uniqueTitleIds,
     pagesScanned: scan.pagesScanned,

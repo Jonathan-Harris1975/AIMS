@@ -39,7 +39,10 @@ function setup(overrides = {}) {
 test('approved optimisation is dispatched in the same permitted window, not stranded overnight', async () => {
   const h = setup();
   const result = await runResearchTick(h.options);
-  assert.equal(result.status, 'complete');
+  assert.equal(result.status, 'optimisation_verification_pending');
+  assert.equal(result.researchComplete, true);
+  assert.equal(result.awaitingVerification, 1);
+  assert.equal(result.listingUpdates, 0);
   assert.equal(h.state().results[0].update.status, 'prepared');
   assert.equal(h.state().results[0].updateDispatch.ok, true);
   assert.equal(h.events.filter((e) => e === 'updateTick').length, 2);
@@ -139,7 +142,7 @@ test('Amazon competitor block cannot starve metadata review or the next book', a
     },
   });
   const result = await runResearchTick(h.options);
-  assert.equal(result.status, 'complete');
+  assert.equal(result.status, 'optimisation_verification_pending');
   assert.equal(metadataReviewerCalls, 1);
   assert.equal(h.state().cursor, 1);
   assert.equal(h.state().pending.length, 0);
@@ -166,4 +169,106 @@ test('Amazon competitor block records an honest no-change result when evidence i
   assert.equal(h.state().results[0].optimisation.reason, 'insufficient_content_or_dated_sources');
   assert.equal(queued, 0);
   assert.equal(h.state().pending.length, 0);
+});
+
+
+function legacyBlocked() {
+  return {
+    week: '2026-11-16', cursor: book.ebookId, completed: true, pending: [],
+    results: [{
+      ebookId: book.ebookId, asin: book.asin,
+      trendSources: { US: [{ url: 'https://example.org/evidence' }], UK: [] },
+      optimisation: { status: 'blocked', reason: 'kdp_identity_unmatched' },
+    }],
+  };
+}
+
+test('legacy completed identity hold migrates in place and retries saved research without paid discovery', async () => {
+  let stored = legacyBlocked();
+  let time = date;
+  let metadataAvailable = false;
+  let draftCalls = 0;
+  const h = setup({
+    now: () => time,
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    discover: async () => assert.fail('legacy evidence may not be searched again'),
+    captureEvidence: async () => assert.fail('legacy evidence may not be recaptured'),
+    getMetadata: async () => metadataAvailable ? { books: [{ asin: book.asin }] } : null,
+    draft: async (candidate, evidence, metadata) => {
+      draftCalls++;
+      assert.equal(candidate.asin, book.asin);
+      assert.deepEqual(evidence.trendSources.US, [{ url: 'https://example.org/evidence' }]);
+      return metadata ? { status: 'approved' } : { status: 'blocked', reason: 'kdp_identity_unmatched' };
+    },
+    queueUpdate: async () => ({ status: 'unchanged' }),
+  });
+  const first = await runResearchTick(h.options);
+  assert.equal(first.status, 'optimisation_blocked');
+  assert.equal(first.researchComplete, true);
+  assert.equal(first.metadataRetriesPending, 1);
+  assert.equal(stored.metadataRecovery[book.ebookId].attempts, 1);
+  assert.equal((await runResearchBatch({ tick: () => runResearchTick(h.options) })).ok, false);
+  assert.equal(draftCalls, 1);
+  time = new Date('2026-11-18T12:05:00Z');
+  metadataAvailable = true;
+  const recovered = await runResearchTick(h.options);
+  assert.equal(recovered.status, 'already_complete');
+  assert.equal(recovered.metadataRetriesPending, 0);
+  assert.equal(recovered.verifiedPublications, 0);
+  assert.equal(stored.results[0].update.status, 'unchanged');
+  assert.equal(draftCalls, 2);
+});
+
+test('saved approved recovery proposal survives queue failure and publication is separately verified', async () => {
+  let stored = legacyBlocked();
+  let time = date;
+  let calls = 0;
+  let verified = false;
+  let queueCalls = 0;
+  const key = 'research/updates/2026-11-16/1.json';
+  const h = setup({
+    now: () => time,
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    discover: async () => assert.fail('never rediscover during recovery'),
+    captureEvidence: async () => assert.fail('never recapture during recovery'),
+    draft: async () => { calls++; return { status: 'approved' }; },
+    queueUpdate: async () => {
+      if (++queueCalls === 1) throw new Error('durable queue unavailable');
+      return { status: 'prepared', key };
+    },
+    updateTick: async ({ trackedKeys }) => ({ ok: true, results: trackedKeys.map((tracked) =>
+      ({ key: tracked, status: verified ? 'complete' : 'submission_uncertain' })) }),
+  });
+  assert.equal((await runResearchTick(h.options)).status, 'optimisation_blocked');
+  assert.equal(stored.metadataRecovery[book.ebookId].stage, 'ready_to_queue');
+  time = new Date('2026-11-18T12:05:00Z');
+  const pending = await runResearchTick(h.options);
+  assert.equal(pending.status, 'optimisation_verification_pending');
+  assert.equal(pending.verifiedPublications, 0);
+  assert.equal(calls, 1);
+  verified = true;
+  const complete = await runResearchTick(h.options);
+  assert.equal(complete.status, 'already_complete');
+  assert.equal(complete.verifiedPublications, 1);
+  assert.equal(complete.listingUpdates, 1);
+  assert.equal(calls, 1);
+});
+
+test('interrupted recovery proposal is not replayed and leaves actionable durable reason', async () => {
+  let stored = legacyBlocked();
+  stored.metadataRecovery = { 1: {
+    research: { ebookId: 1, asin: book.asin, trendSources: {} },
+    stage: 'proposal_running', attempts: 1, nextRetryAt: date.toISOString(),
+  } };
+  const h = setup({
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    draft: async () => assert.fail('ambiguous billable outcome must not be replayed'),
+  });
+  const outcome = await runResearchTick(h.options);
+  assert.equal(outcome.status, 'optimisation_blocked');
+  assert.equal(outcome.metadataRetryExhausted, 1);
+  assert.equal(stored.metadataRecovery[1].reason, 'previous_proposal_outcome_unknown');
 });

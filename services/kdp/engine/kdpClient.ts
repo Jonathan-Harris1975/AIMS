@@ -123,6 +123,14 @@ async function requestPmrReportUrl(
   throw new KdpClientError(`Timed out waiting for ${selectedMonth} report.`)
 }
 
+/** Connect or refresh once, under the same account lease as all KDP jobs. */
+export async function connectSession(): Promise<{ connected: true; accountCreationDate: string }> {
+  return withKdpPage(async (page) => ({
+    connected: true,
+    accountCreationDate: await getAccountCreationDate(page),
+  }))
+}
+
 /** Verify saved session can load the KDP reports dashboard. */
 export async function checkSession(): Promise<{
   connected: boolean

@@ -19,6 +19,16 @@ const MIN_SUBMISSION_GAP_MS = 60 * 60_000;
 const MAX_CHECKED_PER_RUN = 6;
 const STATUS_PENDING = new Set(["submitting", "submitted", "submission_uncertain"]);
 
+function isValidPendingPriceIntent(entry, job) {
+  if (entry?.titleId !== job.titleId || entry?.format !== job.format ||
+      !Number.isFinite(Date.parse(entry.startedAt)) || !entry.changes ||
+      typeof entry.changes !== "object" || Array.isArray(entry.changes)) return false;
+  const changes = Object.entries(entry.changes);
+  return changes.length > 0 && changes.every(([currency, value]) =>
+    ["GBP", "USD"].includes(currency) && typeof value === "string" &&
+    /^\d+\.\d{2}$/.test(value) && Number.isFinite(Number(value)) && Number(value) > 0);
+}
+
 function normalise(value) {
   return String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -144,6 +154,7 @@ export async function reconcilePrintPricing({
     });
     const results = [];
     let submitted = false;
+    let examined = 0;
     for (const job of ordered) {
       if (results.length >= MAX_CHECKED_PER_RUN) break;
       const key = job.ebookId + ":" + job.format;
@@ -157,13 +168,21 @@ export async function reconcilePrintPricing({
           entry.policyVersion === KDP_PRINT_PRICING_POLICY_VERSION &&
           Number.isFinite(Date.parse(entry.checkedAt)) &&
           +now() - Date.parse(entry.checkedAt) < interval) continue;
-      if (STATUS_PENDING.has(entry?.status) && +now() - Date.parse(entry.startedAt) < PRICE_VERIFY_WAIT_MS) {
+      const pendingIntent = STATUS_PENDING.has(entry?.status);
+      if (pendingIntent && !isValidPendingPriceIntent(entry, job)) {
+        ledger.entries[key] = { ...entry, status: "needs_attention",
+          reason: "invalid_pending_print_price_intent", checkedAt: now().toISOString() };
+        await persist();
+        results.push({ key, status: "needs_attention", reason: "invalid_pending_print_price_intent" });
+        continue;
+      }
+      if (pendingIntent && +now() - Date.parse(entry.startedAt) < PRICE_VERIFY_WAIT_MS) {
         results.push({ key, status: "awaiting_kdp_price_propagation" }); continue;
       }
       if (!book || !["paperback", "hardcover"].includes(job.format) ||
           job.state !== "live_verified" || !job.titleId || !job.isbn ||
           !String(job.manifestKey || "").startsWith("print/assets/" + job.ebookId + "/" + job.format + "/")) {
-        ledger.entries[key] = { status: "needs_attention", reason: "unverifiable_print_identity",
+        ledger.entries[key] = { ...entry, status: "needs_attention", reason: "unverifiable_print_identity",
           checkedAt: now().toISOString(), policyVersion: KDP_PRINT_PRICING_POLICY_VERSION };
         await persist(); results.push({ key, status: "needs_attention", reason: "unverifiable_print_identity" });
         continue;
@@ -173,7 +192,18 @@ export async function reconcilePrintPricing({
         const manifest = await load(job.manifestKey);
         const signedIn = await sync(job.titleId, job.format);
         plan = planPublishedPrintPrice(book, job, manifest, signedIn);
+        examined++;
       } catch (error) {
+        if (pendingIntent) {
+          // Evidence can be temporarily unavailable. Do not replace the durable intent
+          // with a retryable pre-submission state or reopen a potentially submitted edit.
+          ledger.entries[key] = { ...entry, lastVerificationAt: now().toISOString(),
+            verificationBlockedReason: "signed_in_print_price_unavailable" };
+          await persist();
+          results.push({ key, status: "print_price_verification_blocked",
+            reason: "signed_in_print_price_unavailable" });
+          continue;
+        }
         ledger.entries[key] = { status: "blocked",
           reason: String(error?.message || error).slice(0,400),
           checkedAt: now().toISOString(), policyVersion: KDP_PRINT_PRICING_POLICY_VERSION };
@@ -237,15 +267,18 @@ export async function reconcilePrintPricing({
       ["blocked","needs_attention","submission_uncertain"].includes(entry.status))
       .map(([key, entry]) => ({ key, status: entry.status, reason: entry.reason || null }));
     const report = {
-      ok: !results.some(row => ["blocked","needs_attention","submission_uncertain"].includes(row.status)) &&
+      ok: examined > 0 &&
+        !results.some(row => ["blocked","needs_attention","submission_uncertain","print_price_verification_blocked"].includes(row.status)) &&
         outstanding.length === 0,
+      status: live.length === 0 ? "no_live_print_editions" :
+        examined === 0 ? "no_signed_in_prices_examined" : "examined_signed_in_prices",
       unresolved: outstanding,
       schemaVersion: 1, kdpWritesPerformed: submitted,
       publishedPrintEditions: live.length,
-      examined: results.length, results, checkedAt: now().toISOString(),
+      examined, results, checkedAt: now().toISOString(),
       pricingPolicyVersion: KDP_PRINT_PRICING_POLICY_VERSION,
       confirmedSignedIn: results.filter(row => ["already_sensible","verified_signed_in"].includes(row.status)).length,
-      pending: results.filter(row => ["queued","submitted","awaiting_signed_in_price","awaiting_kdp_price_propagation"].includes(row.status)).length,
+      pending: results.filter(row => ["queued","submitted","awaiting_signed_in_price","awaiting_kdp_price_propagation","print_price_verification_blocked"].includes(row.status)).length,
       blocked: outstanding.length,
     };
     await save(REPORT_KEY, report);

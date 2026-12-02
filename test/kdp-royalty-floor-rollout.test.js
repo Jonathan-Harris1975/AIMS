@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { KdpGuardedPricePreflightError } from '../services/kdp/engine/kdpPricingUpdate.ts';
 import { buildRoyaltyFloorPlan, reconcileRoyaltyFloor } from '../services/kdp/royaltyFloorRollout.js';
 
 const titleId = 'A1234567890123';
@@ -12,7 +13,8 @@ const book = (props = {}) => ({
   royaltyPlan: '70_PERCENT', fileSizeKb: '400', listPriceUsd: '7.12',
   prices: { UK: '4.99', US: '7.12' }, ...props,
 });
-const snapshot = (books = [book()]) => ({ syncedAt: new Date().toISOString(), books });
+const snapshot = (books = [book()]) => ({ cacheVersion: 3, syncedAt: new Date().toISOString(), books,
+  stats: { complete: true, pagesScanned: 1, discoveredRefs: books.length, syncedCount: books.length, skippedCount: 0 } });
 const catalogue = () => [{ ebookId: 1, asin, title: 'Example' }];
 
 function parsePricing(selectedRadio, hiddenValue, fileSizeBytes = '409600') {
@@ -69,7 +71,7 @@ function harness({ current = book(), publishResult = { published: true, errors: 
   const events = [];
   let currentTime = nowAt;
   const deps = {
-    now: () => new Date(currentTime), snapshot: async () => snapshot(),
+    now: () => new Date(currentTime), snapshot: async () => snapshot(), persistSnapshot: async () => {},
     catalogue: async () => catalogue(),
     load: async (key) => saved.get(key) || null,
     save: async (key, value) => { saved.set(key, structuredClone(value)); events.push('save:' + key); },
@@ -78,7 +80,7 @@ function harness({ current = book(), publishResult = { published: true, errors: 
     sync: async () => current,
     publish: async (request) => { events.push('publish'); return typeof publishResult === 'function' ? publishResult(request) : publishResult; },
     audit: async () => ({ listings: [{ publicListing: {
-      status: 'captured', data: { asin, priceSource: 'kindle_price_element', price: '£6.99' },
+      status: 'captured', data: { asin, priceSource: 'kindle_price_element', price: '£6.47' },
     } }] }),
   };
   return { deps, events, saved, advance: (milliseconds) => { currentTime += milliseconds; }, setSync: (bookValue) => { deps.sync = async () => bookValue; } };
@@ -127,7 +129,7 @@ test('signed-in and public UK price verification completes a submitted correctio
   const h = harness();
   await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
   h.advance(5 * 3600000);
-  h.setSync(book({ prices: { UK: '6.99' } }));
+  h.setSync(book({ prices: { UK: '6.47' } }));
   const checked = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
   assert.equal(checked.results[0].status, 'verified');
   assert.equal(checked.completed, 1);
@@ -190,4 +192,54 @@ test('live royalty preflight recovers a missing snapshot before claiming the wri
   assert.equal(refreshed, 1);
   assert.equal(result.total, 1);
   assert.equal(h.events.includes('publish'), true);
+});
+
+
+test('signed-in completeness and one-to-one Kindle ASIN coverage are mandatory', () => {
+  const source = snapshot();
+  assert.throws(() => buildRoyaltyFloorPlan({ ...source, stats: { ...source.stats, complete: false } }, catalogue()), /complete Bookshelf/);
+  assert.throws(() => buildRoyaltyFloorPlan(snapshot([book(), book({ titleId: 'A1234567890999' })]),
+    [...catalogue(), { ebookId: 2, asin: 'B099999999', title: 'Other' }]), /duplicate Kindle/);
+  assert.equal(buildRoyaltyFloorPlan(snapshot([book(), book({ titleId: 'A1234567890999', asin: '', publishingStatus: 'Draft' })]), catalogue()).total, 1);
+});
+
+test('only a declared selected 70% plan can set an eligible target', () => {
+  const r = buildRoyaltyFloorPlan(snapshot([book({ royaltyPlan: 'unknown70', prices: { UK: '4.99' } })]), catalogue());
+  assert.equal(r.belowFloor, 0);
+  assert.equal(r.rows[0].eligibility, 'unverified_plan');
+  assert.equal(buildRoyaltyFloorPlan(snapshot([book({ royaltyPlan: '35_PERCENT' })]), catalogue()).rows[0].eligibility, 'not_on_70_percent');
+  assert.equal(buildRoyaltyFloorPlan(snapshot([book({ fileSizeKb: '100000' })]), catalogue()).rows[0].eligibility, 'outside_70_percent_band');
+});
+
+test('a failed immediate exact pricing preflight was never a write and can safely retry', async () => {
+  const h = harness({ publishResult: () => { throw new KdpGuardedPricePreflightError('private upstream text'); } });
+  const before = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(before.ok, false);
+  assert.equal(before.kdpWritesPerformed, false);
+  assert.equal(before.kdpWriteAttempted, false);
+  assert.equal(before.results[0].status, 'blocked');
+  assert.equal(JSON.stringify(h.saved.get('pricing/royalty-floor/ledger.json')).includes('private upstream text'), false);
+  h.advance(25 * 3600000);
+  await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(h.events.filter(x => x === 'publish').length, 2);
+});
+
+test('a different signed-in title is never dispatched even if its ASIN matches', async () => {
+  const h = harness({ current: book({ titleId: 'A1234567890999' }) });
+  const r = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(r.results[0].status, 'blocked');
+  assert.equal(h.events.includes('publish'), false);
+});
+
+test('a public price above the target is not inferred to be the submitted correction', async () => {
+  const h = harness();
+  await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  h.advance(5 * 3600000);
+  h.setSync(book({ prices: { UK: '6.47' } }));
+  h.deps.audit = async () => ({ listings: [{ publicListing: {
+    status: 'captured', data: { asin, priceSource: 'kindle_price_element', price: '£6.99' },
+  } }] });
+  const result = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(result.results[0].status, 'awaiting_public_price');
+  assert.equal(result.status, 'publication_pending');
 });

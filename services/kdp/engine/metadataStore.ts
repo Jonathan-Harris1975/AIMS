@@ -55,6 +55,8 @@ export type KdpBookMetadata = {
 }
 
 export type KdpMetadataSyncStats = {
+  /** Verified complete authenticated Bookshelf traversal. */
+  complete?: boolean
   /** Rows in the Bookshelf table across all pages (includes format sub-rows). */
   bookshelfRows: number
   /** Unique KDP title IDs on Bookshelf. */
@@ -77,9 +79,20 @@ export type KdpMetadataCache = {
   stats?: KdpMetadataSyncStats
 }
 
-export const METADATA_CACHE_VERSION = 2
+export const METADATA_CACHE_VERSION = 3
 
 const METADATA_FILE = path.join(SESSION_DIR, 'book-metadata.json')
+
+export function isCompleteKdpMetadataSnapshot(cache: KdpMetadataCache | null | undefined): boolean {
+  const stats = cache?.stats
+  return cache?.cacheVersion === METADATA_CACHE_VERSION && Boolean(
+    Array.isArray(cache.books) && cache.books.length > 0 && stats?.complete === true &&
+    Number.isSafeInteger(stats.pagesScanned) && stats.pagesScanned > 0 &&
+    stats.discoveredRefs === cache.books.length && stats.syncedCount === cache.books.length &&
+    stats.skippedCount === 0 &&
+    new Set(cache.books.map((book) => `${book.titleId}:${book.format}`)).size === cache.books.length,
+  )
+}
 
 /** Fill defaults for older cache entries missing expanded metadata fields. */
 export function normalizeBookMetadata(
@@ -179,9 +192,11 @@ export async function patchBookInCache(book: KdpBookMetadata): Promise<KdpBookMe
   })
   await writeMetadataCache({
     cacheVersion: existing?.cacheVersion ?? METADATA_CACHE_VERSION,
-    syncedAt: new Date().toISOString(),
+    // A per-title read is not a fresh whole-catalogue inventory and cannot
+    // turn an old or partial local cache into a fresh complete snapshot.
+    syncedAt: existing?.syncedAt ?? normalized.syncedAt,
     books,
-    stats: existing?.stats,
+    stats: existing?.stats && index >= 0 ? existing.stats : undefined,
   })
   return normalized
 }

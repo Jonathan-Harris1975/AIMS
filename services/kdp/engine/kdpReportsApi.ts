@@ -20,8 +20,8 @@ function normalizeFormat(raw: unknown): KdpBookFormat | null {
   const s = asString(raw)?.toLowerCase()
   if (s === 'kindle' || s === 'paperback' || s === 'hardcover') return s
   if (s?.includes('ebook') || s?.includes('kindle')) return 'kindle'
-  if (s?.includes('hardcover')) return 'hardcover'
-  if (s?.includes('paperback') || s?.includes('print')) return 'paperback'
+  if (s?.includes('hardcover') || s?.includes('hardback')) return 'hardcover'
+  if (s?.includes('paperback')) return 'paperback'
   return null
 }
 
@@ -74,7 +74,7 @@ export function parseBooksMetadataRefs(data: unknown): ReportsBookRef[] {
     const formatsRaw = row.formats ?? row.availableFormats ?? row.bookFormats
     const formatList = Array.isArray(formatsRaw)
       ? formatsRaw
-      : [row.format ?? row.bookFormat ?? row.mediaType ?? 'paperback']
+      : [row.format ?? row.bookFormat ?? row.mediaType]
 
     for (const fmtRaw of formatList) {
       const format =
@@ -83,7 +83,11 @@ export function parseBooksMetadataRefs(data: unknown): ReportsBookRef[] {
           : normalizeFormat((fmtRaw as UnknownRecord)?.format ?? (fmtRaw as UnknownRecord)?.type)
       if (!format) continue
       const key = `${titleId}:${format}`
-      const asin = asinFromRecord(row)
+      // A row covering several formats can carry one Kindle ASIN. Never
+      // promote it into a print identity without format-specific evidence.
+      const formatRecord = fmtRaw && typeof fmtRaw === 'object' ? (fmtRaw as UnknownRecord) : null
+      const asin = (formatRecord ? asinFromRecord(formatRecord) : undefined) ??
+        (formatList.length === 1 ? asinFromRecord(row) : undefined)
       const existing = refs.get(key)
       if (existing?.asin && asin && existing.asin.toUpperCase() !== asin.toUpperCase()) conflicting.add(key)
       refs.set(key, {
@@ -116,7 +120,7 @@ export async function fetchAccountCatalogSize(page: Page): Promise<number | null
     customerAccountInfoModel?: { catalogSize?: number }
   }>(page, KDP_API.accountInfo)
   const size = data?.customerAccountInfoModel?.catalogSize
-  return typeof size === 'number' && size > 0 ? size : null
+  return typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null
 }
 
 type ReportsMetadataResponse = {
