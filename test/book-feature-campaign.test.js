@@ -322,10 +322,11 @@ test("guest article controlled outbox enforces shared approval, provider boundar
 });
 
 test("guest article dispatch cannot lease queued work outside Monday, Wednesday or Friday morning", async () => {
-  let queries = 0;
-  const guest = new ControlledGuestOutbox({ query: async () => { queries += 1; return { results: [] }; } },
+  const queries = [];
+  const guest = new ControlledGuestOutbox({ query: async (sql) => { queries.push(sql); return { results: [] }; } },
     { now: () => new Date("2026-12-02T12:00:00.000Z") });
   const result = await guest.runOnce({ emailService: { send: async () => { throw new Error("must not send"); } } });
   assert.deepEqual(result, { processed: false, reason: "outside_authorised_session" });
-  assert.equal(queries, 0);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /SET status='unknown'[\s\S]*WHERE status='leased'/);
 });
