@@ -90,6 +90,9 @@ function isLocallyBlockedModel(value) {
   // This model family was explicitly retired from the AIMS policy. Keep this
   // deny rule independent of Koyeb overrides so a stale secret cannot revive it.
   if (/^anthropic\/claude-fable(?:[-:]|$)/i.test(model)) return true;
+  // Claude Opus 5 is retired from AIMS routing. Keep this hard block independent
+  // of deployment aliases and test overrides so a stale Koyeb value cannot revive it.
+  if (/^anthropic\/claude-opus-5(?:[.:/-]|$)/i.test(model)) return true;
   return patterns.some((pattern) => {
     const cleaned = pattern.toLowerCase();
     const candidate = model.toLowerCase();
@@ -229,11 +232,16 @@ const FLEX_MODELS = new Set([
   "google/gemini-2.5-flash-lite", "google/gemini-3.5-flash-lite-20260721", "google/gemini-3.5-flash-lite",
 ]);
 const FLEX_ROUTES = new Set([
-  "scriptIntro", "scriptMain", "scriptMainSynthesis", "scriptOutro", "editorialPass",
-  "newsletterCompose", "newsletterFactCheck", "newsletterCouncilChair",
-  "blogWeekly", "blogSocial", "zernioDaily", "zernioMiniSeriesTheme",
-  "zernioMiniSeriesPost", "zernioQuiz", "zernioEbook", "zernioPodcastPromo",
+  "intro", "main", "outro", "scriptIntro", "scriptMain", "scriptMainSynthesis", "scriptOutro",
+  "compose", "editorialPass", "editAndFormat", "metadata", "podcastHelper", "seoKeywords", "targetedRepair",
+  "newsletterCompose", "newsletterSubject", "newsletterSelfImprove", "newsletterFactCheck",
+  "newsletterVoiceReview", "newsletterAudienceReview", "newsletterCouncilChair", "newsletterHeroPrompt",
+  "blogWeekly", "blogSocial",
+  "zernioDaily", "zernioMiniSeriesResearch", "zernioMiniSeriesTheme", "zernioMiniSeriesPost",
+  "zernioQuiz", "zernioEbook", "zernioPodcastPromo",
   "blotatoNewsShort",
+  "rssRewriteFirstPass", "rssRelevance", "rssRewrite", "rssShortTitle",
+  "ebookManuscript",
 ]);
 export function getServiceTier(routeKey, model) {
   const value = String(process.env.OPENROUTER_SERVICE_TIER || "").trim().toLowerCase();
