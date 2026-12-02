@@ -266,7 +266,7 @@ test("Claude Opus 5 is blocked even when a deployment override selects it", asyn
     const { getProviderDiagnosticsForRoute } = await import(`../services/shared/utils/ai-service.js?blockOpus5=${Date.now()}`);
     for (const route of ["newsletterCompose", "commsHubDraftComplex"]) {
       const configured = getProviderDiagnosticsForRoute(route).configuredProviders.filter((provider) => provider.configured);
-      assert.ok(configured.every((provider) => !/^anthropic\\/claude-opus-5(?:[.:/-]|$)/i.test(provider.model)), route);
+      assert.ok(configured.every((provider) => !/^anthropic\/claude-opus-5(?:[.:/-]|$)/i.test(provider.model)), route);
     }
   } finally {
     restoreEnv(oldEnv);
