@@ -320,3 +320,12 @@ test("guest article controlled outbox enforces shared approval, provider boundar
   assert.equal((await guest.inbound({ providerMessageId: "guest-message-1", eventId: "test-opt-out", sender: "test@example.com", text: "No thanks" })).duplicate, true);
   assert.equal(db.prepare("SELECT email FROM comms_hub_outreach_suppression").get().email, "test@example.com");
 });
+
+test("guest article dispatch cannot lease queued work outside Monday, Wednesday or Friday morning", async () => {
+  let queries = 0;
+  const guest = new ControlledGuestOutbox({ query: async () => { queries += 1; return { results: [] }; } },
+    { now: () => new Date("2026-12-02T12:00:00.000Z") });
+  const result = await guest.runOnce({ emailService: { send: async () => { throw new Error("must not send"); } } });
+  assert.deepEqual(result, { processed: false, reason: "outside_authorised_session" });
+  assert.equal(queries, 0);
+});

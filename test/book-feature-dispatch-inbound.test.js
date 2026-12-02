@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { BookFeatureDispatchWorker } from "../services/outreach/bookFeature/dispatchWorker.js";
 import { classifyBookFeatureInbound, handleBookFeatureInbound, verifyInboundSignature } from "../services/outreach/bookFeature/inboundLifecycle.js";
 
-function lease() { return { id: "outbox-1", lease_owner: "worker", lease_expires_at: "2026-11-27T08:02:00.000Z", attempt_count: 1, max_attempts: 3 }; }
+function lease() { return { id: "outbox-1", lease_owner: "worker", lease_expires_at: "2026-11-26T09:02:00.000Z", attempt_count: 1, max_attempts: 3 }; }
 function dispatchContext() { return { id: "outbox-1", opportunity_id: "opp", email: "test@example.com",
   official_domain: "example.com", canonical_name: "Example", validation_result: "valid",
   validation_expires_at: "2026-12-01T00:00:00.000Z", eligibility_status: "eligible",
@@ -22,12 +22,24 @@ test("dispatch rechecks effective mode and allowlist immediately before provider
   const context = { d1: {}, emailService: { send: async () => { sends++; } } };
   const worker = new BookFeatureDispatchWorker({ repository, context,
     checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   const result = await worker.runOnce();
   assert.equal(result.status, "cancelled");
   assert.equal(sends, 0);
   assert.equal(outcomes[0].errorCode, "final_handoff_gate_failed");
+});
+
+test("dispatch cannot claim Book Feature work outside the Tuesday or Thursday test window", async () => {
+  let claims = 0;
+  const worker = new BookFeatureDispatchWorker({
+    repository: { claimOutbox: async () => { claims += 1; return lease(); } },
+    context: { d1: {}, emailService: { send: async () => { throw new Error("must not send"); } } },
+    now: () => new Date("2026-12-02T10:00:00.000Z"),
+  });
+  const result = await worker.runOnce();
+  assert.deepEqual(result, { processed: false, reason: "outside_authorised_session" });
+  assert.equal(claims, 0);
 });
 
 test("provider acceptance remains accepted pending delivery reconciliation and uncertain outcomes are never blindly retried", async () => {
@@ -38,7 +50,7 @@ test("provider acceptance remains accepted pending delivery reconciliation and u
   const context = { d1: {}, emailService: { send: async () => ({ providerMessageId: "provider-1" }) } };
   const worker = new BookFeatureDispatchWorker({ repository, context,
     checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   assert.equal((await worker.runOnce()).status, "accepted");
   assert.equal(accepted[0].status, "accepted");
@@ -77,7 +89,7 @@ test("expired dispatch lease prevents provider handoff", async () => {
   const outcomes = [];
   let sends = 0;
   const repository = {
-    claimOutbox: async () => ({ ...lease(), lease_expires_at: "2026-11-27T07:59:00.000Z" }),
+    claimOutbox: async () => ({ ...lease(), lease_expires_at: "2026-11-26T08:59:00.000Z" }),
     outboxDispatchContext: async () => dispatchContext(),
     mode: async () => ({ effective: "controlled_test", killSwitch: false, testRecipients: ["test@example.com"] }),
     finishOutboxLease: async (_lease, outcome) => outcomes.push(outcome),
@@ -85,7 +97,7 @@ test("expired dispatch lease prevents provider handoff", async () => {
   const worker = new BookFeatureDispatchWorker({ repository,
     context: { d1: {}, emailService: { send: async () => { sends++; } } },
     checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   assert.equal((await worker.runOnce()).status, "cancelled");
   assert.equal(sends, 0);
@@ -119,7 +131,7 @@ test("late suppression of intended contact blocks controlled-test handoff", asyn
   const worker = new BookFeatureDispatchWorker({ repository,
     context: { d1: {}, emailService: { send: async () => { sends++; } } },
     checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async (email) => email === "editor@example.com" && ++checks > 1,
     createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   assert.equal((await worker.runOnce()).status, "cancelled");
@@ -135,7 +147,7 @@ test("unclassified provider exceptions after handoff are reconciliation pending,
   const worker = new BookFeatureDispatchWorker({ repository, context: { d1: {}, emailService: {
     send: async () => { throw Object.assign(new Error("provider timeout"), { retryable: true }); },
   } }, checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   assert.equal((await worker.runOnce()).status, "unknown");
   assert.equal(outcomes[0].status, "unknown");
@@ -151,7 +163,7 @@ test("a failed delivery event write after persisted acceptance does not re-finis
   const worker = new BookFeatureDispatchWorker({ repository, context: { d1: {}, emailService: {
     send: async () => ({ providerMessageId: "provider-1" }),
   } }, checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   const result = await worker.runOnce();
   assert.equal(result.status, "accepted");
@@ -169,7 +181,7 @@ test("atomic dispatch admission denial prevents provider handoff", async () => {
   const worker = new BookFeatureDispatchWorker({ repository, context: { d1: {}, emailService: {
     send: async () => { sends++; },
   } }, checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
-    now: () => new Date("2026-11-27T08:00:00.000Z") });
+    now: () => new Date("2026-11-26T09:00:00.000Z") });
   worker.shared = { isSuppressed: async () => null, createOutboundConversation: async () => ({ conversationId: "conversation" }) };
   assert.equal((await worker.runOnce()).status, "cancelled");
   assert.equal(sends, 0);

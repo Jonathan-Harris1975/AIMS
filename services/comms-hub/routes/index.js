@@ -994,9 +994,16 @@ export function createCommsHubRouter({
       }
       const worker = active.emailPollWorkers?.[accountKey];
       if (!worker) throw new CommsHubError(404, "email_account_not_found", "Requested email account is not configured.");
+      if (req.body?.manual === true && (!active.config.emailPollWorkerEnabled || worker.account?.enabled !== true)) {
+        throw new CommsHubError(409, "email_poll_disabled", "The managed mailbox poller is disabled by configuration.", {
+          failureClass: "permanent",
+          publicMessage: "Email polling is disabled by configuration.",
+        });
+      }
       const result = await worker.runOnce({
         limit: Number(req.body?.limit || 0) || undefined,
         force: req.body?.force === true,
+        manual: req.body?.manual === true,
         lookbackUids: Number(req.body?.lookbackUids || 0) || 0,
       });
       return res.json({ ok: true, ...result });

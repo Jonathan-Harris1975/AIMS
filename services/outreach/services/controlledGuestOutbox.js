@@ -4,6 +4,7 @@ import { BookFeatureRepository } from "../bookFeature/repository.js";
 import { OutreachRepository } from "./outreachRepository.js";
 import { classifyBookFeatureInbound } from "../bookFeature/inboundLifecycle.js";
 import { checkCurrentContactAssessment } from "../bookFeature/contactEligibility.js";
+import { isAuthorisedOutreachSession } from "../utils/schedule.js";
 
 const first = (r) => r?.results?.[0] || null;
 const changes = (r) => Number(r?.meta?.changes || 0);
@@ -61,6 +62,7 @@ export class ControlledGuestOutbox {
   }
 
   async runOnce(context) {
+    if (!isAuthorisedOutreachSession(this.now())) return { processed: false, reason: "outside_authorised_session" };
     const mode = await this.controls.mode();
     const at = this.now().toISOString();
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='unknown',last_error_code='lease_expired',
@@ -89,7 +91,7 @@ export class ControlledGuestOutbox {
         workflow: "outreach_guest_article_test", campaignType: "guest_article", opportunityId: row.id });
       const beforeProviderHandoff = async () => {
         const effective = await this.controls.mode();
-        if (effective.effective !== "controlled_test" || effective.killSwitch || effective.version !== row.configuration_version ||
+        if (!isAuthorisedOutreachSession(this.now()) || effective.effective !== "controlled_test" || effective.killSwitch || effective.version !== row.configuration_version ||
           !await this.checkAssessment({ domain: row.official_domain, email: row.intended_email, recipientType: archived.recipientType,
             campaign: "guest_article", assessmentKey: archived.assessmentKey, now: this.now() })) return false;
         const now = this.now().toISOString();
