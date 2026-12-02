@@ -588,7 +588,17 @@ async function requestWithProviders(routeName, {
       if (attempt > 0) claimRepairAction("recoveries");
       const logReturnedUsage = (result, parameterMode) => {
         if (typeof onUsage === "function") {
-          try { onUsage({ model: result.model || provider.name, usage: result.usage || null, responseId: result.responseId }); } catch {}
+          try {
+            onUsage({
+              model: result.model || provider.name,
+              usage: result.usage || null,
+              responseId: result.responseId,
+              requestedServiceTier: result.requestedServiceTier,
+              serviceTier: result.serviceTier,
+              routeKey,
+              provider: providerId,
+            });
+          } catch {}
         }
         if (shouldLogUsage()) {
           info("ai.request.usage", {
@@ -599,6 +609,7 @@ async function requestWithProviders(routeName, {
             requestedModel: provider.name,
             returnedModel: result.model,
             durationMs: result.durationMs,
+            requestedServiceTier: result.requestedServiceTier,
             serviceTier: result.serviceTier,
             parameterMode,
             sessionId: __sid(sessionId), section, attempt: attempt + 1,
