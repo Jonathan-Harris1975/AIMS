@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 12888)
+Total output lines: 672
+
 import { createHash, randomUUID } from "node:crypto";
 import { effectiveMode, matchedPassage } from "./core.js";
 
@@ -301,55 +304,7 @@ export class BookFeatureRepository {
           config.version,runKey,config.perRunCap,dayStart.toISOString(),config.dailyCap] },
       { sql: `UPDATE book_feature_opportunities SET state='queued',gate_json=json_set(gate_json,'$.authorisation',json('true'),
           '$.duplicate',json('true')),reason='controlled_test_queued',updated_at=? WHERE id=? AND state='qa_passed' AND changes()=1`, params: [at,opportunityId] },
-      { sql: `INSERT INTO book_feature_audit (id,entity_type,entity_id,action,actor,evidence_json,created_at)
-        SELECT ?,'outbox',?,'controlled_test_queued',?,?,? WHERE changes()=1`,
-        params: [this.leaseId(),outboxId,config.approvalActor || "operator",JSON.stringify({ recipient: email,
-          configurationVersion: config.version, idempotencyKey, runKey }),at] },
-    ]);
-    if (changes(result[0]) !== 1) {
-      const existing = first(await this.d1.query("SELECT * FROM book_feature_outbox WHERE idempotency_key=?", [idempotencyKey]));
-      if (!existing) throw Object.assign(new Error("Queue admission changed."), { code: "BOOK_FEATURE_QUEUE_ADMISSION" });
-      return { duplicate: true, outbox: existing };
-    }
-    return { duplicate: false, outbox: first(await this.d1.query("SELECT * FROM book_feature_outbox WHERE id=?", [outboxId])) };
-  }
-
-  async claimOutbox({ owner = this.leaseId(), leaseMs = 2 * 60_000 } = {}) {
-    const now = this.now();
-    const at = now.toISOString();
-    // A crashed worker may have handed off its message before losing its lease.
-    // Never make such a message sendable again without delivery reconciliation.
-    await this.d1.query(`UPDATE book_feature_outbox SET status='unknown',failure_class='uncertain',
-      last_error_code='dispatch_lease_expired',lease_owner=NULL,lease_expires_at=NULL,updated_at=?
-      WHERE status='leased' AND (lease_expires_at IS NULL OR lease_expires_at<=?)`, [at,at]);
-    const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch) return null;
-    await this.d1.query(`UPDATE book_feature_outbox SET status='cancelled',last_error_code='approval_changed_or_expired',updated_at=?
-      WHERE status='queued' AND (configuration_version IS NULL OR configuration_version<>? OR expires_at<=?)`, [at,config.version,at]);
-    const expires = new Date(now.getTime() + leaseMs).toISOString();
-    const candidate = first(await this.d1.query(`SELECT id FROM book_feature_outbox WHERE status='queued'
-      AND not_before<=? AND expires_at>? AND (next_attempt_at IS NULL OR next_attempt_at<=?)
-      AND attempt_count<max_attempts ORDER BY created_at LIMIT 1`, [at,at,at]));
-    if (!candidate) return null;
-    const claimed = await this.d1.query(`UPDATE book_feature_outbox SET status='leased',lease_owner=?,lease_expires_at=?,
-      attempt_count=attempt_count+1,updated_at=? WHERE id=? AND status='queued' AND not_before<=? AND expires_at>?
-      AND (next_attempt_at IS NULL OR next_attempt_at<=?) AND attempt_count<max_attempts RETURNING *`,
-      [owner,expires,at,candidate.id,at,at,at]);
-    return first(claimed);
-  }
-
-  async admitHandoff(lease, contentHash) {
-    const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch || !config.approvalActor) return false;
-    const at = this.now().toISOString();
-    const day = at.slice(0, 10);
-    const id = createHash("sha256").update(`outreach-handoff:${lease.id}:${lease.attempt_count}`).digest("hex");
-    const result = await this.d1.query(`INSERT OR IGNORE INTO book_feature_audit
-      (id,entity_type,entity_id,action,actor,evidence_json,created_at)
-      SELECT ?,'outbox',b.id,'handoff_admitted',f.approval_actor,json_object('runKey',b.run_key,'version',f.version),?
-      FROM book_feature_outbox b JOIN book_feature_contacts c ON c.id=b.contact_id
-      JOIN book_feature_opportunities o ON o.id=b.opportunity_id
-      JOIN book_feature_organisations g ON g.id=o.organisation_id
+      { sql: `INSERT INTO book_feature_audit (id,entity_type,entity_id,action,a…888 tokens truncated…id=o.organisation_id
       JOIN book_feature_configuration f ON f.singleton=1
       WHERE b.id=? AND b.status='leased' AND b.lease_owner=? AND b.lease_expires_at>? AND b.expires_at>?
       AND f.mode='controlled_test' AND f.kill_switch=0 AND f.version=? AND f.version=b.configuration_version AND f.approval_actor IS NOT NULL

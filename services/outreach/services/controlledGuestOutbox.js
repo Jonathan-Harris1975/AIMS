@@ -62,11 +62,11 @@ export class ControlledGuestOutbox {
   }
 
   async runOnce(context) {
-    if (!isAuthorisedOutreachSession(this.now())) return { processed: false, reason: "outside_authorised_session" };
-    const mode = await this.controls.mode();
     const at = this.now().toISOString();
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='unknown',last_error_code='lease_expired',
       lease_owner=NULL,lease_expires_at=NULL,updated_at=? WHERE status='leased' AND lease_expires_at<=?`, [at,at]);
+    if (!isAuthorisedOutreachSession(this.now())) return { processed: false, reason: "outside_authorised_session" };
+    const mode = await this.controls.mode();
     if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor) return { processed: false };
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='cancelled',last_error_code='approval_changed_or_expired',updated_at=?
       WHERE status='queued' AND (configuration_version<>? OR expires_at<=?)`, [at,mode.version,at]);

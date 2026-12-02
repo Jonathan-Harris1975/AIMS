@@ -21,6 +21,7 @@ export class BookFeatureDispatchWorker {
   }
 
   async runOnce() {
+    await this.repository.recoverExpiredOutboxLeases?.();
     if (!scheduledLondonOccurrence(this.now())) return { processed: false, reason: "outside_authorised_session" };
     const lease = await this.repository.claimOutbox();
     if (!lease) return { processed: false, reason: "no_authorised_work" };

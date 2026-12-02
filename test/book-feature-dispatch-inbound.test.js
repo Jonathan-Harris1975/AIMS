@@ -32,13 +32,15 @@ test("dispatch rechecks effective mode and allowlist immediately before provider
 
 test("dispatch cannot claim Book Feature work outside the Tuesday or Thursday test window", async () => {
   let claims = 0;
+  let recoveries = 0;
   const worker = new BookFeatureDispatchWorker({
-    repository: { claimOutbox: async () => { claims += 1; return lease(); } },
+    repository: { recoverExpiredOutboxLeases: async () => { recoveries += 1; }, claimOutbox: async () => { claims += 1; return lease(); } },
     context: { d1: {}, emailService: { send: async () => { throw new Error("must not send"); } } },
     now: () => new Date("2026-12-02T10:00:00.000Z"),
   });
   const result = await worker.runOnce();
   assert.deepEqual(result, { processed: false, reason: "outside_authorised_session" });
+  assert.equal(recoveries, 1);
   assert.equal(claims, 0);
 });
 
