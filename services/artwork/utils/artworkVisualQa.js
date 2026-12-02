@@ -23,8 +23,12 @@ function modeQaNumber(mode, suffix, fallback) {
 
 export function artworkVisualQaThresholds(mode = "editorial") {
   return {
-    threshold: modeQaNumber(mode, "THRESHOLD", DEFAULT_THRESHOLD),
-    minRelevance: modeQaNumber(mode, "MIN_RELEVANCE", DEFAULT_MIN_RELEVANCE),
+    threshold: ["social", "social-blog", "blog", "newsletter"].includes(mode)
+      ? Math.min(70, modeQaNumber(mode, "THRESHOLD", DEFAULT_THRESHOLD))
+      : modeQaNumber(mode, "THRESHOLD", DEFAULT_THRESHOLD),
+    minRelevance: ["social", "social-blog", "blog", "newsletter"].includes(mode)
+      ? Math.min(65, modeQaNumber(mode, "MIN_RELEVANCE", DEFAULT_MIN_RELEVANCE))
+      : modeQaNumber(mode, "MIN_RELEVANCE", DEFAULT_MIN_RELEVANCE),
     minTextSafety: modeQaNumber(mode, "MIN_TEXT_SAFETY", DEFAULT_MIN_TEXT_SAFETY),
   };
 }
