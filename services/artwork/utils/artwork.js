@@ -7,6 +7,7 @@
 // prompt structure plus pixel-level relevance/quality gates.
 // ============================================================
 
+import { AsyncResource } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { warn, error, info } from "../../../logger.js";
 import { fetchWithTimeout } from "../../shared/http-client.js";
@@ -15,6 +16,7 @@ import { applyArtworkPromptPolicy } from "./artworkPromptPolicy.js";
 import { buildModelAwareArtworkPrompt } from "./artworkModelPrompt.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
 import { auditArtworkBase64 } from "./artworkVisualQa.js";
+import { withIsolatedTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { resolveImageProviderPlan } from "../../blotato/utils/imageQualityGovernance.js";
 import { checkArtworkDuplicate, createVisualEvidenceTracker, imageDigest, persistVisualEvidence } from "./visualEvidence.js";
 import { filterImagePayloadByCapabilities, getImageSupportedParameters } from "./openrouterImageCapabilities.js";
@@ -435,7 +437,7 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
         let qaPrompt = prompt;
         for (let qaAttempt = 0; qaAttempt <= maxRegenerations; qaAttempt += 1) {
           try {
-            qa = await auditArtworkBase64({
+            const audit = () => auditArtworkBase64({
               base64: image,
               mode,
               creativePrompt: originalBrief,
@@ -443,6 +445,9 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
               signal,
               onUsage: evidence?.qaUsage,
             });
+            // Prepare copy and inspect pixels through separate bounded paths.
+            // Text routing must not spend the image's QA fallback allowance.
+            qa = await (evidence?.runDailyPixelQa ? evidence.runDailyPixelQa(audit) : audit());
           } catch (qaError) {
             evidence?.qaUsage({});
             warn("artwork.visual_qa.unavailable", { mode, provider: provider.id, error: qaError?.message || String(qaError) });
@@ -461,7 +466,11 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
             brandFit: qa.brandFit,
             hardDefects: qa.hardDefects,
           });
-          if (qa.pass && evidence && !evidence.record.benchmark) {
+          const advisory = mode === "social" && !evidence?.record?.benchmark
+            && Boolean(selectPublishableSocialArtworkCandidate([{ base64: image, qa }], {
+              enabled: parseBoolean(process.env.SOCIAL_ARTWORK_VISUAL_QA_ALLOW_SOFT_FAILURES, true),
+            }));
+          if ((qa.pass || advisory) && evidence && !evidence.record.benchmark) {
             const duplication = await checkArtworkDuplicate({ image, briefHash: evidence.record.briefHash });
             if (evidenceRow) evidenceRow.duplicateCheck = duplication.status;
             if (duplication.status === "unavailable") {
@@ -473,6 +482,12 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
           }
           if (evidenceRow) evidence.reviewed(evidenceRow, qa);
           if (qa.pass) return image;
+          if (advisory && qa.hardDefects.length === 0) {
+            if (evidenceRow) evidenceRow.qaAdvisoryAccepted = true;
+            info("artwork.social.qa_advisory_accepted", { provider: provider.id, model: provider.model,
+              score: qa.score, relevance: qa.relevance, textSafety: qa.textSafety });
+            return image;
+          }
           if (qaAttempt >= maxRegenerations) {
             const err = new Error(`Generated ${mode} artwork failed visual QA (${qa.score}/${qa.threshold}): ${[...(qa.hardDefects || []), ...(qa.defects || [])].join(" | ") || qa.summary}`);
             err.statusCode = 422;
@@ -546,11 +561,23 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
   throw lastError || new Error(`No image data returned from ${provider.modelEnv}.`);
 }
 
+export function withDailyArtworkQaBudget(work) {
+  return withIsolatedTaskRepairBudget(work, { repairs: 0, recoveries: 2 });
+}
+
 async function generateArtworkBase64(prompt, options = {}) {
   const evidence = createVisualEvidenceTracker({ mode: options.mode || "podcast", prompt });
   let image;
   try {
-    image = await generateArtworkWithEvidence(prompt, { ...options, evidence });
+    const run = () => generateArtworkWithEvidence(prompt, { ...options, evidence });
+    // One bounded reserve across the entire candidate set, not per provider.
+    // Async callbacks capture this scope only for the pixel QA calls.
+    if (["social", "social-blog"].includes(options.mode)) {
+      await withDailyArtworkQaBudget(() => {
+        evidence.runDailyPixelQa = AsyncResource.bind((audit) => audit());
+      });
+    }
+    image = await run();
     return image;
   } finally {
     await persistVisualEvidence(evidence.finish(image));
