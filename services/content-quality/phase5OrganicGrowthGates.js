@@ -108,6 +108,41 @@ function textFrom(value, { claimsOnly = false } = {}) {
   return cleanText(parts.join(" "));
 }
 
+function publishedTextParts(generated = {}) {
+  // Source checks apply to copy that can reach the reader. Keep each field
+  // separate: joining fields before quote extraction can pair an opening quote
+  // in a heading with a closing quote in a later paragraph and manufacture a
+  // long, unsupported quotation. Internal QA scores and image prompts are not
+  // editorial claims.
+  const selected = {
+    title: generated?.title,
+    summary: generated?.summary,
+    social_caption: generated?.social_caption,
+    caption: generated?.caption,
+    content: generated?.content,
+    hook: generated?.hook,
+    body_sections: generated?.body_sections,
+    takeaway: generated?.takeaway,
+    hashtags: generated?.hashtags,
+  };
+  const parts = [];
+  const walk = (value) => {
+    if (value == null) return;
+    if (typeof value === "string" || typeof value === "number") {
+      const cleaned = cleanText(value);
+      if (cleaned) parts.push(cleaned);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(selected);
+  return parts;
+}
+
 function isDateOrTechnicalNumber(text = "", index = 0, value = "") {
   const before = text.slice(Math.max(0, index - 12), index);
   const after = text.slice(index + String(value).length, index + String(value).length + 12);
@@ -225,7 +260,8 @@ function evaluateEbookConversion({ generated = {}, featuredBook = {}, day = "" }
 function evaluateSourceSafety({ generated = {}, sources = [], featuredBook = {} } = {}) {
   const defects = [];
   const warnings = [];
-  const text = textFrom(generated, { claimsOnly: true });
+  const publishedParts = publishedTextParts(generated);
+  const text = cleanText(publishedParts.join(" "));
   const evidenceText = cleanText([
     featuredBook.title,
     featuredBook.shortDescription,
@@ -249,7 +285,9 @@ function evaluateSourceSafety({ generated = {}, sources = [], featuredBook = {} 
     if (!sourceText.includes(number.toLowerCase())) defects.push(`Unsupported number or metric: ${number}`);
   }
 
-  const quotes = [...text.matchAll(/"([^"]{18,})"/g)].map((match) => cleanText(match[1]));
+  const quotes = publishedParts.flatMap((part) =>
+    [...String(part).matchAll(/"([^"]{18,})"/g)].map((match) => cleanText(match[1]))
+  );
   for (const quote of quotes) {
     if (!sourceText.includes(quote.toLowerCase())) defects.push(`Unsupported direct quote fragment: ${quote.slice(0, 80)}`);
   }
