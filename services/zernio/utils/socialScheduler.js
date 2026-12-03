@@ -1344,12 +1344,19 @@ function miniSeriesPublishSlots(weekStartDate, count) {
   });
 }
 
-function normalisePodcastPromoOutput(raw, episode) {
+export function normalisePodcastPromoOutput(raw, episode) {
   const parsed = parseJsonObject(raw, "Thursday podcast promotion");
+  const generatedContent = stripHashtags(parsed.content || "");
+  const episodeTitle = compactText(episode.title || "Turing's Torch published episode");
   return {
-    title: compactText(parsed.title || episode.title || "Turing's Torch published episode").slice(0, 80),
+    // The episode identity is source metadata, not a creative field. Bind it
+    // deterministically so a model cannot shorten or invent the advertised
+    // title and cause an otherwise sound Thursday promotion to be discarded.
+    title: episodeTitle.slice(0, 80),
     topic: compactText(parsed.topic || episode.title || "Turing's Torch").slice(0, 120),
-    content: stripHashtags(parsed.content || ""),
+    content: normaliseSimple(generatedContent).includes(normaliseSimple(episodeTitle))
+      ? generatedContent
+      : `${episodeTitle}. ${generatedContent}`.trim(),
     imagePrompt: compactText(parsed.imagePrompt || ""),
   };
 }
