@@ -40,3 +40,49 @@ test("second image provider uses pixel feedback while review remains anchored to
     assert.doesNotMatch(reviewBriefs[1], /Scanner scene misses the planning application/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("daily Zernio keeps a reviewed advisory image without billing a regeneration", async () => {
+  const originalFetch = globalThis.fetch;
+  const savedRegens = process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS;
+  process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS = "1";
+  let images = 0;
+  let reviews = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/images")) {
+      images += 1;
+      return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from("reviewed-advisory-image").toString("base64") }] }) };
+    }
+    reviews += 1;
+    const qa = { score: 68, relevance: 73, textSafety: 100, composition: 61, brandFit: 65,
+      defects: ["Composition feels staged"], hardDefects: [], summary: "Advisory only" };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(qa) } }] }) };
+  };
+  try {
+    const { generateSocialArtwork } = await import("../services/artwork/utils/artwork.js");
+    const image = await generateSocialArtwork("Review a lease obligation.", { generationKey: "daily-advisory-keep-first" });
+    assert.equal(image, Buffer.from("reviewed-advisory-image").toString("base64"));
+    assert.equal(images, 1);
+    assert.equal(reviews, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS = savedRegens;
+  }
+});
+
+test("daily pixel QA has a shared bounded reserve even after copy recovery is exhausted", async () => {
+  const { withDailyArtworkQaBudget } = await import("../services/artwork/utils/artwork.js");
+  const { withTaskRepairBudget, claimRepairAction, currentTaskRepairBudget } =
+    await import("../services/shared/utils/taskRepairBudget.js");
+  withTaskRepairBudget(() => {
+    const copyBudget = currentTaskRepairBudget();
+    claimRepairAction("recoveries");
+    withDailyArtworkQaBudget(() => {
+      assert.notEqual(currentTaskRepairBudget(), copyBudget);
+      claimRepairAction("recoveries");
+      claimRepairAction("recoveries");
+      assert.throws(() => claimRepairAction("recoveries"), { code: "AI_TASK_REPAIR_BUDGET_EXHAUSTED" });
+    });
+    assert.equal(currentTaskRepairBudget(), copyBudget);
+    assert.equal(copyBudget.snapshot().used.recoveries, 1);
+  }, { repairs: 0, recoveries: 1 });
+});
