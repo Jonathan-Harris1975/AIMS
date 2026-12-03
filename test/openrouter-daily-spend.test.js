@@ -168,3 +168,44 @@ test("numeric coercion rejects empty, malformed, nonfinite and unsafe or fractio
     await assert.rejects(collectOpenRouterDailySpend({ now }, { env, fetchImpl }));
   }
 });
+
+test("provider-billed tier evidence is separate from the stable model breakdown", async () => {
+  const fixture = fakeProvider();
+  const fetchImpl = async (url, options) => {
+    const response = await fixture.fetchImpl(url, options);
+    if (url.endsWith("/meta")) {
+      const meta = await response.json();
+      meta.data.dimensions.push({ name: "billed_service_tier" });
+      return { ok: true, json: async () => meta };
+    }
+    const query = JSON.parse(options.body);
+    if (!query.dimensions.includes("billed_service_tier")) return response;
+    assert.deepEqual(query.dimensions, ["billed_service_tier", "app"]);
+    return { ok: true, json: async () => result([
+      { billed_service_tier: "flex", app: "AIMS", request_count: 1, total_usage: 0.25 },
+      { billed_service_tier: "default", app: "AIMS", request_count: 1, total_usage: 1 },
+    ]) };
+  };
+  const report = await collectOpenRouterDailySpend({ now }, { env, fetchImpl });
+  assert.deepEqual(report.dimensions, ["model", "app"]);
+  assert.equal(report.billedServiceTiers.status, "reconciled");
+  assert.equal(report.billedServiceTiers.rows.find(row => row.billed_service_tier === "flex").request_count, 1);
+});
+
+test("unreconciled billed tier evidence is unavailable, not zero Flex", async () => {
+  const fixture = fakeProvider();
+  const fetchImpl = async (url, options) => {
+    const response = await fixture.fetchImpl(url, options);
+    if (url.endsWith("/meta")) {
+      const meta = await response.json();
+      meta.data.dimensions.push({ name: "billed_service_tier" });
+      return { ok: true, json: async () => meta };
+    }
+    if (!JSON.parse(options.body).dimensions.includes("billed_service_tier")) return response;
+    return { ok: true, json: async () => result([{ billed_service_tier: "default", app: "AIMS",
+      request_count: 1, total_usage: 0.25 }]) };
+  };
+  const report = await collectOpenRouterDailySpend({ now }, { env, fetchImpl });
+  assert.equal(report.recordedSpendUsd, 1.25);
+  assert.deepEqual(report.billedServiceTiers, { status: "unavailable" });
+});
