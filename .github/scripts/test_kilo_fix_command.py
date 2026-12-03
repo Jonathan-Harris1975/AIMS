@@ -23,7 +23,7 @@ class ExplicitKiloFixCommandTests(unittest.TestCase):
             "labels": [],
             "user": {"login": "owner"},
             "head": {"sha": "a" * 40, "ref": "feature", "repo": {"full_name": "owner/repository"}},
-            "base": {"ref": "main"},
+            "base": {"ref": "main", "sha": "b" * 40},
         }
 
     def event(self, body="@kilocode-bot fix it", association="OWNER", comment_id=912):
@@ -99,7 +99,9 @@ class ExplicitKiloFixCommandTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.status = 202
-        with patch.object(router, "all_pages", return_value=[]), patch.object(
+        with patch.object(router, "pr_details", return_value=self.pr), patch.object(
+            router, "all_pages", return_value=[]
+        ), patch.object(
             router, "api", return_value={"id": 99}
         ), patch.object(router, "machine_contract", return_value="repair contract"), patch.object(
             router, "valid_kilo_webhook_url", return_value=True

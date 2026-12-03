@@ -385,10 +385,7 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
         print(f"::warning::PR #{number} exhausted its two {kind} repair attempts; inspect the repair agent's results.")
         return 'attempt-limit'
     source = pr["html_url"]
-    existing_kilo_pr = pr.get("user", {}).get("login") == KILO_IMPLEMENTER
-    destination = ("Update this existing Kilo PR branch; do not open a replacement PR. " if existing_kilo_pr else
-                   f"Fetch and branch from source PR head {sha}; create one implementation PR to {DEFAULT} "
-                   f"including {source} in its PR body. Preserve the source PR's exact commit ancestry. ")
+    destination = f"Update the existing source PR branch {pr.get('head', {}).get('ref', '')} at exact head {sha} in place. "
     audit_branch = str(pr.get('head', {}).get('ref', '')).startswith('fix/rams-audit-')
     if audit_branch:
         destination = (f"Update the exact reserved audit branch {pr['head']['ref']} in place. "
@@ -422,6 +419,12 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
             "If a governance decision or unavailable credential prevents a fix, record the exact blocker; "
             "do not invent evidence or weaken protection. "
         )
+    destination += (
+        "Verify the current source PR, exact head and base, and check out the existing source branch. "
+        "Re-read the remote head immediately before pushing and push only a normal fast-forward update to that branch. "
+        "Never create a new branch or another PR, even if the original is stale or cannot be written. "
+        "Never force-push, change the PR base, or overwrite intervening work. Report the exact blocker instead. "
+    )
     instruction = (
         f"Repair the verified {kind} findings for {source} at exact head {sha}. "
         "Inspect the repository and linked checks. Make the smallest justified code/manifest/lockfile fix. "
@@ -455,6 +458,21 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
     if not valid_kilo_webhook_url(url):
         raise KiloConfigurationError(f"Configure {trigger_secret} with this repository's Kilo Cloud Agent webhook trigger") from None
 
+    branch = str(pr.get("head", {}).get("ref", ""))
+    expected_base = str(pr.get("base", {}).get("sha", ""))
+    fresh = pr_details(int(number))
+    fresh_head = (fresh or {}).get("head", {})
+    if (
+        not re.fullmatch(r"[0-9a-f]{40}", sha)
+        or not re.fullmatch(r"[0-9a-f]{40}", expected_base)
+        or not branch or branch == DEFAULT or re.fullmatch(r"autonomy/repair-[0-9]+", branch)
+        or not fresh or fresh_head.get("sha") != sha or fresh_head.get("ref") != branch
+        or fresh.get("base", {}).get("sha") != expected_base
+        or {x.get("name") for x in fresh.get("labels", [])} & (HOLD_LABELS | {"autonomy:council-freeze", "needs-human-review", "do not merge"})
+    ):
+        print(f"PR #{number} moved or became ineligible before repair dispatch; no handoff sent.")
+        return "changed-before-dispatch"
+
     if os.environ.get("AUDIT_WRITER_COORDINATION_ENABLED") == "true":
         from audit_remediation_worker import guard_pr_repair
         if not guard_pr_repair(REPO, pr):
@@ -464,6 +482,11 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
     payload = {
         "repository": REPO,
         "source_pr": source,
+        "source_pr_number": number,
+        "target_branch": branch,
+        "target_base_sha": expected_base,
+        "repair_mode": "existing-pr-only",
+        "allow_new_pull_request": False,
         "source_sha": sha,
         "kind": kind,
         "task": instruction,
