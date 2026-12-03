@@ -193,14 +193,18 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
     for (const object of await list()) {
       const intent = await load(object.key);
       if (!intent) continue;
+      const evidence = (value) => ({ intentStatus: value.status,
+        publicationVerified: Number.isFinite(Date.parse(value.verifiedAt)) });
       if (['complete', 'expired'].includes(intent.status)) {
-        if (tracked.has(object.key)) results.push({ key: object.key, status: intent.status });
+        if (tracked.has(object.key)) results.push({ key: object.key, status: intent.status, ...evidence(intent) });
         continue;
       }
-      if (['conflict', 'needs_attention'].includes(intent.status)) { results.push({ key: object.key, status: intent.status }); continue; }
+      if (['conflict', 'needs_attention'].includes(intent.status)) {
+        results.push({ key: object.key, status: intent.status, ...evidence(intent) }); continue;
+      }
       if (intent.nextAttemptAt && +now() < Date.parse(intent.nextAttemptAt)) {
         results.push({ key: object.key, status: 'preflight_retry_waiting',
-          nextAttemptAt: intent.nextAttemptAt });
+          nextAttemptAt: intent.nextAttemptAt, ...evidence(intent) });
         continue;
       }
       if (intent.status === 'prepared') {
@@ -208,8 +212,16 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
         // Reserve the global delay before a side effect, including failed attempts.
         control.lastSubmissionAt = now().toISOString(); await save(controlKey, control); submittedThisTick = true;
       }
-      try { results.push({ key: object.key, ...await process(object.key, intent, { now }) }); }
-      catch { results.push({ key: object.key, status: 'retry_pending' }); }
+      let durable = evidence(intent);
+      const saveWithEvidence = async (key, value) => {
+        const confirmed = key === object.key ? evidence(value) : null;
+        await save(key, value);
+        if (confirmed) durable = confirmed;
+      };
+      try {
+        const result = await process(object.key, intent, { now, load, save: saveWithEvidence });
+        results.push({ key: object.key, ...result, ...durable });
+      } catch { results.push({ key: object.key, status: 'retry_pending', ...durable }); }
     }
     const failures = new Set([
       'preflight_failed', 'preflight_retry_waiting', 'retry_pending',

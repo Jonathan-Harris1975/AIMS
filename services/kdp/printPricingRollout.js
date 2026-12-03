@@ -144,12 +144,16 @@ export async function reconcilePrintPricing({
         Array.isArray(ledger.entries)) throw new Error("Invalid print pricing ledger.");
     const persist = async () => { ledger.updatedAt = now().toISOString(); await save(LEDGER_KEY, ledger); };
     // Age-based ordering prevents one bad listing from starving the other formats.
+    const orderAt = +now();
+    const awaitingPropagation = (entry) => STATUS_PENDING.has(entry?.status) &&
+      orderAt - Date.parse(entry.startedAt) < PRICE_VERIFY_WAIT_MS;
     const ordered = [...live].sort((left, right) => {
       const a = ledger.entries[left.ebookId + ":" + left.format];
       const b = ledger.entries[right.ebookId + ":" + right.format];
-      const aTime = Date.parse(a?.checkedAt || a?.startedAt || "1970-01-01") || 0;
-      const bTime = Date.parse(b?.checkedAt || b?.startedAt || "1970-01-01") || 0;
-      return aTime - bTime || left.ebookId - right.ebookId ||
+      const aTime = Date.parse(a?.lastVerificationAt || a?.checkedAt || a?.startedAt || "1970-01-01") || 0;
+      const bTime = Date.parse(b?.lastVerificationAt || b?.checkedAt || b?.startedAt || "1970-01-01") || 0;
+      return Number(awaitingPropagation(a)) - Number(awaitingPropagation(b)) ||
+        aTime - bTime || left.ebookId - right.ebookId ||
         left.format.localeCompare(right.format);
     });
     const results = [];
@@ -197,11 +201,15 @@ export async function reconcilePrintPricing({
         if (pendingIntent) {
           // Evidence can be temporarily unavailable. Do not replace the durable intent
           // with a retryable pre-submission state or reopen a potentially submitted edit.
-          ledger.entries[key] = { ...entry, lastVerificationAt: now().toISOString(),
-            verificationBlockedReason: "signed_in_print_price_unavailable" };
+          const attempted = now();
+          const expired = +attempted - Date.parse(entry.startedAt) >= NEEDS_ATTENTION_MS;
+          const reason = "signed_in_print_price_unavailable";
+          ledger.entries[key] = { ...entry, lastVerificationAt: attempted.toISOString(),
+            verificationBlockedReason: reason, ...(expired ? { status: "needs_attention",
+              reason: "print_price_update_not_verified_after_eight_days", checkedAt: attempted.toISOString() } : {}) };
           await persist();
-          results.push({ key, status: "print_price_verification_blocked",
-            reason: "signed_in_print_price_unavailable" });
+          results.push({ key, status: expired ? "needs_attention" : "print_price_verification_blocked",
+            reason: expired ? ledger.entries[key].reason : reason });
           continue;
         }
         ledger.entries[key] = { status: "blocked",
@@ -226,6 +234,8 @@ export async function reconcilePrintPricing({
           await persist(); results.push({ key, status: "needs_attention",
             reason: "print_price_update_not_verified_after_eight_days" });
         } else {
+          ledger.entries[key] = { ...entry, lastVerificationAt: now().toISOString() };
+          await persist();
           results.push({ key, status: "awaiting_signed_in_price" });
         }
         continue;

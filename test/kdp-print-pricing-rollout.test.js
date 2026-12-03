@@ -206,3 +206,38 @@ test("a signed-in verification outage cannot erase an earlier print price submis
   assert.equal(later.results[0].status, "needs_attention");
   assert.equal(h.published.length, 1);
 });
+
+test("unavailable print verification still escalates after eight days without replay", async () => {
+  const h = harness();
+  await h.run();
+  h.setNow("2026-11-25T18:00:00Z");
+  const result = await h.run({ sync: async () => { throw new Error("unavailable"); } });
+  assert.equal(result.results[0].status, "needs_attention");
+  const saved = h.store.get("pricing/print/ledger.json").entries["12:paperback"];
+  assert.equal(saved.reason, "print_price_update_not_verified_after_eight_days");
+  assert.deepEqual(saved.changes, { GBP: "15.99", USD: "19.99" });
+  assert.equal(h.published.length, 1);
+});
+
+test("repeated read failures rotate past the first six print price intents", async () => {
+  const entries = {};
+  const seen = [];
+  const jobs = Array.from({ length: 7 }, (_, i) => ({
+    ...job, ebookId: i + 1, titleId: 'PRINT00000' + i,
+    manifestKey: 'print/assets/' + (i + 1) + '/paperback/manifest.json',
+  }));
+  for (const row of jobs) entries[row.ebookId + ':paperback'] = {
+    status: "submitted", format: row.format, titleId: row.titleId,
+    startedAt: "2026-11-11T00:00:00Z", changes: { GBP: "15.99" },
+  };
+  const h = harness();
+  h.store.set("pricing/print/ledger.json", { version: 1, entries });
+  const options = { catalogue: async () => jobs.map((row) => ({ ...book, ebookId: row.ebookId })),
+    jobs: async () => jobs, sync: async (id) => { seen.push(id); throw new Error("unavailable"); } };
+  const first = await h.run(options);
+  assert.equal(first.results.length, 6);
+  const second = await h.run(options);
+  assert.equal(second.results[0].key, "7:paperback");
+  assert.equal(seen[6], jobs[6].titleId);
+  assert.equal(h.published.length, 0);
+});
