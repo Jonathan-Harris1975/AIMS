@@ -114,3 +114,36 @@ what context to keep are the levers that determine whether a system is useful or
   assert.equal(gate.defects.length, 0);
 });
 
+
+test("daily source QA ignores diagnostics and does not mistake paired short labels for a quote", () => {
+  const gate = runPhase4AutonomousContentGate({
+    contentType: "social-content",
+    generated: {
+      ...generated,
+      hook: 'The word "solved" is carrying rather more weight than usual. An announcement is not a "proof".',
+      image_prompt: "Editorial photo with 47 props",
+      topic_fidelity: { score: 100, sourceTokenCount: 32, topicTokenCount: 13 },
+    },
+    html,
+    sources,
+  });
+  assert.equal(gate.ok, true, JSON.stringify(gate.defects));
+});
+
+test("daily source QA still rejects unsupported published claims and actual long quotes", () => {
+  const gate = runPhase4AutonomousContentGate({
+    contentType: "social-content",
+    generated: {
+      ...generated,
+      body_sections: [{ heading: "Proof", paragraphs: [
+        'The word "solved" is doing much of the work. "The system passed every independent test" is not in the source.',
+        "The deployment cut the cost by 99%.",
+      ] }],
+    },
+    html,
+    sources,
+  });
+  assert.equal(gate.ok, false);
+  assert.ok(gate.defects.some((defect) => defect.includes("Unsupported number")));
+  assert.ok(gate.defects.some((defect) => defect.includes("Unsupported direct quote fragment")));
+});
