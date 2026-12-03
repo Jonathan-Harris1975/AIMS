@@ -99,7 +99,7 @@ function contentRulesFor(contentType = "content") {
   };
 }
 
-function textFromPackage(generated = {}) {
+function textPartsFromPackage(generated = {}) {
   const parts = [];
   const walk = (value) => {
     if (value == null) return;
@@ -116,7 +116,7 @@ function textFromPackage(generated = {}) {
     }
   };
   walk(generated);
-  return cleanText(parts.join(" "));
+  return parts.map(cleanText);
 }
 
 function sourceText(sources = []) {
@@ -147,8 +147,8 @@ function numberTokens(value = "") {
 function directQuoteFragments(value = "") {
   const quotes = [];
   const text = String(value || "");
-  for (const match of text.matchAll(/"([^"]{18,})"/g)) {
-    quotes.push(cleanText(match[1]).toLowerCase());
+  for (const match of text.matchAll(/"([^"]*)"/g)) {
+    if (match[1].length >= 18) quotes.push(cleanText(match[1]).toLowerCase());
   }
   for (const match of text.matchAll(/\u201c([^\u201d]{18,})\u201d/g)) {
     quotes.push(cleanText(match[1]).toLowerCase());
@@ -201,7 +201,8 @@ function evaluateBrandTone(text = "", { contentType = "content" } = {}) {
   };
 }
 
-function evaluateSourceIntegrity(generatedText = "", sources = []) {
+function evaluateSourceIntegrity(parts = [], sources = []) {
+  const generatedText = parts.join(" ");
   const defects = [];
   const warnings = [];
   const src = sourceText(sources).toLowerCase();
@@ -212,7 +213,7 @@ function evaluateSourceIntegrity(generatedText = "", sources = []) {
     if (!sourceNumbers.has(token)) defects.push(`Unsupported number or date-like token: ${token}`);
   }
 
-  for (const quote of directQuoteFragments(generatedText)) {
+  for (const quote of new Set(parts.flatMap(directQuoteFragments))) {
     if (!src.includes(quote)) defects.push(`Unsupported direct quote fragment: ${quote.slice(0, 70)}`);
   }
 
@@ -324,10 +325,22 @@ export function runPhase4AutonomousContentGate({
   expectedSchemaTypes = ["BlogPosting"],
   thresholds = DEFAULT_THRESHOLDS,
 } = {}) {
-  const generatedText = textFromPackage(generated || {});
+  // Inspect published prose, not internal QA scores, image prompts or URLs.
+  // Keep fields separate for quote pairing so closing/opening quote marks in
+  // different copy fields never manufacture an apparent direct quotation.
+  const parts = textPartsFromPackage(contentType === "social-content" ? {
+    title: generated?.title,
+    summary: generated?.summary,
+    social_caption: generated?.social_caption,
+    hook: generated?.hook,
+    body_sections: generated?.body_sections,
+    takeaway: generated?.takeaway,
+    hashtags: generated?.hashtags,
+  } : generated || {});
+  const generatedText = parts.join(" ");
   const gates = [
     evaluateBrandTone(generatedText, { contentType }),
-    evaluateSourceIntegrity(generatedText, sources),
+    evaluateSourceIntegrity(parts, sources),
     evaluateSchemaMarkup({ html, schema, expectedTypes: expectedSchemaTypes }),
   ];
 
