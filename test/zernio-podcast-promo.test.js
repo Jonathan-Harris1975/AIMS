@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchLatestPodcastEpisode, fetchPodcastPromoEpisode } from "../services/zernio/utils/podcastRssFeed.js";
 import { buildPodcastPromoPrompt } from "../services/zernio/utils/prompts.js";
+import { normalisePodcastPromoOutput } from "../services/zernio/utils/socialScheduler.js";
 
 test("podcast RSS helper selects latest episode metadata", async () => {
   const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Turing's Torch</title>
@@ -65,6 +66,20 @@ test("Thursday promotion retains the original brand voice and podcast-only audio
   assert.match(prompt.system, /recommend it truthfully as available/i);
   assert.match(prompt.user, /approved transcript excerpt/i);
   assert.match(prompt.user, /permissions failures/);
+});
+
+test("Thursday promotion binds the published episode title instead of trusting a speculative model title", () => {
+  const episode = { title: "The Real Published Episode" };
+  const output = normalisePodcastPromoOutput(JSON.stringify({
+    title: "Tomorrow's Imaginary Episode",
+    topic: "Model deployment",
+    content: "A practical look at what failed in production and what operators can learn.",
+    imagePrompt: "Technical editorial artwork",
+  }), episode);
+
+  assert.equal(output.title, episode.title);
+  assert.match(output.content, /^The Real Published Episode\./);
+  assert.doesNotMatch(output.title, /Imaginary/);
 });
 
 

@@ -155,3 +155,38 @@ is monetised persuasion.",
   assert.equal(gate.ok, true, gate.defects.join(" | "));
   assert.doesNotMatch(gate.defects.join(" | "), /Unsupported number or metric: 05|Unsupported number or metric: 28/);
 });
+
+test("Phase 5 source QA ignores diagnostics and never pairs quotes across copy fields", () => {
+  const gate = runPhase5OrganicGrowthGate({
+    contentType: "organic-visual-social",
+    generated: {
+      title: 'The important word is "if',
+      summary: 'The announcement concerns autonomous agents and a Millennium Prize Problem validation claim.',
+      social_caption: 'Treat the result as a claim until independent mathematical review is complete.',
+      imagePrompt: 'Editorial scene with 47 geometric details',
+      topic_fidelity: { score: 100, sourceTokenCount: 32, topicTokenCount: 13 },
+      hashtags: ["#AIReality", "#Verification", "#PracticalAI"],
+    },
+    sources: [{
+      title: "Autonomous agent makes a mathematical claim",
+      rewritten: "An autonomous agent made a Millennium Prize Problem claim that still requires independent mathematical review and validation.",
+    }],
+  });
+
+  assert.equal(gate.ok, true, gate.defects.join(" | "));
+  assert.doesNotMatch(gate.defects.join(" | "), /Unsupported number|Unsupported direct quote/);
+});
+
+test("Phase 5 source QA still rejects an unsupported long quotation in published copy", () => {
+  const gate = runPhase5OrganicGrowthGate({
+    contentType: "organic-visual-social",
+    generated: {
+      social_caption: 'The announcement says "the proof passed every independent mathematical review".',
+      hashtags: ["#AIReality", "#Verification", "#PracticalAI"],
+    },
+    sources: [{ title: "Claim", rewritten: "The claim still requires independent mathematical review." }],
+  });
+
+  assert.equal(gate.ok, false);
+  assert.match(gate.defects.join(" | "), /Unsupported direct quote/);
+});
