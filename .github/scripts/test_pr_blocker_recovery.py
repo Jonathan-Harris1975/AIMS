@@ -29,7 +29,7 @@ class Recovery(unittest.TestCase):
             "labels": [],
             "user": {"login": "owner"},
             "head": {"sha": "a" * 40, "ref": "ci/test", "repo": {"full_name": "owner/repo"}},
-            "base": {"ref": "main"},
+            "base": {"ref": "main", "sha": "b" * 40},
             "mergeable": True,
             "mergeable_state": "clean",
         }
@@ -57,6 +57,43 @@ class Recovery(unittest.TestCase):
         )
         self.config.start()
         self.addCleanup(self.config.stop)
+
+    @patch.dict(os.environ, {"KILO_REPAIR_TRIGGER_URL": "https://hooks.kilosessions.ai/test"}, clear=False)
+    def test_ordinary_repair_updates_only_the_existing_pr(self):
+        with (
+            patch.object(m.router, "all_pages", return_value=[]),
+            patch.object(m.router, "active_implementation", return_value=None),
+            patch.object(m.router, "pr_details", return_value=self.pr),
+            patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
+            patch.object(m.router, "api", return_value={"id": 99}),
+            patch.object(m.router.urllib.request, "urlopen") as send,
+        ):
+            send.return_value.__enter__.return_value.status = 202
+            self.assertEqual(m.router.dispatch(self.pr, "review", ["verified finding"]), "requested")
+        data = json.loads(send.call_args.args[0].data)
+        self.assertEqual(data["repair_mode"], "existing-pr-only")
+        self.assertEqual(data["target_branch"], self.pr["head"]["ref"])
+        self.assertEqual(data["source_sha"], self.pr["head"]["sha"])
+        self.assertEqual(data["target_base_sha"], self.pr["base"]["sha"])
+        self.assertIs(data["allow_new_pull_request"], False)
+        self.assertNotIn("create one implementation PR", data["task"])
+
+    def test_ordinary_repair_does_not_dispatch_after_target_moves(self):
+        for key, changed_value in (("sha", "c" * 40), ("ref", "fix/moved")):
+            with self.subTest(key=key):
+                changed = copy.deepcopy(self.pr)
+                changed["head"][key] = changed_value
+                with (
+                    patch.object(m.router, "all_pages", return_value=[]),
+                    patch.object(m.router, "active_implementation", return_value=None),
+                    patch.object(m.router, "pr_details", return_value=changed),
+                    patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
+                    patch.object(m.router, "api") as api,
+                    patch.object(m.router.urllib.request, "urlopen") as send,
+                ):
+                    self.assertEqual(m.router.dispatch(self.pr, "review", ["finding"]), "changed-before-dispatch")
+                self.assertFalse(any(call.args[0] == "POST" for call in api.call_args_list))
+                send.assert_not_called()
 
     def receipt(self, author="repair[bot]", sha=None, base=None):
         return {
@@ -581,7 +618,7 @@ class Recovery(unittest.TestCase):
         pr = {
             "number": 7,
             "html_url": "https://github.com/owner/repo/pull/7",
-            "head": {"sha": "a" * 40},
+            "head": {"sha": "a" * 40, "ref": "fix/current"}, "base": {"ref": "main", "sha": "b" * 40},
         }
         cases = [
             (
@@ -596,6 +633,7 @@ class Recovery(unittest.TestCase):
         for provider_error, expected in cases:
             with (
                 patch.dict(os.environ, {"KILO_REPAIR_TRIGGER_URL": "https://hooks.kilosessions.ai/test"}),
+                patch.object(m.router, "pr_details", return_value=pr),
                 patch.object(m.router, "all_pages", return_value=[]),
                 patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
                 patch.object(m.router, "machine_contract", return_value="machine contract"),
@@ -611,9 +649,10 @@ class Recovery(unittest.TestCase):
         response = MagicMock()
         response.__enter__.return_value.status = 206
         pr = {"number": 7, "html_url": "https://github.com/owner/repo/pull/7",
-              "head": {"sha": "a" * 40}}
+              "head": {"sha": "a" * 40, "ref": "fix/current"}, "base": {"ref": "main", "sha": "b" * 40}}
         with (
             patch.dict(os.environ, {"KILO_REPAIR_TRIGGER_URL": "https://hooks.kilosessions.ai/test"}),
+            patch.object(m.router, "pr_details", return_value=pr),
             patch.object(m.router, "all_pages", return_value=[]),
             patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
             patch.object(m.router, "machine_contract", return_value="machine contract"),
@@ -632,10 +671,11 @@ class Recovery(unittest.TestCase):
         pr = {
             "number": 7,
             "html_url": "https://github.com/owner/repo/pull/7",
-            "head": {"sha": "a" * 40},
+            "head": {"sha": "a" * 40, "ref": "fix/current"}, "base": {"ref": "main", "sha": "b" * 40},
         }
         with (
             patch.dict(os.environ, {"KILO_REPAIR_TRIGGER_URL": ""}),
+            patch.object(m.router, "pr_details", return_value=pr),
             patch.object(m.router, "all_pages", return_value=[]),
             patch.object(m.router, "valid_kilo_webhook_url", return_value=False),
             patch.object(m.router, "machine_contract", return_value="machine contract"),
@@ -677,6 +717,7 @@ class Recovery(unittest.TestCase):
             return response
 
         with (
+            patch.object(m.router, "pr_details", return_value=self.pr),
             patch.object(m.router, "all_pages", return_value=[]),
             patch.object(m.router, "api", side_effect=api),
             patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
@@ -726,6 +767,7 @@ class Recovery(unittest.TestCase):
             "https://example.invalid/repair", 429, "rate limited", {}, None
         )
         with (
+            patch.object(m.router, "pr_details", return_value=self.pr),
             patch.object(m.router, "all_pages", side_effect=lambda path: list(comments) if "/comments" in path else []),
             patch.object(m.router, "api", side_effect=api),
             patch.object(m.router, "valid_kilo_webhook_url", return_value=True),
@@ -871,11 +913,11 @@ class CurrentHeadFailureCoverage(unittest.TestCase):
 class RepairOwnershipTests(unittest.TestCase):
     def setUp(self):
         self.source = {"number": 7, "html_url": "https://github.com/owner/repo/pull/7",
-                       "user": {"login": "renovate[bot]"}, "head": {"sha": "a" * 40}}
+                       "user": {"login": "renovate[bot]"}, "head": {"sha": "a" * 40, "ref": "renovate/fix"}, "base": {"ref": "main", "sha": "b" * 40}}
         self.child = {"number": 8, "body": "Repairs " + self.source["html_url"],
                       "user": {"login": "kilo-code-bot[bot]"},
                       "head": {"sha": "b" * 40, "repo": {"full_name": "owner/repo"}},
-                      "base": {"ref": "main"}}
+                      "base": {"ref": "main", "sha": "b" * 40}}
         p = patch.multiple(m.router, REPO="owner/repo", DEFAULT="main", KILO_IMPLEMENTER="kilo-code-bot[bot]")
         p.start()
         self.addCleanup(p.stop)
