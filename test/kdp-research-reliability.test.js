@@ -272,3 +272,40 @@ test('interrupted recovery proposal is not replayed and leaves actionable durabl
   assert.equal(outcome.metadataRetryExhausted, 1);
   assert.equal(stored.metadataRecovery[1].reason, 'previous_proposal_outcome_unknown');
 });
+
+test('an exhausted recovery title does not consume the limited weekly selection', async () => {
+  const other = { ...book, ebookId: 2, asin: 'B012345679' };
+  let stored = { week: '2026-11-09', cursor: 2, completed: true, results: [], metadataRecovery: {
+    1: { stage: 'needs_attention', attempts: 4 },
+  } };
+  const discovered = [];
+  const h = setup({
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    getBooks: async () => [book, other],
+    discover: async (item) => { discovered.push(item.ebookId); return { ebookId: item.ebookId, competitors: { US: [], UK: [] } }; },
+  });
+  await runResearchTick(h.options);
+  assert.deepEqual(discovered, [2]);
+  assert.equal(stored.cursor, 2);
+  assert.equal(stored.completion.metadataRetryExhausted, 1);
+});
+
+test('confirmed Amazon publication survives website trouble and reporting retries', async () => {
+  const key = 'research/updates/2026-11-16/1.json';
+  let stored = { week: '2026-11-16', completed: true, pending: [],
+    results: [{ ebookId: book.ebookId, update: { key, status: 'prepared' } }] };
+  let outcome = { key, status: 'website_rebuild_pending', intentStatus: 'catalogue_updated', publicationVerified: true };
+  const h = setup({
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    updateTick: async () => ({ results: [outcome] }),
+  });
+  const first = await runResearchTick(h.options);
+  assert.equal(first.verifiedPublications, 1);
+  assert.equal(first.awaitingVerification, 0);
+  outcome = { key, status: 'retry_pending' };
+  const second = await runResearchTick(h.options);
+  assert.equal(second.verifiedPublications, 1);
+  assert.equal(stored.results[0].update.observedStatus, 'catalogue_updated');
+});

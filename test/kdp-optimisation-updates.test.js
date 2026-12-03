@@ -192,3 +192,20 @@ test('read-only metadata refresh timeout is checkpointed before submission and s
   assert.equal(browserReads, 1);
   assert.equal(publications, 0);
 });
+
+test('worker exposes the last saved intent stage even when a downstream save fails', async () => {
+  const key = 'research/updates/test.json';
+  const result = await runOptimisationUpdates({
+    now: () => date,
+    claim: async () => ({ claimed: true, lease: { backend: 'r2' } }), release: async () => {},
+    list: async () => [{ key }],
+    load: async (entry) => entry === key ? { status: 'publication_verified', verifiedAt: date.toISOString() } : {},
+    save: async () => assert.fail('publication already verified; downstream save failed'),
+    process: async (entry, value, { save }) => {
+      value.status = 'catalogue_updated';
+      await save(entry, value);
+    },
+  });
+  assert.deepEqual(result.results, [{ key, status: 'retry_pending',
+    intentStatus: 'publication_verified', publicationVerified: true }]);
+});

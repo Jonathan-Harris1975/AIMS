@@ -77,6 +77,8 @@ const METADATA_RETRY_MS = 4 * 3600000;
 const MAX_METADATA_ATTEMPTS = 4;
 const VERIFIED_UPDATE = new Set(["publication_verified", "catalogue_updated", "website_pending", "complete"]);
 const TERMINAL_UPDATE_FAILURE = new Set(["conflict", "expired", "needs_attention", "price_cooldown"]);
+const OBSERVED_UPDATE_STAGES = new Set([...VERIFIED_UPDATE, ...TERMINAL_UPDATE_FAILURE,
+  "prepared", "submitting", "submitted", "submission_uncertain"]);
 
 function metadataRetryReason(proposal) {
   const blocked = proposal?.status === "blocked" ? proposal.reason : null;
@@ -104,11 +106,14 @@ function seedMetadataRetries(state, now) {
 
 function reconcileUpdateEvidence(state, outcome) {
   if (!Array.isArray(outcome?.results)) return;
-  const byKey = new Map(outcome.results.filter((row) => row?.key).map((row) => [row.key, row.status]));
+  const byKey = new Map(outcome.results.filter((row) => row?.key).map((row) => [row.key, row]));
   // Preserve the last observed stage across ticks (the update worker may have no work).
   for (const result of state.results || []) {
-    const status = byKey.get(result.update?.key);
-    if (status) result.update.observedStatus = status;
+    const row = byKey.get(result.update?.key);
+    if (!row) continue;
+    const status = row.intentStatus || row.status;
+    if (row.publicationVerified === true || VERIFIED_UPDATE.has(status)) result.update.publicationVerified = true;
+    if (OBSERVED_UPDATE_STAGES.has(status)) result.update.observedStatus = status;
   }
 }
 
@@ -117,8 +122,9 @@ function summariseState(state) {
   const recovery = Object.values(state.metadataRecovery || {});
   const queued = items.filter((item) => item.update?.status === "prepared" || item.update?.key);
   const updateStatus = (item) => item.update.observedStatus || item.update.status;
-  const verifiedPublications = queued.filter((item) => VERIFIED_UPDATE.has(updateStatus(item))).length;
-  const awaitingVerification = queued.filter((item) => !VERIFIED_UPDATE.has(updateStatus(item)) &&
+  const verified = (item) => item.update.publicationVerified === true || VERIFIED_UPDATE.has(updateStatus(item));
+  const verifiedPublications = queued.filter(verified).length;
+  const awaitingVerification = queued.filter((item) => !verified(item) &&
     !TERMINAL_UPDATE_FAILURE.has(updateStatus(item))).length;
   return {
     researchComplete: (state.pending || []).length === 0,
@@ -149,7 +155,8 @@ export function researchFailureDetail(error, stage) {
 
 export function countTechnicalFailures(results = []) {
   return results.filter((result) => result.optimisation?.technical === true ||
-    (result.updateDispatch?.ok === false && !VERIFIED_UPDATE.has(result.update?.observedStatus))).length;
+    (result.updateDispatch?.ok === false && result.update?.publicationVerified !== true &&
+     !VERIFIED_UPDATE.has(result.update?.observedStatus))).length;
 }
 
 export async function runResearchTick({
@@ -188,8 +195,9 @@ export async function runResearchTick({
       if (state.week && !state.completed) await archiveState(state.week);
       const currentCatalogue = await getBooks();
       const limit = batchSize(env);
-      const selection = selectWeeklyBatch(currentCatalogue, state.cursor || 0, limit);
-      if (!selection.books.length) return { status: "no_eligible_books" };
+      const selection = selectWeeklyBatch(currentCatalogue.filter((book) => !state.metadataRecovery[book.ebookId]),
+        state.cursor || 0, limit);
+      if (!selection.books.length && !Object.keys(state.metadataRecovery).length) return { status: "no_eligible_books" };
       // Resume unfinished work first. Retest up to 20% of the last batch's
       // technical failures so one broken title cannot starve the whole catalogue.
       const byId = new Map(currentCatalogue.map((item) => [item.ebookId, item]));
