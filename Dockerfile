@@ -29,7 +29,10 @@ RUN echo "[build] timeout utility" \
 RUN echo "[build] refresh base security packages" \
  && timeout --signal=TERM --kill-after=20s 300s apk upgrade --no-cache \
     libcrypto3 \
-    libssl3
+    libssl3 \
+    busybox \
+    busybox-binsh \
+    ssl_client
 
 RUN echo "[build] runtime packages" \
  && timeout --signal=TERM --kill-after=20s 600s apk add --no-cache \
