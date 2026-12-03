@@ -135,8 +135,41 @@ export async function collectOpenRouterDailySpend({ date, now = new Date(), fx =
   const totals = Object.fromEntries(metrics.map(metric => [metric, totalRows.length ? amount(totalRows[0][metric], metric) : 0]));
   for (const metric of metrics) {
     const sum = breakdown.reduce((total, row) => total + row[metric], 0);
-    if (Math.abs(sum - totals[metric]) > Math.max(1e-8, totals[metric] * 1e-8)) {
+    if (metric === "request_count" ? sum !== totals[metric] : Math.abs(sum - totals[metric]) > Math.max(1e-8, totals[metric] * 1e-8)) {
       throw new Error(`Analytics breakdown does not reconcile with account total: ${metric}`);
+    }
+  }
+  // Model names do not identify billed tier. Keep the existing report rows
+  // stable for consumers, and reconcile the provider-reported tier separately.
+  let billedServiceTiers = { status: "dimension-unavailable" };
+  if (dimensions.has("billed_service_tier")) {
+    const tierMetrics = ["request_count", "total_usage"];
+    const tierDimensions = ["billed_service_tier", ...(attribution ? [attribution] : [])];
+    try {
+      const response = await queryApi("query", {
+        key, fetchImpl, body: { ...query, metrics: tierMetrics, dimensions: tierDimensions },
+      });
+      const rows = checkedRows(response, tierMetrics);
+      if (rows.some(row => !Object.hasOwn(row, "billed_service_tier"))) {
+        throw new Error("Missing billed service tier dimension");
+      }
+      for (const metric of tierMetrics) {
+        const sum = rows.reduce((count, row) => count + row[metric], 0);
+        if (metric === "request_count" ? sum !== totals[metric] : Math.abs(sum - totals[metric]) > Math.max(1e-8, totals[metric] * 1e-8)) {
+          throw new Error("Billed service tier rows did not reconcile");
+        }
+      }
+      billedServiceTiers = {
+        status: "reconciled",
+        dimensions: tierDimensions,
+        rows: rows.map(row => Object.fromEntries(
+          [...tierDimensions, ...tierMetrics].map(field => [field, row[field] ?? null]),
+        )),
+      };
+    } catch {
+      // A missing, truncated or failed tier query must not masquerade as
+      // zero Flex usage, nor invalidate independently verified spend totals.
+      billedServiceTiers = { status: "unavailable" };
     }
   }
   // Stable report aliases preserve UI compatibility while retaining native metrics.
@@ -151,7 +184,7 @@ export async function collectOpenRouterDailySpend({ date, now = new Date(), fx =
   return {
     ok: true, provider: "OpenRouter", scope: "authenticated-management-key-account", source: "OpenRouter Analytics API",
     collectedAt: now.toISOString(), period: window, currency: "USD", recordedSpendUsd: totals.total_usage,
-    gbp: convertSpendToGbp(totals.total_usage, fx), totals, metricAliases, dimensions: groupBy, breakdown,
+    gbp: convertSpendToGbp(totals.total_usage, fx), totals, metricAliases, dimensions: groupBy, breakdown, billedServiceTiers,
     availableMetrics: [...names], availableDimensions: [...dimensions],
     reconciled: true, provisional: true, attribution: attribution || "model-only; repository attribution unavailable",
     notes: ["Provider-recorded usage, not model-price estimates. Later provider adjustments may change totals.",
