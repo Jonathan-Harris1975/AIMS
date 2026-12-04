@@ -9,7 +9,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
    buildAccountVariant } from "./prompts.js";
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
-import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates } from "./miniSeriesResearch.js";
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -1362,6 +1362,29 @@ export function normalisePodcastPromoOutput(raw, episode) {
 }
 
 
+export function buildBoundedPodcastPromoCaption(episode, promotionLink, hashtags, maxCharacters = ZERNIO_POST_MAX_CHARACTERS) {
+  const episodeTitle = compactText(episode.title || "");
+  const opening = episode.mode === "preview" ? "Coming Friday on Turing's Torch: AI Weekly" : "Available on Turing's Torch: AI Weekly";
+  const identity = `${opening}: ${episodeTitle}.`;
+  const destination = `${promotionLink.label}: ${promotionLink.url}`;
+  const render = (description = "") => ensureHashtags([identity, description, destination].filter(Boolean).join("\n\n"), hashtags, { maxTags: 3 });
+  const required = render();
+  if (!episodeTitle || required.length > maxCharacters) {
+    throw Object.assign(new Error("Verified podcast identity and destination exceed the publication ceiling."), { statusCode: 422 });
+  }
+  const description = stripHashtags(episode.description || "");
+  if (render(description).length <= maxCharacters) return render(description);
+  // Keep only complete sentences from verified show notes. Never truncate identity or link.
+  const available = maxCharacters - required.length - 2;
+  const prefix = description.slice(0, Math.max(0, available));
+  const boundaries = [...prefix.matchAll(/[.!?](?=\s|$)/g)];
+  for (const boundary of boundaries.reverse()) {
+    const candidate = render(prefix.slice(0, boundary.index + 1));
+    if (candidate.length <= maxCharacters) return candidate;
+  }
+  return required;
+}
+
 function normaliseEbookOutput(raw, featuredBook, dayKey) {
   const parsed = parseJsonObject(raw, `${dayKey} ebook post`);
   return {
@@ -1480,7 +1503,7 @@ export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQ
   const spotlightPerson = compactText(post?.spotlightPerson || "");
   const sundayContributionContext = laneKey === "sunday"
     ? compactText(`${post?.topic || ""} ${post?.title || ""}`)
-        .replace(spotlightPerson ? new RegExp(escapeRegExp(spotlightPerson), "gi") : /$^/, "")
+        .replace(spotlightPerson ? new RegExp(escapeRegExp(spotlightPerson), "gi") : /(?!)/, "")
         .replace(/\b(?:18|19|20)\d{2}\b/g, "")
         .replace(/[\"“”'‘’]+/g, " ")
         .replace(/\b(?:phd|thesis|paper|book|publication|published)\b/gi, " ")
@@ -1489,7 +1512,7 @@ export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQ
         .slice(0, 260)
     : "";
   const sundayPostContext = laneKey === "sunday"
-    ? content.replace(spotlightPerson ? new RegExp(escapeRegExp(spotlightPerson), "gi") : /$^/, "the researcher").slice(0, 420)
+    ? content.replace(spotlightPerson ? new RegExp(escapeRegExp(spotlightPerson), "gi") : /(?!)/, "the researcher").slice(0, 420)
     : "";
   const artworkTopic = laneKey === "sunday"
     ? (sundayContributionContext || "machine-learning research contribution")
@@ -2244,6 +2267,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
         duplicatePrevented: true,
         reason: previous?.reason || seriesClaim.reason,
         weekStartDate,
+        researchAttempts: Array.isArray(previous?.researchAttempts) ? previous.researchAttempts : [],
         posts: [],
         warnings: [duplicateSlotWarning(seriesClaim.reason)],
       };
@@ -2261,7 +2285,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
         skipped: Boolean(result?.skipped),
         reason: result?.reason || null,
         outcome: result?.outcome || null,
-        scheduledCount: Number(result?.scheduledCount || 0),
+        scheduledCount: Number(result?.scheduledCount || 0), researchAttempts,
       });
     }
 
@@ -2348,7 +2372,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
 
   // Explicit input and private briefs keep their existing evidence path. Only
   // a title from the built-in RSS feed or a curated public topic may go to search.
-  const useWebSearch = !suppliedSources && !effectiveTopicSeed && !topicRequired;
+  const useWebSearch = shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired });
   const candidates = useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
   let research = null;
   let researchSources = [];
@@ -3140,10 +3164,10 @@ export async function buildAndSchedulePodcastThursdayPromo(options = {}) {
   const post = {
     title: generated.title,
     topic: generated.topic,
-    content: ensureHashtags(`${generated.content}\n\n${promotionLink.label}: ${destination}`, PODCAST_PROMO_CONFIG.hashtags, { maxTags: 3 }),
+    content: buildBoundedPodcastPromoCaption(episode, promotionLink, PODCAST_PROMO_CONFIG.hashtags),
     imageUrl: suppliedImage,
   };
-  if (!normaliseSimple(generated.content).includes(normaliseSimple(episode.title))) {
+  if (!normaliseSimple(post.content).includes(normaliseSimple(episode.title))) {
     const err = new Error("Podcast advert must name the actual published episode, not a speculative upcoming title.");
     err.statusCode = 422;
     throw err;
