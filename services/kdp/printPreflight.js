@@ -4,9 +4,9 @@ export const PRINT_FORMATS = Object.freeze({
   paperback: { minimumPages: 24 },
   hardcover: { minimumPages: 76, maximumPages: 550 },
 });
-export const PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT = 10;
-// Operator-approved rollout ceiling. KDP can impose a lower account-level
-// limit: the live worker must stop on any observed platform quota rejection.
+export const PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT = 2;
+// Published KDP creation and first-submission ceilings are independent.
+// Preserve the stricter account-level rejection circuit breaker.
 export const PRINT_DAILY_TARGET_TITLES = 3;
 export const PRINT_ROLLOUT_WEEKDAYS = Object.freeze(["monday", "tuesday", "wednesday", "thursday"]);
 
@@ -15,7 +15,7 @@ export function parsePrintWeeklyLimit(configuredLimit) {
   const normalized = typeof configuredLimit === "string" ? configuredLimit.trim() : "";
   const parsed = /^\d+$/.test(normalized) ? Number(normalized) : NaN;
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > PRINT_KDP_WEEKLY_LIMIT_PER_FORMAT) {
-    throw new Error("Invalid KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT: expected an integer from 1 to 10");
+    throw new Error("Invalid KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT: expected an integer from 1 to 2");
   }
   return parsed;
 }
@@ -120,7 +120,7 @@ export function buildPrintPreflight(books, {
 /**
  * Return planning capacity, not permission to publish. Amazon currently documents
  * independent weekly creation and first-submission limits per format.
- * Configuration must not exceed the operator's ten-title ceiling; KDP may
+ * Configuration must not exceed the published two-title ceiling; KDP may
  * enforce a lower limit and live platform rejections are terminal.
  *
  * KDP resets weekly quotas at Sunday 00:00 UTC. MAST is the sole run clock and
