@@ -12,12 +12,13 @@ on: # zizmor: ignore[dangerous-triggers] trusted event router; code is fixed to 
   workflow_run:
     workflows: ["AIMS CI", "CodeQL", "Security and repository quality", "Item 6 hardening", "Repository Council", "Branch PR signal", "Persist completed Council report to R2"]
     types: [requested, completed]
-  # Safety-net reconciliation only around the weekend window (UTC covers both BST and GMT),
-  # plus one daily sweep. Event triggers above handle everything else.
+  # Weekend reconciliation slots plus hourly recovery of missed events.
   schedule:
     - cron: "3 22-23 * * 6"
     - cron: "3 0-5 * * 0"
     - cron: "3 6 * * *"
+    # Recover dropped or cancelled event reconciliations throughout the week.
+    - cron: "21 * * * *"
   workflow_dispatch:
 
 permissions:
