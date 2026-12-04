@@ -2,6 +2,16 @@ import { getJobsByType, refreshJobStoreFromState } from "../../shared/utils/jobS
 import { getShortLaneJobTypes } from "./shortLanes.js";
 import { collectArtworkEvidence } from "../../artwork/utils/visualEvidence.js";
 
+export const PROFESSIONAL_QUALITY_TARGET = 95;
+
+export function summariseQualityTarget(scores = [], expected = scores.length) {
+  const valid = scores.filter((score) => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100);
+  const atTarget = valid.filter((score) => score >= PROFESSIONAL_QUALITY_TARGET).length;
+  return { target: PROFESSIONAL_QUALITY_TARGET, scored: valid.length, expected, atTarget,
+    belowTarget: valid.length - atTarget, missing: Math.max(0, expected - valid.length),
+    status: !expected || valid.length !== expected ? "insufficient-evidence" : atTarget === expected ? "met" : "below-target" };
+}
+
 export function summariseVideoEvidence(jobs = [], { now = new Date(), days = 31 } = {}) {
   const cutoff = now.getTime() - days * 86400000;
   const rows = jobs.filter((job) => Date.parse(job.updatedAt) >= cutoff && Date.parse(job.updatedAt) <= now.getTime())
@@ -15,6 +25,7 @@ export function summariseVideoEvidence(jobs = [], { now = new Date(), days = 31 
     audioEvidence: qa.filter((item) => item.audioQa?.available === true).length,
     captionEvidence: qa.filter((item) => item.audioQa?.captionObservations?.length >= 3).length,
     averageScore: scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : null,
+    professionalQuality: summariseQualityTarget(scores, rows.length),
     scope: "completed job evidence only; not an independent verification of published platform assets",
   };
 }
@@ -54,9 +65,13 @@ export function renderVisualQualityAppendix(evidence = {}) {
     '<p>Source: retained AIMS runtime evidence. This is not an independent published-platform assessment.</p>',
     '<p>Completed video renders: ' + value(video.completedRenders) + '; QA passed: ' + value(video.qaPassed)
       + '; mean QA score: ' + value(video.averageScore) + '.</p>',
+    '<p>Professional quality target: 95/100; videos at target: ' + value(video.professionalQuality?.atTarget)
+      + '; below target: ' + value(video.professionalQuality?.belowTarget) + '; missing scores: ' + value(video.professionalQuality?.missing) + '.</p>',
     '<p>Audio-reviewed renders: ' + value(video.audioEvidence) + '; timestamped caption evidence: ' + value(video.captionEvidence) + '.</p>',
     '<p>Recorded artwork generations: ' + value(artwork.records) + '; QA accepted: ' + value(artwork.qaAccepted)
       + '; duplicate exact assets: ' + value(artwork.duplicateAssetCount) + '.</p>',
+    '<p>Artwork at 95/100: ' + value(artwork.professionalQuality?.atTarget) + '; below target: ' + value(artwork.professionalQuality?.belowTarget)
+      + '; missing scores: ' + value(artwork.professionalQuality?.missing) + '.</p>',
     '<p>Known returned costs (USD): ' + value(artwork.knownCostUsd) + '; unknown costs: ' + value(artwork.unknownCosts)
       + '; cost per QA-accepted image (USD): ' + value(artwork.costPerQaAcceptedUsd) + '.</p>',
     '<p>Controlled benchmark observations: ' + value(artwork.benchmark?.records) + '.</p>',
