@@ -399,11 +399,11 @@ export async function runPrintProduction({
       if (platformLimitDetected || booksTried >= MAX_BOOKS || !printWindowAllowsAction(now(), { start: true })) break;
       // Completed, submitted and uncertain titles cannot consume every future
       // scheduling slot. Skip them so the 40-book queue actually advances.
-      const actionable = await Promise.all(["paperback","hardcover"].map(async format =>
-        (async () => {
+      const actionable = [];
+      for (const format of ["paperback","hardcover"]) {
           const job = await getPrintJob(book.ebookId, format);
           const allowed = canAttemptPrintJob(job, now());
-          if (!allowed) return { format, allowed: false };
+          if (!allowed) continue;
           // Unknown existing print identities still need reconciliation, not a
           // quota deferral, even when there is no remaining capacity.
           const matches = existingPrintMatches(shelf, book, format);
@@ -411,10 +411,10 @@ export async function runPrintProduction({
           if (!conflict && !printCapacityAvailable(await getPrintQuotaUsage(utcPrintWeek(now())), format, job, weekLimit)) {
             quotaDeferred++;
             outcomes.push({ ebookId: book.ebookId, format, status: "quota_deferred" });
-            return { format, allowed: false };
+            continue;
           }
-          return { format, allowed: true };
-        })()));
+          actionable.push({ format, allowed: true });
+      }
       if (!actionable.some(row => row.allowed)) continue;
       booksTried++;
       for (const { format, allowed } of actionable) {
@@ -444,7 +444,8 @@ export async function runPrintProduction({
       outcomes.every(item => item.status === "quota_deferred") &&
       interruptedReconciliation.pending === 0;
     report = {
-      ok: deferredOnly || successfulPrintRun(outcomes, submittedBefore, expectedEditions),
+      ok: interruptedReconciliation.pending === 0 &&
+        (deferredOnly || successfulPrintRun(outcomes, submittedBefore, expectedEditions)),
       status: deferredOnly ? "quota_deferred" : outcomes.length ? "attempted" : submittedBefore === expectedEditions
         ? "catalogue_already_submitted" : "zero_editions_processed_with_backlog",
       expectedEditions, submittedBefore,
