@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import { emailValidationScore as filterEmailScore } from '../services/outreach/utils/filters.js';
 import { OutreachAutomationService, classifyOutreachReplyText, emailValidationScore } from '../services/outreach/services/automationService.js';
+import { outreachExactTurnKey } from "../services/outreach/services/operatorReply.js";
 import { aiConfig } from '../services/shared/utils/ai-config.js';
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from '../services/comms-hub/migrations/manifest.js';
 
@@ -265,7 +266,7 @@ test('verified pilot thread answers an explicit question with reviewed dialogue 
   assert.equal(calls[1][1].priorMessage, 'I can share a short outline before writing the full draft.');
   assert.equal(calls[2][0], 'commsHubOutreachArticleReview');
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].idempotencyKey, 'outreach-reply:inbound');
+  assert.equal(sent[0].idempotencyKey, outreachExactTurnKey('thread', 'inbound'));
   assert.deepEqual(sent[0].recipients, ['editor@example.com']);
 });
 

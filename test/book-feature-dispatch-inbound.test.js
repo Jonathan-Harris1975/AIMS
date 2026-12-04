@@ -75,7 +75,7 @@ test("inbound signatures reject replay windows and ambiguous content does not au
   assert.equal(verifyInboundSignature(rawBody, { signature, timestamp, secret,
     now: new Date("2026-11-27T08:05:01.000Z") }), false);
   assert.equal(classifyBookFeatureInbound("Interested, but do not contact me again"), "opt_out");
-  assert.equal(classifyBookFeatureInbound("Interested, could you explain?"), "uncertain");
+  assert.equal(classifyBookFeatureInbound("Interested, could you explain?"), "question");
   const calls = [];
   const repository = { findOpportunityByProviderMessage: async () => ({ opportunity_id: "opp", contact_id: "contact" }),
     processInboundEvent: async (event) => { calls.push(event); return { duplicate: false, action: "operator_review" }; } };
@@ -83,7 +83,7 @@ test("inbound signatures reject replay windows and ambiguous content does not au
     providerMessageId: "provider-1", text: "Can you explain the proposal? Interested?" }, { repository,
     now: () => new Date("2026-11-27T08:01:00.000Z"), persist: async () => {} });
   assert.equal(result.action, "operator_review");
-  assert.equal(calls[0].category, "uncertain");
+  assert.equal(calls[0].category, "question");
   assert.equal(calls[0].authenticated, true);
 });
 

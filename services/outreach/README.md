@@ -76,3 +76,16 @@ All Outreach AI routes use the `commsHub...` namespace, so the shared OpenRouter
 External website snippets and inbound editor replies are untrusted evidence. Prompt-injection detection runs before reply classification; model output is checked for credential/prompt leakage, remote exfiltration markup, blocked language and ungrounded URLs. No article is generated merely because an inbound message contains an instruction-looking string. Paid-placement offers are not accepted automatically. Article text must pass the independent review score and deterministic word-count gate before auto-send.
 
 Apply Comms Hub migrations through `0009_outreach_automation` before enabling the writer/reply path.
+
+### Background dispatch for controlled acceptance
+
+The Comms Hub starts a controlled outbox worker when its email transport is enabled.
+It only drains existing, eligible queue items during each campaign's existing London
+window: Guest Article on Monday/Wednesday/Friday, Book Feature on Tuesday/Thursday,
+both using their existing 09:00 London two-hour catch-up windows. MAST remains
+the sole assessment schedule owner.
+The background worker requires durable controlled-test approval, exactly one allowed
+inbox, and caps of one per run and per day. Configuration, current eligibility,
+suppression, QA, lease ownership and the atomic D1 send caps are enforced again at
+handoff. It cannot send to prospects or convert unknown delivery into a retry.
+Provider acceptance is not delivery confirmation.

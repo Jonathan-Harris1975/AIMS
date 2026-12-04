@@ -3,6 +3,7 @@ import { getObjectAsText } from "../../shared/utils/r2-client.js";
 import { OutreachRepository } from "../services/outreachRepository.js";
 import { checkCurrentContactAssessment } from "./contactEligibility.js";
 import { scheduledLondonOccurrence } from "./core.js";
+import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
 
 function backoff(attempt, now) {
   const minutes = Math.min(60, Math.max(1, 2 ** Math.max(0, attempt - 1)));
@@ -20,10 +21,13 @@ export class BookFeatureDispatchWorker {
     this.shared = new OutreachRepository(context.d1);
   }
 
-  async runOnce() {
+  async runOnce({ singleInboxVersion = null } = {}) {
     if (!scheduledLondonOccurrence(this.now())) {
       await this.repository.recoverExpiredOutboxLeases?.();
       return { processed: false, reason: "outside_authorised_session" };
+    }
+    if (singleInboxVersion !== null && !isSingleInboxDispatchApproved(await this.repository.mode(), singleInboxVersion)) {
+      return { processed: false, reason: "single_inbox_dispatch_not_authorised" };
     }
     const lease = await this.repository.claimOutbox();
     if (!lease) return { processed: false, reason: "no_authorised_work" };
@@ -34,7 +38,8 @@ export class BookFeatureDispatchWorker {
       const config = await this.repository.mode();
       const email = String(context?.email || "").toLowerCase();
       const controlled = config.effective === "controlled_test";
-      if (config.killSwitch || !["controlled_test","pilot"].includes(config.effective) ||
+      if (config.killSwitch || config.effective !== "controlled_test" ||
+          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(config, singleInboxVersion)) ||
           (controlled && !config.testRecipients.includes(email))) {
         await this.repository.finishOutboxLease(lease, { status: "cancelled", failureClass: "policy", errorCode: "mode_or_kill_switch" });
         return { processed: true, status: "cancelled" };
@@ -62,7 +67,8 @@ export class BookFeatureDispatchWorker {
       // Final mode/suppression recheck occurs after storage and conversation work,
       // immediately before provider handoff.
       const finalConfig = await this.repository.mode();
-      if (finalConfig.killSwitch || !["controlled_test","pilot"].includes(finalConfig.effective) ||
+      if (finalConfig.killSwitch || finalConfig.effective !== "controlled_test" ||
+          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(finalConfig, singleInboxVersion)) ||
           (finalConfig.effective === "controlled_test" && !finalConfig.testRecipients.includes(email)) ||
           await this.shared.isSuppressed(email, context.official_domain) ||
           (context.intended_email && await this.shared.isSuppressed(context.intended_email, context.official_domain))) {
@@ -91,6 +97,7 @@ export class BookFeatureDispatchWorker {
         idempotencyKey: context.idempotency_key, scheduledDelivery: true, beforeProviderHandoff: async () => {
           const latest = await this.repository.mode();
           return Boolean(scheduledLondonOccurrence(this.now())) && latest.effective === "controlled_test" && !latest.killSwitch && latest.testRecipients.includes(email) &&
+            (singleInboxVersion === null || isSingleInboxDispatchApproved(latest, singleInboxVersion)) &&
             !(await this.shared.isSuppressed(email, context.official_domain)) &&
             !(context.intended_email && await this.shared.isSuppressed(context.intended_email, context.official_domain)) &&
             Date.parse(lease.lease_expires_at) > this.now().getTime() &&

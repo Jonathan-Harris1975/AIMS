@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from '../services/comms-hub/migrations/manifest.js';
 import { CommsOperationsRepository } from '../services/comms-hub/repositories/commsOperationsRepository.js';
 import { CommsHubEmailService } from '../services/comms-hub/emailService.js';
+import { CommsHubEmailPollWorker } from '../services/comms-hub/workers/emailPollWorker.js';
+import { log } from '../logger.js';
 
 class SqliteD1 {
   constructor() {
@@ -205,4 +207,60 @@ test('exhausted durable email automation retry creates a critical internal warni
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].severity, 'critical');
   assert.match(notifications[0].title, /email reply needs attention/i);
+});
+
+function leaseFixture(overrides = {}) {
+  const repo = new CommsOperationsRepository(new SqliteD1());
+  const now = new Date('2026-11-30T10:00:00.000Z');
+  const mailbox = { accountKey: 'info', mailbox: 'INBOX' };
+  const context = {
+    config: { oneComEmailAccountKey: 'info', oneComMailbox: 'INBOX', emailPollMs: 60_000, emailPollLeaseMs: 60_000, emailPollBatchSize: 1 },
+    operationsRepository: repo,
+    oneComMail: {
+      async getMailboxCursor() { return { highestUid: 3, uidValidity: 7 }; },
+      async fetchMessages() { return { messages: [], uidValidity: 7 }; },
+    },
+    quarantineService: { async quarantine() { throw new Error('lease contention is not an email processing error'); } },
+    ...overrides,
+  };
+  return { repo, now, mailbox, context, worker: new CommsHubEmailPollWorker({ context }) };
+}
+
+test('operator forced Inbox polling does not steal a live lease or touch IMAP', async () => {
+  const { repo, now, mailbox, context, worker } = leaseFixture();
+  await repo.claimEmailPollState({
+    ...mailbox, workerId: 'other-worker', now: now.toISOString(), leaseExpiresAt: '2026-11-30T10:02:00.000Z',
+  });
+  let contacted = false;
+  context.oneComMail.getMailboxCursor = async () => { contacted = true; };
+  const result = await worker.runOnce({ force: true, now });
+  assert.deepEqual(result, { skipped: true, reason: 'not_due' });
+  assert.equal(contacted, false);
+  const state = await repo.getEmailPollState(mailbox);
+  assert.equal(state.lease_owner, 'other-worker');
+  assert.equal(state.attempts, 1);
+});
+
+test('a null D1 complete receipt after lease loss does not advance freshness or log poll success', async (t) => {
+  const { repo, now, mailbox, context, worker } = leaseFixture();
+  const events = [];
+  t.mock.method(log, 'info', (...args) => { events.push(args.find((arg) => typeof arg === 'string')); });
+  t.mock.method(log, 'warn', (...args) => { events.push(args.find((arg) => typeof arg === 'string')); });
+  context.oneComMail.fetchMessages = async () => {
+    await repo.claimEmailPollState({
+      ...mailbox, workerId: 'new-owner', now: '2026-11-30T10:02:00.000Z', leaseExpiresAt: '2026-11-30T10:05:00.000Z', allowEarly: true,
+    });
+    return { uidValidity: 7, messages: [] };
+  };
+  let quarantines = 0;
+  context.quarantineService.quarantine = async () => { quarantines += 1; };
+  const result = await worker.runOnce({ now });
+  assert.deepEqual(result, { skipped: true, reason: 'lease_lost' });
+  const state = await repo.getEmailPollState(mailbox);
+  assert.equal(state.lease_owner, 'new-owner');
+  assert.equal(state.last_success_at, null);
+  assert.equal(state.last_uid, 0);
+  assert.equal(quarantines, 0);
+  assert.ok(events.includes('commsHub.emailPoll.leaseLost'));
+  assert.ok(!events.includes('commsHub.emailPoll.complete'));
 });
