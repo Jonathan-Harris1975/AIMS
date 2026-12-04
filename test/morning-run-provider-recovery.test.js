@@ -9,6 +9,8 @@ import {
   canReuseRenderedReview,
 } from "../services/blotato/utils/autoPublishService.js";
 
+import { AUDIO_QA_VERSION } from "../services/blotato/utils/renderedAudioQa.js";
+
 async function source(path) {
   return readFile(new URL(`../${path}`, import.meta.url), "utf8");
 }
@@ -246,9 +248,12 @@ test("interrupted render and review recovery preserve replacement limits and re-
   }
   assert.equal(canReuseRenderedReview({ pass: true, skipped: true }), false);
   assert.equal(canReuseRenderedReview({ pass: true, skipped: false }), false);
-  const audioQa = { version: 1, available: true, pass: true };
+  const audioQa = { version: AUDIO_QA_VERSION, available: true, pass: true };
   assert.equal(canReuseRenderedReview({ pass: true, skipped: false, audioQa }), false);
   assert.equal(canReuseRenderedReview({ pass: true, skipped: false, technical: { pass: true }, audioQa }), true);
+  assert.equal(canReuseRenderedReview({
+    pass: true, skipped: false, technical: { pass: true }, audioQa: { ...audioQa, version: AUDIO_QA_VERSION - 1 },
+  }), false);
   assert.equal(canReuseRenderedReview(null), false);
 });
 

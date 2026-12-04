@@ -199,7 +199,7 @@ test("paid manual scene inputs preserve the actual source and scene-level narrat
   assert.equal(request.inputs.scenes.length, 5);
   for (const scene of request.inputs.scenes) assert.match(scene.mediaSource, /Victoria election verification/i);
   assert.match(request.inputs.scenes[0].mediaSource, /Ballot counting tables with sealed ballot boxes and electoral observers/i);
-  assert.match(request.inputs.scenes[0].mediaSource, /Establish the actual setting/i);
+  assert.match(request.inputs.scenes[0].mediaSource, /opening frame mid-action|clear of subtitles/i);
   assert.match(request.inputs.scenes[4].mediaSource, /practical outcome/i);
   assert.equal(new Set(request.inputs.scenes.map(scene => scene.mediaSource)).size, 5);
   assert.equal(request.inputs.scenes[0].script, scenes[0].script);
