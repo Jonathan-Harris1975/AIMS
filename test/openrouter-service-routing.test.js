@@ -322,7 +322,8 @@ test("factual reviews stay strong while newsletter editorial reviews use the eco
     const compose = getProviderDiagnosticsForRoute("newsletterCompose").configuredProviders.filter((p) => p.configured);
     const voiceReview = getProviderDiagnosticsForRoute("newsletterVoiceReview").configuredProviders.filter((p) => p.configured);
     const audienceReview = getProviderDiagnosticsForRoute("newsletterAudienceReview").configuredProviders.filter((p) => p.configured);
-    assert.equal(compose[0]?.model, "anthropic/claude-sonnet-5.5");
+    assert.equal(compose[0]?.model, "openai/gpt-5.6-luna");
+    assert.equal(compose[1]?.model, "anthropic/claude-sonnet-5.5");
     assert.equal(voiceReview[0]?.model, "openai/gpt-5.6-luna");
     assert.equal(audienceReview[0]?.model, "openai/gpt-5.6-luna");
     assert.ok(voiceReview.some((provider) => provider.model === "openai/gpt-5.6-luna"));

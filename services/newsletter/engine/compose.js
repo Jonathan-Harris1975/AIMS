@@ -99,6 +99,11 @@ function brandGuardrails(profile) {
       "corresponding RSS preview or verified article evidence. Otherwise omit or qualify it.",
     "If a source has only a short RSS preview, limit reporting to supported headline-level information plus a clearly separated, grounded practical interpretation.",
     "Avoid generic AI-newsletter filler and corporate PR language.",
+    "Strip RSS subscription prompts, promotional boilerplate and unrelated navigation. " +
+      "Never repeat a numerical claim when the model name, units or parameter accounting contradict it; qualify or omit unresolved figures.",
+    "For extraordinary scientific claims, distinguish a reported claim from independently established results; require original article evidence for precise figures and attribute claims explicitly.",
+    "Prefer distinct developments and diverse publishers; select the strongest remaining radar items to meet the required coverage. " +
+      "Give concrete actions and measurable checks instead of generic advice.",
     "Never use: game-changing, revolutionary, groundbreaking, cutting-edge, delve, paradigm shift, unlock the power of.",
     "No emoji, clickbait, breathless hype or exclamation-mark stacking.",
   ].join("\n");
@@ -266,6 +271,7 @@ first three ranked items. " +
     });
     if (onRadar.length === 5) break;
   }
+
   for (let index = 0; onRadar.length < 5 && index < allSources.length; index += 1) {
     const id = `S${index}`;
     if (used.has(id)) continue;

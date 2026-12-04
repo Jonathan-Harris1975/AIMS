@@ -334,14 +334,9 @@ export const aiConfig = {
     // Blotato script quality is production-critical. The dedicated Claude writer
     // leads; GPT-5.6 Luna is the first independent fallback before the economy lane.
     blotatoNewsShort: routeChain(["blotatoScript", "highQuality", "standard", "fallback"], ["anthropic46", "gpt56Sol", "google25FlashLite"]),
-    // Newsletter engine (services/newsletter). Composition uses Claude for
-    // editorial writing; review and fact-check routes lead with GPT-5.6 Luna
-    // so the first reviewer is an independent provider/model.
-    // AI Edge uses task-specific routes. Sonnet handles editorial writing/voice,
-    // GPT-5.6 Luna provides an independent premium fallback, while Gemini handles
-    // low-latency subject work. Each route retains provider
-    // failover through the shared resilient requester.
-    newsletterCompose: routeChain(["newsletterEditorial", "highQuality"], ["gpt56Sol", "claudeOpus"]),
+    // Newsletter composition prefers the centrally configured ChatGPT route.
+    // Retain the dedicated editorial route as a bounded fallback; no Opus fallback.
+    newsletterCompose: fixedRouteChain(["gpt56Sol", "newsletterEditorial"]),
     newsletterSubject: routeChain(["fast", "summary", "highQuality"], ["google25FlashLite", "gpt56Sol"]),
     // Economical independent reviewer used for up to four self-improvement passes before a full council is convened.
     newsletterSelfImprove: routeChain(["fast", "summary", "standard"], ["google25FlashLite", "gpt56Sol"]),
