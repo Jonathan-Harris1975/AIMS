@@ -42,4 +42,18 @@ export function assertConversationReplyAllowed({ conversation, operations } = {}
   });
 }
 
+// getConversation returns messages oldest first. A newer burst is one turn;
+// after an outbound message, an old delivery job must not answer that turn again.
+export function autonomousInboundTurn(conversation, expectedMessageId = "") {
+  const messages = Array.isArray(conversation?.messages) ? conversation.messages : [];
+  const latest = messages.findLast((message) => message?.direction === "inbound" || message?.direction === "outbound");
+  if (!latest) return { messageId: null, reason: "no_inbound_turn" };
+  if (latest.direction === "outbound") return { messageId: null, reason: "inbound_turn_already_answered" };
+  const messageId = String(latest.id || "");
+  if (!messageId || (expectedMessageId && expectedMessageId !== "latest" && expectedMessageId !== messageId)) {
+    return { messageId: null, reason: "inbound_turn_superseded" };
+  }
+  return { messageId, reason: null };
+}
+
 export default assertConversationReplyAllowed;

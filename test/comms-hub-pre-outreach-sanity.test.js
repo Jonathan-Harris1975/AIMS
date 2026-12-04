@@ -102,11 +102,12 @@ test("AI draft delivery sends persisted social_dm via social action adapter", as
       async getSocialThreadByConversation() { return { conversation_id: "cnv-1", credential_family: "meta", platform: "facebook", thread_type: "dm", account_id: "acct",
          provider_thread_id: "thread-1", provider_post_id: null, root_comment_id: null }; },
       async claimOutboundAction() { return { acquired: true, duplicate: false }; },
+      async recordConfirmedSocialReply() {},
       async completeOutboundAction() {},
       async failOutboundAction() {},
     },
     operationsRepository: { async getConversationOperations() { return { operational_status: "open" }; } },
-    zernio: { meta: { async sendMessage(input) { providerMessage = input.message; return { id: "provider-1" }; } } },
+    zernio: { meta: { async sendMessage(input) { providerMessage = input.message; return { success: true, data: { messageId: "provider-1" } }; } } },
   };
   const result = await sendReplyDraft({ draftId: "draft-1", context });
   assert.equal(result.duplicate, false);
@@ -224,11 +225,12 @@ test("generic reply delivery supports persisted social channels for delayed/repl
       async getSocialThreadByConversation() { return { conversation_id: "cnv-2", credential_family: "meta", platform: "instagram", thread_type: "dm", account_id: "acct",
          provider_thread_id: "thread-2", provider_post_id: null, root_comment_id: null }; },
       async claimOutboundAction() { return { acquired: true, duplicate: false }; },
+      async recordConfirmedSocialReply() {},
       async completeOutboundAction() {},
       async failOutboundAction() {},
     },
     operationsRepository: { async getConversationOperations() { return { operational_status: "open" }; } },
-    zernio: { meta: { async sendMessage(input) { message = input.message; return { id: "provider-2" }; } } },
+    zernio: { meta: { async sendMessage(input) { message = input.message; return { success: true, data: { messageId: "provider-2" } }; } } },
   };
   const delivery = new CommsHubReplyDeliveryService({ context });
   await delivery.send({ conversation: { id: "cnv-2", channel: "social_dm" }, draft: { body_text: "Delayed hello" }, idempotencyKey: "delay-social-1" });

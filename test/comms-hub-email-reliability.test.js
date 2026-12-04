@@ -181,7 +181,8 @@ test('exhausted durable email automation retry creates a critical internal warni
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
     repository: {
-      async getConversation(id) { return { id, channel: 'email', status: 'open', metadata: { accountKey: 'info' }, messages: [] }; },
+      async getConversation(id) { return { id, channel: 'email', status: 'open', metadata: { accountKey: 'info' },
+        messages: [{ id: 'msg-email-1', direction: 'inbound' }] }; },
     },
     operationsRepository: {
       async getConversationOperations() { return { operational_status: 'open', owner_type: null }; },

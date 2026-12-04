@@ -198,3 +198,108 @@ test('outreach status reports configured route assignments without independent d
     }
   }
 });
+
+function dialogue(body, { extra = [], sender = 'editor@example.com', workflow = 'outreach_guest_article', models, mode } = {}) {
+  const target = { id: 'target', email: 'editor@example.com', domain: 'example.com', conversation_id: 'thread',
+    state: 'contacted', metadata_json: '{"proposedTitle":"A practical AI guide"}' };
+  const first = { id: 'pitch', direction: 'outbound', body_text: 'I can share a short outline before writing the full draft.' };
+  const inbound = { id: 'inbound', direction: 'inbound', sender, body_text: body };
+  const conversation = { id: 'thread', channel: 'email', workflow, contact: { primary_email: target.email },
+    messages: [first, inbound, ...extra], attachments: [] };
+  const writes = [];
+  const suppressions = [];
+  const sent = [];
+  const s = service({ OUTREACH_SEND_ENABLED: 'true' }, { aiRequest: models });
+  s.context.repository = { getConversation: async () => conversation };
+  s.context.emailService = { send: async (request) => {
+    assert.equal(typeof request.beforeProviderHandoff, 'function');
+    if (!await request.beforeProviderHandoff()) throw new Error('handoff denied');
+    sent.push(request);
+    return { providerMessageId: 'provider-ack' };
+  } };
+  s.repository.getTargetByConversation = async () => target;
+  s.repository.isSuppressed = async () => suppressions.find((item) => item.email === target.email) || null;
+  s.repository.suppress = async (item) => suppressions.push(item);
+  s.repository.updateTarget = async (_id, patch) => writes.push(patch);
+  s.controls.mode = mode || (async () => ({ effective: 'pilot', killSwitch: false, approvalActor: 'operator', version: 3 }));
+  return { s, target, conversation, writes, suppressions, sent };
+}
+
+test('outreach uses the exact inbound sender and does not answer a newer or already answered turn', async () => {
+  const { s, writes, sent } = dialogue('Yes', { extra: [{ id: 'newer', direction: 'inbound', body_text: 'Sorry, one moment.' }] });
+  for (const id of ['expired', 'pitch']) assert.equal((await s.processReply({ conversationId: 'thread', messageId: id })).reason, 'reply_missing');
+  assert.equal((await s.processReply({ conversationId: 'thread', messageId: 'inbound' })).reason, 'outreach_reply_superseded');
+  const forged = dialogue('Yes', { sender: 'other@example.com' });
+  assert.equal((await forged.s.processReply({ conversationId: 'thread', messageId: 'inbound' })).reason, 'outreach_reply_not_correlated');
+  const controlled = dialogue('Yes', { workflow: 'outreach_guest_article_test' });
+  assert.equal((await controlled.s.processReply({ conversationId: 'thread', messageId: 'inbound' })).reason, 'outreach_reply_not_correlated');
+  assert.equal(writes.length + sent.length + forged.writes.length + controlled.writes.length, 0);
+});
+
+test('older explicit opt-out stops outreach, but quoted copy and thanks do not trigger a send or suppression', async () => {
+  const stop = dialogue('Please remove me from your list.\n\nOn Mon, John wrote:\n> My pitch',
+    { extra: [{ id: 'newer', direction: 'inbound', body_text: 'Received.' }] });
+  assert.equal((await stop.s.processReply({ conversationId: 'thread', messageId: 'inbound' })).suppressed, true);
+  assert.equal(stop.suppressions[0]?.email, 'editor@example.com');
+  const ack = dialogue('Thanks!\n\n-----Original Message-----\nNo thanks; unsubscribe.');
+  assert.equal((await ack.s.processReply({ conversationId: 'thread', messageId: 'inbound' })).category, 'acknowledgement');
+  assert.equal(ack.suppressions.length + ack.sent.length + stop.sent.length, 0);
+});
+
+test('controlled or assessment mode blocks legacy thread replies before transport', async () => {
+  for (const effective of ['disabled', 'assessment', 'controlled_test', 'suspended']) {
+    const { s, sent } = dialogue('Yes', { mode: async () => ({ effective, killSwitch: false, approvalActor: 'operator', version: 3 }) });
+    assert.equal((await s.processReply({ conversationId: 'thread', messageId: 'inbound' })).reason, 'dispatch_disabled');
+    assert.equal(sent.length, 0);
+  }
+});
+
+test('verified pilot thread answers an explicit question with reviewed dialogue context', async () => {
+  const calls = [];
+  const { s, sent } = dialogue('Could I see the structure before the full draft?', { models: async (route, input) => {
+    calls.push([route, JSON.parse(input.messages.at(-1).content)]);
+    return calls.length === 1 ? { category: 'question', confidence: 0.95 }
+      : calls.length === 2 ? { body: 'Yes, I can share a short outline first.' } : { passed: true };
+  } });
+  assert.equal((await s.processReply({ conversationId: 'thread', messageId: 'inbound' })).replied, true);
+  assert.equal(calls[1][1].priorMessage, 'I can share a short outline before writing the full draft.');
+  assert.equal(calls[2][0], 'commsHubOutreachArticleReview');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].idempotencyKey, 'outreach-reply:inbound');
+  assert.deepEqual(sent[0].recipients, ['editor@example.com']);
+});
+
+test('low confidence or failed independent answer QA never sends', async () => {
+  for (const outputs of [
+    [{ category: 'question', confidence: 0.5 }],
+    [{ category: 'positive', confidence: 1 }],
+    [{ category: 'question', confidence: 0.95 }, { body: 'I can guarantee your project launch this month.' }, { passed: false }],
+  ]) {
+    let i = 0;
+    const { s, sent, writes } = dialogue('Can you answer my question?', { models: async () => outputs[i++] });
+    const result = await s.processReply({ conversationId: 'thread', messageId: 'inbound' });
+    assert.equal(result.escalated, true);
+    assert.equal(sent.length, 0);
+    assert.equal(writes.at(-1).state, 'reply_review_required');
+    assert.equal(writes.at(-1).metadata.proposedTitle, 'A practical AI guide');
+  }
+});
+
+test('send handoff rechecks the exact mode version, suppression and latest inbound', async () => {
+  const { s, target, conversation, suppressions, sent } = dialogue('Yes');
+  const options = { idempotencyKey: 'reply:inbound', replyMessageId: 'inbound' };
+  let calls = 0;
+  s.controls.mode = async () => ({ effective: 'pilot', killSwitch: false, approvalActor: 'operator', version: ++calls });
+  await assert.rejects(s.sendThreadReply(target, 'I can share an outline.', options), /handoff denied/);
+  s.controls.mode = async () => ({ effective: 'pilot', killSwitch: false, approvalActor: 'operator', version: 9 });
+  conversation.messages.push({ id: 'newer', direction: 'inbound', body_text: 'No thanks.' });
+  await assert.rejects(s.sendThreadReply(target, 'I can share an outline.', options), /handoff denied/);
+  conversation.messages.pop();
+  s.context.emailService.send = async (request) => {
+    suppressions.push({ email: target.email });
+    assert.equal(await request.beforeProviderHandoff(), false);
+    return { skipped: true };
+  };
+  await s.sendThreadReply(target, 'I can share an outline.', options);
+  assert.equal(sent.length, 0);
+});

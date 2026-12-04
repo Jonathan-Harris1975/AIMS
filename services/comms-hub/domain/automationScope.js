@@ -17,6 +17,11 @@ function parseObject(value) {
   }
 }
 
+export function emailThreadIdentityReviewRequired(conversation) {
+  return normalise(conversation?.channel) === "email"
+    && parseObject(conversation?.metadata || conversation?.metadata_json).threadIdentityReviewRequired === true;
+}
+
 export function isAutomationExcludedEmailAccountKey(accountKey) {
   return EXCLUDED_EMAIL_KEYS.has(normalise(accountKey));
 }

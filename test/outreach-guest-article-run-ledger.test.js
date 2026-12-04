@@ -8,7 +8,9 @@ import { isAuthorisedOutreachSession, londonParts } from "../services/outreach/u
 
 function d1Fixture() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../services/comms-hub/migrations/0029_guest_article_run_ledger.sql", import.meta.url), "utf8"));
+  for (const name of ["0028_book_feature_outreach", "0029_guest_article_run_ledger", "0030_outreach_production_controls"]) {
+    db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${name}.sql`, import.meta.url), "utf8"));
+  }
   const query = async (sql, params = []) => {
     const statement = db.prepare(sql);
     if (/^\s*SELECT/i.test(sql)) return { results: statement.all(...params), meta: { changes: 0 } };
@@ -129,9 +131,12 @@ test("scheduled Guest Article runs use the D1 occurrence ledger and cannot repla
   } };
   const first = await runNextBatch({ ...options, triggerRunKey: "mast-1" });
   assert.equal(first.status, "completed_zero");
+  assert.equal(first.ok, true);
+  assert.doesNotMatch(JSON.stringify(first), /editor@example\.com/);
   assert.equal(first.occurrenceId, "guest-article:2026-11-30");
   const replay = await runNextBatch({ ...options, triggerRunKey: "mast-replay" });
   assert.equal(replay.duplicate, true);
+  assert.equal(replay.ok, true);
   assert.equal(replay.status, "completed_zero");
   assert.equal(executions, 1);
   assert.equal(leaseAssertions, 1);
@@ -153,7 +158,7 @@ test("durable result sanitisation accepts null per-keyword automation counts", a
       results: [{ keyword: "AI governance", savedLeads: 0, automation: null }] }) });
   assert.equal(result.status, "completed_zero");
   const stored = JSON.parse(db.prepare("SELECT result_json FROM comms_hub_guest_article_runs").get().result_json);
-  assert.deepEqual(stored.results[0].automation, { sent: 0, queued: 0, skipped: 0, failed: 0 });
+  assert.deepEqual(stored.results[0].automation, { sent: 0, queued: 0, assessed: 0, skipped: 0, failed: 0 });
 });
 
 test("scheduled Guest Article recovery retries a failed run under a new fenced lease", async (t) => {
@@ -185,14 +190,54 @@ test("Guest Article worker refuses off-window or disabled requests before loadin
     process.env.AIMS_OPERATION_OUTREACH_ENABLED = "true";
     const outside = await runNextBatch({ now: () => new Date("2026-11-30T11:00:00.000Z"),
       getContext: async () => { contextLoads += 1; return {}; } });
+    assert.equal(outside.ok, false);
     assert.equal(outside.reason, "OUTSIDE_AUTHORISED_GUEST_ARTICLE_SESSION");
     process.env.AIMS_OPERATION_OUTREACH_ENABLED = "false";
     const disabled = await runNextBatch({ now: () => new Date("2026-11-30T09:00:00.000Z"),
       getContext: async () => { contextLoads += 1; return {}; } });
+    assert.equal(disabled.ok, false);
     assert.equal(disabled.reason, "GUEST_ARTICLE_OPERATION_DISABLED");
     assert.equal(contextLoads, 0);
   } finally {
     if (previous === undefined) delete process.env.AIMS_OPERATION_OUTREACH_ENABLED;
     else process.env.AIMS_OPERATION_OUTREACH_ENABLED = previous;
   }
+});
+
+
+test("suspended Guest Article does not enter discovery even when the scheduler switch is on", async (t) => {
+  const { db, d1 } = d1Fixture();
+  t.after(() => db.close());
+  const previous = process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+  process.env.AIMS_OPERATION_OUTREACH_ENABLED = "true";
+  t.after(() => {
+    if (previous === undefined) delete process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+    else process.env.AIMS_OPERATION_OUTREACH_ENABLED = previous;
+  });
+  db.exec("UPDATE book_feature_configuration SET mode='suspended'");
+  const result = await runNextBatch({ now: () => new Date("2026-11-30T09:00:00.000Z"), getContext: async () => ({ d1 }),
+    execute: async () => assert.fail("suspended mode must not call discovery") });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "OUTREACH_MODE_BLOCKS_DISCOVERY");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM comms_hub_guest_article_runs").get().n, 0);
+});
+
+test("Guest Article automation failures cannot become successful zero-send occurrences", async (t) => {
+  const { db, d1 } = d1Fixture();
+  t.after(() => db.close());
+  const previous = process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+  process.env.AIMS_OPERATION_OUTREACH_ENABLED = "true";
+  t.after(() => {
+    if (previous === undefined) delete process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+    else process.env.AIMS_OPERATION_OUTREACH_ENABLED = previous;
+  });
+  const result = await runNextBatch({ now: () => new Date("2026-11-30T09:00:00.000Z"), getContext: async () => ({ d1 }),
+    execute: async () => ({ processed: 1, automation: { failed: 1, queued: 1, assessed: 2, sent: 0 } }) });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "failed");
+  assert.equal(result.automation.queued, 1);
+  assert.equal(result.automation.assessed, 2);
+  const stored = db.prepare("SELECT status,error_code FROM comms_hub_guest_article_runs").get();
+  assert.equal(stored.status, "failed");
+  assert.equal(stored.error_code, "GUEST_ARTICLE_AUTOMATION_FAILURES");
 });

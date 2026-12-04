@@ -1495,11 +1495,22 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async findEmailThread({ accountKey, mailbox, providerThreadKey, internetMessageId = "" }) {
     const result = await this.d1.query(
-      `SELECT * FROM comms_hub_email_threads
-        WHERE account_key = ? AND mailbox = ?
-          AND (provider_thread_key = ? OR (? <> '' AND internet_message_id = ?))
-        LIMIT 1`,
-      [accountKey, mailbox, providerThreadKey, internetMessageId, internetMessageId]
+      `WITH candidates AS (
+         SELECT t.*, CASE
+           WHEN ? <> '' AND t.internet_message_id = ? THEN 0
+           WHEN ? <> '' AND EXISTS (SELECT 1 FROM comms_hub_messages m
+                         WHERE m.conversation_id = t.conversation_id AND m.provider_message_id = ?) THEN 1
+           WHEN t.provider_thread_key = ? THEN 2
+           WHEN ? <> '' AND EXISTS (SELECT 1 FROM comms_hub_messages m
+                         WHERE m.conversation_id = t.conversation_id AND m.provider_message_id = ?) THEN 3
+           ELSE 4 END AS match_rank
+           FROM comms_hub_email_threads t
+          WHERE t.account_key = ? AND t.mailbox = ?
+       )
+       SELECT * FROM candidates WHERE match_rank < 4
+        ORDER BY match_rank, updated_at DESC, id ASC LIMIT 1`,
+      [internetMessageId, internetMessageId, internetMessageId, internetMessageId, providerThreadKey,
+        providerThreadKey, providerThreadKey, accountKey, mailbox]
     );
     return rows(result)[0] || null;
   }
@@ -1864,12 +1875,12 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return rows(result)[0] || null;
   }
 
-  async failChannelOutboundAction({ idempotencyKey, failureClass, error, reconciliationRequired = false, at = nowIso() }) {
+  async failChannelOutboundAction({ idempotencyKey, failureClass, error, reconciliationRequired = false, providerMessageId = null, at = nowIso() }) {
     const result = await this.d1.query(
       `UPDATE comms_hub_channel_outbound_actions
-          SET status = ?, failure_class = ?, error = ?, updated_at = ?
-        WHERE idempotency_key = ? RETURNING *`,
-      [reconciliationRequired ? 'reconciliation_required' : 'failed', failureClass, text(error, 1000), at, idempotencyKey]
+          SET status = ?, failure_class = ?, error = ?, updated_at = ?, provider_message_id = COALESCE(provider_message_id, ?)
+        WHERE idempotency_key = ? AND status = 'processing' RETURNING *`,
+      [reconciliationRequired ? 'reconciliation_required' : 'failed', failureClass, text(error, 1000), at, providerMessageId, idempotencyKey]
     );
     return rows(result)[0] || null;
   }

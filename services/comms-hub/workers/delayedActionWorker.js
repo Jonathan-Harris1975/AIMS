@@ -140,6 +140,7 @@ export class CommsHubDelayedActionWorker {
           conversationId: item.conversation_id,
           actor: payload.actor || 'inbound-automation-retry',
           scheduleFollowUp: payload.scheduleFollowUp !== false,
+          triggerMessageId: payload.triggerMessageId || '',
         });
       }
       return this.context.workflowEngineService.evaluate({
@@ -157,7 +158,10 @@ export class CommsHubDelayedActionWorker {
       });
     }
     if (item.action_type === 'reply_draft') {
-      return sendReplyDraft({ draftId: payload.draftId, context: this.context, scheduledDelivery: true, autonomous: payload.autonomous === true });
+      return sendReplyDraft({
+        draftId: payload.draftId, context: this.context, scheduledDelivery: true,
+        autonomous: payload.autonomous === true, inboundMessageId: payload.inboundMessageId || '',
+      });
     }
     if (item.action_type === 'email_reply') {
       return this.context.emailService.send({ ...payload, scheduledDelivery: true });
@@ -188,6 +192,7 @@ export class CommsHubDelayedActionWorker {
         actor: 'social-context-retry',
         scheduleFollowUp: true,
         scheduleContextRetry: false,
+        triggerMessageId: payload.triggerMessageId || '',
       });
       if (result?.reason === 'social_post_context_unavailable') {
         throw new CommsHubError(503, 'social_post_context_unavailable', 'Social source-post context is still unavailable.', { failureClass: 'temporary' });
@@ -246,7 +251,7 @@ export class CommsHubDelayedActionWorker {
     } catch (error) {
       const attempts = Number(item.attempts || 1);
       const notificationEmail = item.action_type === 'notification_email';
-      const deliveryUncertain = notificationEmail && Boolean(error.deliveryUncertain);
+      const deliveryUncertain = error.deliveryUncertain === true;
       const permanentFailure = notificationEmail && (error.failureClass === 'permanent' || error.retryable === false);
       const exhausted = attempts >= Number(item.max_attempts || 8);
       const final = deliveryUncertain || permanentFailure || exhausted || error.code === 'reply_evidence_reference_invalid';

@@ -207,23 +207,37 @@ export function shouldBlockDomain(domain) {
   return { blocked: false, reason: null };
 }
 
-/* ============================================================
-   🔍 SERPAPI (LIMIT = 50)
-============================================================ */
-export async function serpLookup(keyword) {
-  if (!SERP_API_KEY) throw new Error("API_SERP_KEY missing");
+function serpDiscoveryError(code, statusCode = 502) {
+  return Object.assign(new Error("Guest Article search did not complete successfully."), { code, statusCode });
+}
 
-  const res = await http.get("https://serpapi.com/search", {
-    params: {
-      q: keyword,
-      engine: "google",
-      num: 50,              // 👈 increased as requested
-      api_key: SERP_API_KEY,
-    },
-    timeout: 20000,
-  });
+export async function serpLookup(keyword, { client = http, apiKey = SERP_API_KEY } = {}) {
+  if (!apiKey) throw serpDiscoveryError("guest_article_search_not_configured", 503);
+  if (!String(keyword || "").trim()) throw serpDiscoveryError("guest_article_search_query_required", 400);
 
-  return res.data?.organic_results || [];
+  let response;
+  try {
+    response = await client.get("https://serpapi.com/search", {
+      params: { q: String(keyword).trim(), engine: "google", api_key: apiKey },
+      timeout: 20_000, maxRedirects: 0, maxContentLength: 2_000_000,
+    });
+  } catch (error) {
+    // Do not propagate Axios config or provider bodies: the URL parameters contain credentials.
+    const status = Number(error?.response?.status);
+    if (status === 400) throw serpDiscoveryError("guest_article_search_request_rejected");
+    if (status === 401 || status === 403) throw serpDiscoveryError("guest_article_search_access_denied", 503);
+    if (status === 429) throw serpDiscoveryError("guest_article_search_rate_limited", 503);
+    if (["ECONNABORTED", "ETIMEDOUT"].includes(error?.code)) throw serpDiscoveryError("guest_article_search_timeout", 504);
+    throw serpDiscoveryError("guest_article_search_unavailable", 503);
+  }
+  const data = response?.data;
+  const state = String(data?.search_metadata?.status || "").toLowerCase();
+  const fullyEmpty = String(data?.search_information?.organic_results_state || "").toLowerCase() === "fully empty";
+  if (state === "success" && fullyEmpty && !Array.isArray(data?.organic_results)) return [];
+  if (state !== "success" || data?.error || !Array.isArray(data?.organic_results)) {
+    throw serpDiscoveryError(state === "error" ? "guest_article_search_failed" : "guest_article_search_unconfirmed");
+  }
+  return data.organic_results.slice(0, 50);
 }
 
 /* ============================================================

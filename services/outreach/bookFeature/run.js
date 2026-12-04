@@ -14,6 +14,9 @@ import { scheduledLondonOccurrence, verifyBook } from "./core.js";
 
 const EXTRACTION_CONFIG_VERSION = "book-feature-pdf-v1";
 const MAX_PDF_BYTES = 30 * 1024 * 1024;
+const QUEUE_CAP_ERRORS = new Set(["BOOK_FEATURE_RUN_CAP", "BOOK_FEATURE_DAILY_CAP"]);
+const DEFERRED_QUEUE_ERRORS = new Set([...QUEUE_CAP_ERRORS, "BOOK_FEATURE_TEST_NOT_AUTHORISED",
+  "BOOK_FEATURE_ELIGIBILITY_EXPIRED", "BOOK_FEATURE_SUPPRESSED", "OUTREACH_TARGET_RESERVED", "BOOK_FEATURE_QUEUE_ADMISSION"]);
 
 export async function resolveWeeklyBook(week, { sponsor = getSponsor, listBooks = listKdpEbooks } = {}) {
   const featured = await sponsor();
@@ -123,6 +126,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     const analysis = await analyse(book);
     const entityAnalysis = await analyseEntities(analysis.candidates);
     const organizationResearch = await researchOrganizations(entityAnalysis.entities);
+    const discoveryFailures = (organizationResearch.sources || []).filter((item) => ["search_failed", "unavailable"].includes(item.status)).length;
     const identityAnalysis = await verifyOrganizations(organizationResearch);
     const qualifications = qualifyOrganizations(entityAnalysis, identityAnalysis);
     await assertLease();
@@ -136,6 +140,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     const contactResults = [];
     const pitchResults = [];
     const queueResults = [];
+    let queueBlockedReason = null;
     for (const qualification of qualifications.filter((item) => item.identity.status === "verified" && item.gates?.evidence === true &&
       item.gates?.campaign === true && (item.score >= 70 || (item.score >= 55 && item.gates?.enhancedValidation === true)))) {
       const organisationId = createHash("sha256").update(`book-feature-org\u001f${qualification.identity.officialDomain}`).digest("hex");
@@ -155,18 +160,29 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
             retrievedAt: item.retrievedAt, contentHash: item.contentHash })) }, allowedUrls: [book.bookUrl] }, { repository, persist });
         pitchResults.push({ candidateId: qualification.candidateId, status: pitch.status, version: pitch.version || null });
         if (pitch.status === "qa_passed" && mode.effective === "controlled_test") {
-          const recipient = mode.testRecipients[0];
-          const queued = await repository.queueControlledTest({ opportunityId, recipient,
-            runKey: occurrence.id,
-            idempotencyKey: `${occurrence.id}:${opportunityId}:v${pitch.version}` });
-          queueResults.push({ candidateId: qualification.candidateId, recipient, duplicate: queued.duplicate,
-            outboxId: queued.outbox?.id || null });
+          const candidateId = qualification.candidateId;
+          if (discoveryFailures || queueBlockedReason || queueResults.filter((item) => item.outboxId).length >= mode.perRunCap) {
+            queueResults.push({ candidateId, status: "deferred", reason: discoveryFailures ? "book_feature_discovery_incomplete" : (queueBlockedReason || "BOOK_FEATURE_RUN_CAP") });
+            continue;
+          }
+          try {
+            await assertLease();
+            const queued = await repository.queueControlledTest({ opportunityId, recipient: mode.testRecipients[0],
+              runKey: occurrence.id,
+              idempotencyKey: `${occurrence.id}:${opportunityId}:v${pitch.version}` });
+            queueResults.push({ candidateId, status: "queued", duplicate: queued.duplicate, outboxId: queued.outbox?.id || null });
+          } catch (error) {
+            if (!DEFERRED_QUEUE_ERRORS.has(error?.code)) throw error;
+            if (QUEUE_CAP_ERRORS.has(error.code) || error.code === "BOOK_FEATURE_TEST_NOT_AUTHORISED") queueBlockedReason = error.code;
+            queueResults.push({ candidateId, status: "deferred", reason: error.code });
+          }
         }
       }
     }
     const qaPassed = pitchResults.filter((item) => item.status === "qa_passed").length;
     const contactEligible = contactResults.filter((item) => item.eligibleContacts > 0).length;
-    const reportStatus = queueResults.length ? "controlled_test_queued" : qaPassed ? "assessment_qa_passed" :
+    const queuedCount = queueResults.filter((item) => item.outboxId).length;
+    const reportStatus = discoveryFailures ? "assessment_discovery_incomplete" : queuedCount ? "controlled_test_queued" : qaPassed ? "assessment_qa_passed" :
       pitchResults.length ? "assessment_qa_not_passed" : contactEligible ? "assessment_pending_draft_and_qa" :
       identityAnalysis.verified ? "assessment_no_eligible_contacts" : "assessment_identity_unverified";
     const reportKey = `outreach/book-feature/campaigns/${occurrence.week}/${occurrence.localDate}.json`;
@@ -181,19 +197,21 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       evidenceStatus: identityAnalysis.verified ? "identity_verified" : "identity_unverified",
       verifiedOrganisations: identityAnalysis.verified, scoredOpportunities: qualificationPersistence.persisted, qualifiedOpportunities: contactEligible,
       contactResults, pitchResults, queueResults,
-      contactEligibleOpportunities: contactEligible, dispatched: 0,
+      contactEligibleOpportunities: contactEligible, dispatched: 0, discoveryFailures,
       status: reportStatus,
       observedAt: now.toISOString() });
     await assertLease();
-    await repository.finishOccurrence(lease, "completed_zero", { reportKey });
-    return { ok: true, status: "completed_zero", campaignId: campaign.id, occurrenceId: occurrence.id,
+    const status = discoveryFailures ? "failed" : "completed_zero";
+    const reason = discoveryFailures ? "book_feature_discovery_incomplete" : null;
+    await repository.finishOccurrence(lease, status, { reportKey, errorCode: reason });
+    return { ok: !discoveryFailures, status, reason, discoveryFailures, campaignId: campaign.id, occurrenceId: occurrence.id,
       pagesAnalysed: analysis.pagesAnalysed, totalPages: analysis.totalPages, candidatePhrases: analysis.candidates.length,
       candidateEvidenceRecorded: referenceEvidence.recorded,
       contextClassifiedCandidates: entityAnalysis.entities.length,
       verifiedOrganisations: identityAnalysis.verified, scoredOpportunities: qualificationPersistence.persisted, qualifiedOpportunities: contactEligible,
       contactEligibleOpportunities: contactEligible,
       qaPassed: pitchResults.filter((item) => item.status === "qa_passed").length,
-      queued: queueResults.length, dispatched: 0 };
+      queued: queuedCount, dispatched: 0 };
   } catch (error) {
     try {
       await repository.finishOccurrence(lease, "blocked", { errorCode: String(error?.code || "assessment_failed").slice(0, 100) });

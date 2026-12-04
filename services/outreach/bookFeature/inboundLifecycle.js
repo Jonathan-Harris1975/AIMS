@@ -14,8 +14,20 @@ const patterns = [
   ["question", /\?\s*$/],
 ];
 
+// Plain-text/HTML-converted mail may carry our original pitch and its
+// unsubscribe footer. Only the correspondent's current turn is actionable.
+export function currentOutreachReplyText(text) {
+  const active = [];
+  for (const line of String(text || "").slice(0, 100_000).split(/\r?\n/)) {
+    if (/^\s*(?:>+|On .+wrote:\s*$|[-_]{2,}\s*(?:Original Message|Forwarded message|Begin forwarded message)|From:\s+.+@)/i.test(line)) break;
+    if (/^--\s*$/.test(line)) break;
+    active.push(line);
+  }
+  return active.join("\n").trim();
+}
+
 export function classifyBookFeatureInbound(text) {
-  const value = String(text || "").slice(0, 100_000);
+  const value = currentOutreachReplyText(text);
   if (!value.trim()) return "malformed";
   const matched = patterns.filter(([, expression]) => expression.test(value)).map(([category]) => category);
   // An explicit opt-out overrides engagement or other ambiguous language.

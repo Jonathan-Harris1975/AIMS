@@ -4,8 +4,10 @@ import { kickInboundConversationAutomation, runInboundConversationAutomation } f
 
 test("inbound automation analyses and sends only an eligible no-approval draft", async () => {
   const calls = [];
+  const inbound = { id: "msg-1", direction: "inbound" };
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
+    repository: { async getConversation(id) { return { id, messages: [inbound] }; } },
     aiWorkflowService: {
       async analyseConversation(conversationId, options) {
         calls.push(["analyse", conversationId, options]);
@@ -30,6 +32,7 @@ test("inbound automation stops before send when the draft requires approval", as
   let sent = false;
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
+    repository: { async getConversation(id) { return { id, messages: [{ id: "msg-2", direction: "inbound" }] }; } },
     aiWorkflowService: { async analyseConversation() { return { draft: { id: "draft-2", requiresApproval: true } }; } },
     governanceService: { async attemptAutonomousReply() { sent = true; } },
   };
@@ -44,7 +47,7 @@ test("email automation creates an internal warning when a draft requires human a
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
     repository: {
       async getConversation() {
-        return { id: "cnv-email-approval", channel: "email", metadata: { accountKey: "info" } };
+        return { id: "cnv-email-approval", channel: "email", metadata: { accountKey: "info" }, messages: [{ id: "email-1", direction: "inbound" }] };
       },
     },
     aiWorkflowService: {
@@ -100,6 +103,7 @@ test("inbound automation failure is converted into a durable delayed retry", asy
   const scheduled = [];
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
+    repository: { async getConversation(id) { return { id, messages: [{ id: "msg-retry", direction: "inbound" }] }; } },
     aiWorkflowService: { async analyseConversation() { throw Object.assign(new Error("AI temporarily unavailable"), { code: "provider_timeout" }); } },
     governanceService: { async attemptAutonomousReply() { throw new Error("must not send"); } },
     operationsRepository: { async scheduleDelayedAction(value) { scheduled.push(value); return value; } },

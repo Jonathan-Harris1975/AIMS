@@ -23,6 +23,17 @@ function requestHash(value) {
   return sha256Hex(JSON.stringify(canonical(value)));
 }
 
+function confirmedTextReplyId(response, thread) {
+  // Zernio's documented text DM and public comment receipt shapes use the
+  // platform ID that the corresponding webhook uses to identify the message.
+  const data = response?.data;
+  if (response?.success !== true || response?.error || data?.partialFailure ||
+      ["queued", "pending", "failed"].includes(text(data?.status || response?.status).toLowerCase())) return "";
+  if (thread.thread_type === "comment" && data?.isReply !== true) return "";
+  const value = thread.thread_type === "dm" ? data?.messageId : data?.commentId;
+  return typeof value === "string" && value.trim() && value.trim().length <= 250 ? value.trim() : "";
+}
+
 function requireIdempotencyKey(value) {
   const key = text(value);
   if (!/^[A-Za-z0-9_.:-]{8,200}$/.test(key)) {
@@ -161,6 +172,7 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
   }
   const capabilities = capabilitiesForThread(thread);
   const normalisedAction = text(action).toLowerCase();
+  let replySubject = "";
   if (normalisedAction === "reply") {
     const [conversation, operations] = await Promise.all([
       context.repository.getConversation(conversationId),
@@ -168,6 +180,7 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
     ]);
     if (!conversation) throw new CommsHubError(404, "conversation_not_found", "Conversation was not found.");
     assertConversationReplyAllowed({ conversation, operations });
+    replySubject = conversation.subject || "";
   }
   const actionBody = actionBodyWithoutApproval(body);
   const targetId = stableId("act", "zernio", key);
@@ -410,7 +423,27 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
     }
 
     providerResponseReceived = true;
-    await context.repository.completeOutboundAction({ idempotencyKey: key, response, completedAt: new Date().toISOString() });
+    const completedAt = new Date().toISOString();
+    // A private comment response belongs to a different inbox thread; never
+    // place it in the public transcript. Attachments can create split receipts.
+    if (normalisedAction === "reply" && actionBody.private !== true && !actionBody.attachmentUrl) {
+      const replyId = confirmedTextReplyId(response, thread);
+      if (!replyId || (thread.thread_type === "comment" && replyId === thread.root_comment_id)) {
+        throw new CommsHubError(502, "social_reply_receipt_unconfirmed", "Zernio did not return a confirmed reply identity.", {
+          failureClass: "uncertain", publicMessage: "The social reply requires reconciliation; it was not retried.",
+        });
+      }
+      const { credential_family: family, platform, account_id: accountId } = thread;
+      await context.repository.recordConfirmedSocialReply({
+        conversationId,
+        id: stableId("msg", "zernio", family, platform, accountId, replyId),
+        providerMessageId: `zernio:${family}:${platform}:${accountId}:${replyId}`,
+        subject: replySubject,
+        bodyText: requireMessage(actionBody.message),
+        at: completedAt,
+      });
+    }
+    await context.repository.completeOutboundAction({ idempotencyKey: key, response, completedAt });
     if (isModerationAction(normalisedAction)) {
       await context.aiRepository?.completeModerationAction?.({ idempotencyKey: key, response, completedAt: new Date().toISOString() });
     }
@@ -422,12 +455,14 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
       failureClass: "recoverable",
       publicMessage: "Social action failed.",
     });
+    const reconciliationRequired = providerResponseReceived || normalised.retryable || normalised.failureClass === "temporary";
+    if (normalisedAction === "reply" && reconciliationRequired) normalised.deliveryUncertain = true;
     await context.repository.failOutboundAction({
       idempotencyKey: key,
       failureClass: normalised.failureClass || (normalised.retryable ? "temporary" : "recoverable"),
       errorMessage: redactDiagnosticText(normalised.message),
       failedAt: new Date().toISOString(),
-      reconciliationRequired: providerResponseReceived || normalised.retryable || normalised.failureClass === "temporary",
+      reconciliationRequired,
     });
     if (isModerationAction(normalisedAction)) {
       await context.aiRepository?.failModerationAction?.({

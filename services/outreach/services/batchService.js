@@ -7,6 +7,7 @@ import { durableStateEnvHint, hasDurableStateEnv } from "../../shared/utils/dura
 import { info, warn } from "../../../logger.js";
 import { isAuthorisedOutreachSession, londonParts } from "../utils/schedule.js";
 import { GuestArticleRunRepository } from "./guestArticleRunRepository.js";
+import { BookFeatureRepository } from "../bookFeature/repository.js";
 
 import { runKeyword } from "./outreachService.js";
 import {
@@ -165,7 +166,7 @@ async function runBatchWork({ triggerRunKey = "", recovering = false, clock = ()
       lastTriggerRunKey: trigger || progress.lastTriggerRunKey || null,
     });
     let processed = 0;
-    const automation = { sent: 0, queued: 0, skipped: 0, failed: 0 };
+    const automation = { sent: 0, queued: 0, assessed: 0, skipped: 0, failed: 0 };
     const results = [];
     while (processed < batchSize && keywords.length) {
       await assertLease();
@@ -213,6 +214,7 @@ function safeRunResult(result) {
     return {
       sent: Number(counts.sent || 0),
       queued: Number(counts.queued || 0),
+      assessed: Number(counts.assessed || 0),
       skipped: Number(counts.skipped || 0),
       failed: Number(counts.failed || 0),
     };
@@ -241,19 +243,24 @@ export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
   }, execute = runBatchWork } = {}) {
   const current = now();
   if (!isAuthorisedOutreachSession(current)) {
-    return { processed: 0, skipped: true, status: "blocked", reason: "OUTSIDE_AUTHORISED_GUEST_ARTICLE_SESSION" };
+    return { ok: false, processed: 0, skipped: true, status: "blocked", reason: "OUTSIDE_AUTHORISED_GUEST_ARTICLE_SESSION" };
   }
   if (!parseBoolean(process.env.AIMS_OPERATION_OUTREACH_ENABLED, false)) {
-    return { processed: 0, skipped: true, status: "blocked", reason: "GUEST_ARTICLE_OPERATION_DISABLED" };
+    return { ok: false, processed: 0, skipped: true, status: "blocked", reason: "GUEST_ARTICLE_OPERATION_DISABLED" };
   }
 
   const context = await getContext();
   if (!context?.d1) throw new Error("Durable Comms Hub D1 is required for Guest Article occurrence control.");
+  const controls = new BookFeatureRepository(context.d1, { now });
+  const mode = await controls.mode();
+  if (["disabled", "suspended"].includes(mode.effective)) {
+    return { ok: false, processed: 0, skipped: true, status: "blocked", reason: "OUTREACH_MODE_BLOCKS_DISCOVERY" };
+  }
   const ledger = new GuestArticleRunRepository(context.d1, { now });
   const localDate = londonParts(current).date;
   const lease = await ledger.claim(localDate, triggerRunKey);
   if (!lease.acquired) {
-    return { processed: 0, skipped: true, duplicate: lease.completed,
+    return { ok: ["completed", "completed_zero"].includes(lease.status), processed: 0, skipped: true, duplicate: lease.completed,
       status: lease.status, reason: lease.completed ? "GUEST_ARTICLE_OCCURRENCE_ALREADY_TERMINAL" : "GUEST_ARTICLE_OCCURRENCE_ALREADY_RUNNING_OR_EXHAUSTED",
       occurrenceId: lease.occurrenceId, attempts: lease.attempts, previousResult: lease.result };
   }
@@ -288,11 +295,15 @@ export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
     const result = await execute({ triggerRunKey, recovering: lease.attempt > 1,
       clock: () => current.getTime(), assertLease });
     await assertLease();
-    const status = result.processed > 0
-      ? (Number(result.automation?.sent || 0) > 0 ? "completed" : "completed_zero")
-      : "blocked";
-    await ledger.finish(lease, status, { result: safeRunResult(result), errorCode: status === "blocked" ? result.reason : null });
-    return { ...result, status, occurrenceId: lease.occurrenceId, attempt: lease.attempt };
+    const summary = safeRunResult(result);
+    const failed = summary.automation.failed > 0;
+    const didWork = summary.processed > 0 || result.reason === "OUTREACH_KEYWORDS_COMPLETE";
+    const queuedOrSubmitted = summary.automation.queued > 0 || summary.automation.sent > 0;
+    const status = failed ? "failed" : !didWork ? "blocked" : queuedOrSubmitted ? "completed" : "completed_zero";
+    const reason = failed ? "GUEST_ARTICLE_AUTOMATION_FAILURES" : result.reason || null;
+    await ledger.finish(lease, status, { result: summary, errorCode: ["failed", "blocked"].includes(status) ? reason : null });
+    return { ...summary, ok: status === "completed" || status === "completed_zero", skipped: Boolean(result.skipped),
+      reason, status, occurrenceId: lease.occurrenceId, attempt: lease.attempt };
   } catch (error) {
     try {
       await ledger.finish(lease, "failed", { errorCode: error?.code || "guest_article_run_failed" });

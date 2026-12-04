@@ -226,6 +226,7 @@ test('social DM human request outside hours offers the Contact Me form without i
       async getConversation() { return conversation; },
       async getSocialThreadByConversation() { return { platform: 'instagram', credential_family: 'meta', thread_type: 'dm', account_id: 'acct-1', provider_thread_id: 'thread-1' }; },
       async claimOutboundAction() { return { acquired: true, duplicate: false }; },
+      async recordConfirmedSocialReply() {},
       async completeOutboundAction() {}, async failOutboundAction() {},
     },
     operationsRepository: {
@@ -234,7 +235,7 @@ test('social DM human request outside hours offers the Contact Me form without i
     },
     notificationService: { async create(input) { notifications.push(input); return input; } },
     auditService: { async record() {} },
-    zernio: { meta: { async sendMessage(input) { sent.push(input); return { id: 'provider-reply-1' }; } } },
+    zernio: { meta: { async sendMessage(input) { sent.push(input); return { success: true, data: { messageId: 'provider-reply-1' } }; } } },
   };
   await handleSocialDmHumanContact(event, context);
   assert.equal(notifications.length, 0);
