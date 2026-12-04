@@ -29,7 +29,7 @@ export function successfulPrintRun(outcomes, submittedBefore, expectedEditions) 
       submittedBefore < 0 || submittedBefore > expectedEditions) return false;
   const accepted = new Set([
     "submitted_to_kdp_review", "already_in_progress_or_submitted",
-    "weekly_quota_exhausted", "draft_saved_window_closed", "assets_ready_window_closed",
+    "weekly_quota_exhausted", "quota_deferred", "draft_saved_window_closed", "assets_ready_window_closed",
   ]);
   // Quota exhaustion or time-window closure is not evidence that a book was
   // published. Never report success for a zero-submission run with backlog.
@@ -178,6 +178,17 @@ export function isPlatformQuotaRejection(error) {
   });
 }
 
+// Advisory capacity check only; atomic D1 reservations remain mandatory.
+export function printCapacityAvailable(usage, format, job, limit) {
+  const counts = usage?.perFormat?.[format];
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2 ||
+      !Number.isSafeInteger(counts?.create) || counts.create < 0 ||
+      !Number.isSafeInteger(counts?.submit) || counts.submit < 0) {
+    throw new Error("Invalid durable print quota usage.");
+  }
+  return counts.submit < limit && (Boolean(job?.titleId) || counts.create < limit);
+}
+
 async function produceOne(book, format, shelf, options) {
   let job = await getPrintJob(book.ebookId, format);
   if (!canAttemptPrintJob(job, options.now())) {
@@ -194,6 +205,10 @@ async function produceOne(book, format, shelf, options) {
     if (matches.length && (!job?.titleId || matches.length !== 1 || matches[0].titleId !== job.titleId)) {
       await savePrintJob(book.ebookId, format, { state: "uncertain", errorCode: "existing_kdp_print_title_unreconciled" });
       return { ebookId: book.ebookId, format, status: "existing_kdp_print_title_unreconciled" };
+    }
+    // Avoid browser/asset work if the relevant independent quota is exhausted.
+    if (!printCapacityAvailable(await getPrintQuotaUsage(week), format, job, options.weeklyLimit)) {
+      return { ebookId: book.ebookId, format, status: "quota_deferred" };
     }
     // Reuse the existing verified Amazon Kindle questionnaire. Do not
     // fabricate AI declarations or create print drafts before identity checks.
@@ -358,6 +373,15 @@ export async function runPrintProduction({
       }
     }
     const interruptedReconciliation = await reconcileInterrupted(books, shelf, { now });
+    // A foreign print title has no durable creation/submission history. Do not
+    // infer its quota week from a title ID or publishing status. Recovered
+    // interrupted jobs are checked again before classifying it as foreign.
+    failureStage = "account_print_quota_reconciliation";
+    const reconciledRefs = await listKnownPrintJobs();
+    if (shelf.refs.some(ref => ref.format !== "kindle" &&
+      !reconciledRefs.some(known => known.format === ref.format && known.titleId === ref.titleId))) {
+      throw new Error("Untracked account print title: weekly quota consumption cannot be verified.");
+    }
     const capacity = getPrintRolloutCapacity({ observedAt: now().toISOString(), weeklyLimit: weekLimit });
     failureStage = "quota_and_listing_reconciliation";
     const quotaUsageBefore = await getPrintQuotaUsage(utcPrintWeek(now()));
@@ -366,14 +390,31 @@ export async function runPrintProduction({
     if (!eligible.length) throw new Error("No matching existing KDP ebook found.");
     const outcomes = [];
     let booksTried = 0;
+    // Inspect every candidate when capacity is exhausted; quota-only deferral
+    // must not hide blocked or uncertain work, or pretend publication occurred.
+    let quotaDeferred = 0;
     let platformLimitDetected = false;
     failureStage = "per_edition_qa_and_submission";
     for (const book of eligible) {
       if (platformLimitDetected || booksTried >= MAX_BOOKS || !printWindowAllowsAction(now(), { start: true })) break;
       // Completed, submitted and uncertain titles cannot consume every future
       // scheduling slot. Skip them so the 40-book queue actually advances.
-      const actionable = await Promise.all(["paperback","hardcover"].map(async format =>
-        ({ format, allowed: canAttemptPrintJob(await getPrintJob(book.ebookId, format), now()) })));
+      const actionable = [];
+      for (const format of ["paperback","hardcover"]) {
+          const job = await getPrintJob(book.ebookId, format);
+          const allowed = canAttemptPrintJob(job, now());
+          if (!allowed) continue;
+          // Unknown existing print identities still need reconciliation, not a
+          // quota deferral, even when there is no remaining capacity.
+          const matches = existingPrintMatches(shelf, book, format);
+          const conflict = matches.length && (!job?.titleId || matches.length !== 1 || matches[0].titleId !== job.titleId);
+          if (!conflict && !printCapacityAvailable(await getPrintQuotaUsage(utcPrintWeek(now())), format, job, weekLimit)) {
+            quotaDeferred++;
+            outcomes.push({ ebookId: book.ebookId, format, status: "quota_deferred" });
+            continue;
+          }
+          actionable.push({ format, allowed: true });
+      }
       if (!actionable.some(row => row.allowed)) continue;
       booksTried++;
       for (const { format, allowed } of actionable) {
@@ -385,6 +426,7 @@ export async function runPrintProduction({
           weeklyLimit: weekLimit,
         });
         outcomes.push(item);
+        if (item.status === "quota_deferred") quotaDeferred++;
         if (item.status === "kdp_platform_limit_detected") {
           platformLimitDetected = true;
           break;
@@ -394,19 +436,24 @@ export async function runPrintProduction({
     const quotaUsageAfter = await getPrintQuotaUsage(utcPrintWeek(now()));
     const expectedEditions = eligible.length * 2;
     const eligibleIds = new Set(eligible.map(book => book.ebookId));
-    const submittedBefore = knownRefs.filter(ref => eligibleIds.has(ref.ebookId) &&
+    const submittedBefore = reconciledRefs.filter(ref => eligibleIds.has(ref.ebookId) &&
       ["submitted", "live_verified"].includes(ref.state)).length;
     const submittedNow = outcomes.filter(x => x.status === "submitted_to_kdp_review").length;
+    const deferredOnly = !writeAttempted && quotaDeferred > 0 &&
+      quotaDeferred === expectedEditions - submittedBefore &&
+      outcomes.every(item => item.status === "quota_deferred") &&
+      interruptedReconciliation.pending === 0;
     report = {
-      ok: successfulPrintRun(outcomes, submittedBefore, expectedEditions),
-      status: outcomes.length ? "attempted" : submittedBefore === expectedEditions
+      ok: interruptedReconciliation.pending === 0 &&
+        (deferredOnly || successfulPrintRun(outcomes, submittedBefore, expectedEditions)),
+      status: deferredOnly ? "quota_deferred" : outcomes.length ? "attempted" : submittedBefore === expectedEditions
         ? "catalogue_already_submitted" : "zero_editions_processed_with_backlog",
       expectedEditions, submittedBefore,
       remainingToSubmit: Math.max(0, expectedEditions - submittedBefore - submittedNow),
       schemaVersion: 1, checkedAt: now().toISOString(), weekUtc: utcPrintWeek(now()),
       kdpWritesPerformed: writeAttempted, maxBooksPerRun: MAX_BOOKS, capacity,
       quotaUsageBefore, quotaUsageAfter, externalWeeklyLimitDetected: platformLimitDetected,
-      booksConsidered: booksTried, results: outcomes, listingsReconciled, interruptedReconciliation,
+      booksConsidered: booksTried, quotaDeferred, results: outcomes, listingsReconciled, interruptedReconciliation,
       submitted: outcomes.filter(x => x.status === "submitted_to_kdp_review").length,
       blocked: outcomes.filter(x => ["blocked","uncertain","submission_unverified","kdp_platform_limit_detected"].includes(x.status)).length,
       publicPurchaseAvailabilityVerified: listingsReconciled.some(x => x.status === "live_verified"),

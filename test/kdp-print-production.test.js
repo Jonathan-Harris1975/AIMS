@@ -4,7 +4,7 @@ import { calculatePrintCover, parsePdfInfo, validatePrintSourceText } from "../s
 import { calculatePrintPrice, planPrintPrices } from "../services/kdp/printPricePolicy.js";
 import { utcPrintWeek, canAttemptPrintJob } from "../services/kdp/printState.js";
 import { categorySpecsFromKindle, existingPrintMatches, choosePrintCandidates, printWindowAllowsAction, isPlatformQuotaRejection,
-  runPrintProduction, successfulPrintRun, inspectPrintBookshelfWithRetry, verifyKindleCatalogueInventory } from "../services/kdp/printProduction.js";
+  runPrintProduction, successfulPrintRun, printCapacityAvailable, inspectPrintBookshelfWithRetry, verifyKindleCatalogueInventory } from "../services/kdp/printProduction.js";
 import { normalizeAiDeclaration } from "../services/kdp/printAiDisclosure.js";
 import { publicPurchaseControls, verifyPrintIdentity } from "../services/kdp/printVerification.js";
 
@@ -225,4 +225,14 @@ test("print inventory cannot substitute print rows for missing or conflicting Ki
   assert.throws(() => checks([print]), /ebook 7/);
   assert.throws(() => checks([kindle, { ...kindle, titleId: "KINDLEDUP" }]), /ebook 7/);
   assert.throws(() => checks([{ ...kindle, asinConflict: true }]), /ebook 7/);
+});
+
+test("early capacity checks preserve independent creation and first submission limits", () => {
+  const usage = { perFormat: { paperback: { create: 2, submit: 1 }, hardcover: { create: 0, submit: 0 } } };
+  assert.equal(printCapacityAvailable(usage, "paperback", null, 2), false);
+  assert.equal(printCapacityAvailable(usage, "paperback", { titleId: "KNOWN" }, 2), true);
+  assert.equal(printCapacityAvailable(usage, "hardcover", null, 2), true);
+  assert.equal(printCapacityAvailable(usage, "paperback", { titleId: "KNOWN" }, 1), false);
+  assert.throws(() => printCapacityAvailable({}, "paperback", null, 2), /Invalid durable/);
+  assert.throws(() => printCapacityAvailable(usage, "paperback", null, 10), /Invalid durable/);
 });
