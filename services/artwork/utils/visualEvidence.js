@@ -98,7 +98,15 @@ export function summariseArtworkEvidence(records = [], { benchmarkOnly = false }
     ...model, averageQaScore: model.reviewed ? scoreTotal / model.reviewed : null,
     generationCostPerQaAcceptedUsd: model.qaAccepted && !model.unknownCosts ? model.knownCostUsd / model.qaAccepted : null,
   }));
-  return { records: production.length, qaAccepted: accepted, qaAdvisoryAccepted: advisoryAccepted, duplicateAssetCount: duplicateAssets.size,
+  // Measure final assets, not the best rejected attempt or the average of retries.
+  const finalAssets = production.filter((record) => record.status === "qa-accepted" || record.status === "qa-advisory-accepted");
+  const finalScores = finalAssets.map((record) => (record.attempts || []).filter((row) => row.assetHash === record.assetHash).at(-1)?.qaScore)
+    .filter((score) => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100);
+  const atTarget = finalScores.filter((score) => score >= 95).length;
+  const professionalQuality = { target: 95, expected: finalAssets.length, scored: finalScores.length, atTarget,
+    belowTarget: finalScores.length - atTarget, missing: finalAssets.length - finalScores.length,
+    status: !finalAssets.length || finalScores.length !== finalAssets.length ? "insufficient-evidence" : atTarget === finalAssets.length ? "met" : "below-target" };
+  return { records: production.length, qaAccepted: accepted, qaAdvisoryAccepted: advisoryAccepted, duplicateAssetCount: duplicateAssets.size, professionalQuality,
     knownCostUsd, unknownCosts, costPerQaAcceptedUsd: accepted && !unknownCosts ? knownCostUsd / accepted : null,
     models: perModel, costBasis: "provider-reported image and returned QA usage; unknown costs are never estimated",
     comparisonBasis: "observational production outcomes; not a controlled benchmark" };
