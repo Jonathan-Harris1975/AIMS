@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import request from "supertest";
 import { testCredential } from "./helpers/testCredentials.js";
-import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates } from
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from
   "../services/zernio/utils/miniSeriesResearch.js";
 
 const week = "2026-12-07";
@@ -157,4 +157,31 @@ test("weekly route distinguishes unavailable search from a well-behaved zero-pos
       assert.equal(searches.length, 0);
     });
   });
+});
+
+test("malformed provider results are rejected or filtered without crashing", async () => {
+  const candidate = { kind: "evergreen", topic: "AI evaluation" };
+  const invalid = await loadMiniSeriesWebEvidence(candidate, { apiKey: "fixture", search: async () => ({ results: [] }) });
+  assert.equal(invalid.status, "failed");
+  const valid = await loadMiniSeriesWebEvidence(candidate, { apiKey: "fixture", search: async () => [
+    null, 42, { title: {}, snippet: "invalid", url: "https://invalid.example.org" },
+    { title: "Verified", snippet: "Useful evidence", url: "https://research.example.org", published: "invalid" },
+  ] });
+  assert.equal(valid.status, "available");
+  assert.equal(valid.sourceItems.length, 1);
+  assert.equal(valid.sourceItems[0].pubDate, null);
+});
+
+test("private editorial brief and manual topic policy cannot leak into public research", () => {
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ effectiveTopicSeed: "private editorial brief" }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ suppliedSources: true }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({}), true);
+});
+
+test("additional country-code registry categories do not confuse sibling subdomains", () => {
+  assert.equal(independentMiniSeriesPublishers([
+    { link: "https://a.example.or.jp/story" }, { link: "https://b.example.or.jp/story" },
+    { link: "https://another.or.jp/story" },
+  ]), 2);
 });
