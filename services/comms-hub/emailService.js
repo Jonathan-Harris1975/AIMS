@@ -8,6 +8,11 @@ import { scheduleInboundConversationAutomation } from "./inboundAutomationServic
 import { emailThreadIdentityReviewRequired, isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
 
 function address(value) { return String(value || '').trim().toLowerCase(); }
+function establishedConversationMetadata(conversation) {
+  const supplied = conversation?.metadata;
+  if (supplied && typeof supplied === 'object' && !Array.isArray(supplied)) return supplied;
+  try { return JSON.parse(conversation?.metadata_json || '{}') || {}; } catch { return {}; }
+}
 
 
 function resolveEmailAccount(context, accountKey = 'info') {
@@ -166,7 +171,7 @@ export class CommsHubEmailService {
     const persistence = await this.context.operationsRepository.persistChannelMessage({
       contact: { id: contactId, primaryEmail: sender, displayName: parsed.from?.name || sender, phone: '' },
       conversation: { id: conversationId, channel: 'email', provider: 'one.com', workflow: outreachReply ? outreachWorkflow : 'email_inbox', status: 'open', contactId,
-         subject: parsed.subject, sourceReference: parsed.messageId, metadata: outreachReply ? { ...(existingConversation?.metadata || {}), accountKey: account.key, mailbox,
+         subject: parsed.subject, sourceReference: parsed.messageId, metadata: outreachReply ? { ...establishedConversationMetadata(existingConversation), accountKey: account.key, mailbox,
             threadKey, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true, outreachReply: true } : {
                accountKey: account.key, mailbox, threadKey, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true,
                ...(threadIdentityReviewRequired ? { threadIdentityReviewRequired: true } : {}) } },
@@ -226,18 +231,43 @@ export class CommsHubEmailService {
         severity: 'warning', emailRequested: false, idempotencySeed: `email-thread-identity:${conversationId}`,
       });
     } else if (outreachReply) {
+      let outcome;
+      let automaticReply;
       if (outreachWorkflow === 'outreach_guest_article_test') {
         const { ControlledGuestOutbox } = await import('../outreach/services/controlledGuestOutbox.js');
-        await new ControlledGuestOutbox(this.context.d1).inbound({ providerMessageId: parsed.inReplyTo,
+        outcome = await new ControlledGuestOutbox(this.context.d1).inbound({ providerMessageId: parsed.inReplyTo,
           eventId: parsed.messageId, sender, text: parsed.text });
       } else if (outreachWorkflow === 'outreach_book_feature') {
         const { BookFeatureRepository } = await import('../outreach/bookFeature/repository.js');
         const { handleBookFeatureMailboxInbound } = await import('../outreach/bookFeature/inboundLifecycle.js');
         const repository = new BookFeatureRepository(this.context.d1);
-        await handleBookFeatureMailboxInbound({ providerMessageId: parsed.inReplyTo, eventId: parsed.messageId,
-          sender, text: parsed.text, occurredAt: now }, { repository });
+        const establishedOpportunityId = establishedConversationMetadata(existingConversation).opportunityId;
+        const priorOutbound = (existingConversation?.messages || []).filter((item) => item.direction === 'outbound' && item.provider_message_id);
+        const knownOutboundProviderIds = new Set(priorOutbound.map((item) => item.provider_message_id));
+        outcome = await handleBookFeatureMailboxInbound({ providerMessageId: parsed.inReplyTo, eventId: parsed.messageId,
+          sender, text: parsed.text, occurredAt: now, referenceMessageIds: parsed.references, establishedOpportunityId,
+          knownOutboundProviderIds }, { repository });
+        if (outcome?.matched && !outcome.duplicate && !attachmentReviewRequired && !account.manualOnly && evaluateWorkflow) {
+          const { processAutomaticBookFeatureTurn } = await import('../outreach/services/operatorReply.js');
+          try {
+            automaticReply = await processAutomaticBookFeatureTurn({ context: this.context, conversationId, messageId, eventId: parsed.messageId });
+          } catch {
+            // Preserve the inbound event and hand off the uncertain outcome rather than attempt a blind resend.
+            automaticReply = { accepted: false };
+          }
+        }
       } else if (!persistence.duplicate) {
         await this.context.outreachAutomationService?.scheduleReplyProcessing(conversationId, messageId);
+      }
+      if (outcome?.matched && !automaticReply?.accepted) {
+        const { outreachInboundNeedsOperator } = await import('../outreach/bookFeature/inboundLifecycle.js');
+        if (outreachInboundNeedsOperator(outcome, attachmentReviewRequired)) {
+          await this.context.notificationService?.create({
+            actor: 'admin', conversationId, type: 'system', title: 'Outreach reply needs review',
+            bodyText: 'A matched Outreach reply needs an operator decision. Controlled inbox tests do not send a second message.',
+            severity: 'warning', emailRequested: false, idempotencySeed: `outreach-inbound-review:${messageId}`,
+          });
+        }
       }
     } else {
       if (evaluateWorkflow) {
@@ -272,7 +302,7 @@ export class CommsHubEmailService {
   }
 
   async send({ conversationId, bodyText, bodyHtml = null, subject = '', recipients = [], cc = [], attachments = [], attachmentIds = [], idempotencyKey, scheduledDelivery =
-     false, manualReply = false, beforeProviderHandoff = null }) {
+     false, manualReply = false, beforeProviderHandoff = null, outreachOperator = null }) {
     if (!this.context.config.emailEnabled) throw new CommsHubError(409, 'email_channel_disabled', 'Email channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const conversation = await this.context.repository.getConversation(conversationId);
@@ -283,7 +313,20 @@ export class CommsHubEmailService {
       });
     }
     if (String(conversation.workflow || '').startsWith('outreach_') && typeof beforeProviderHandoff !== 'function') {
-      throw new CommsHubError(409, 'outreach_handoff_required', 'Outreach delivery requires authorised controlled dispatch.');
+      if (!manualReply || !outreachOperator) {
+        throw new CommsHubError(409, 'outreach_handoff_required', 'Outreach delivery requires authorised controlled dispatch.');
+      }
+      if (cc.length) throw new CommsHubError(422, 'outreach_reply_cc_forbidden', 'An Outreach reply may only target the verified contact.');
+      const { prepareOutreachOperatorReply, outreachExactTurnKey } = await import('../outreach/services/operatorReply.js');
+      const admission = await prepareOutreachOperatorReply({ context: this.context, conversation, verifiedOperator: outreachOperator.identity,
+        messageId: outreachOperator.messageId });
+      if (recipients.some((item) => address(item) !== admission.recipient)) {
+        throw new CommsHubError(422, 'outreach_reply_recipient_mismatch', 'An Outreach reply may only target the verified contact.');
+      }
+      recipients = [admission.recipient];
+      idempotencyKey = outreachExactTurnKey(conversationId, outreachOperator.messageId);
+      beforeProviderHandoff = admission.beforeProviderHandoff;
+      scheduledDelivery = true; // Never move the explicitly confirmed turn to a generic delayed action.
     }
     validateReplyBody(this.context, bodyText, bodyHtml);
     const workspace = await this.context.operationsRepository.getConversationWorkspace(conversationId);

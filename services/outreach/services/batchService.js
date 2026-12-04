@@ -1,3 +1,4 @@
+import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
 import fs from "fs";
 import path from "path";
 
@@ -123,7 +124,7 @@ function positiveInt(name, fallback, min = 1, max = 1440) {
   return Math.max(min, Math.min(max, Math.floor(value)));
 }
 
-async function runBatchWork({ triggerRunKey = "", recovering = false, clock = () => Date.now(), assertLease = async () => {} } = {}) {
+async function runBatchWork({ triggerRunKey = "", recovering = false, singleInboxVersion = null, clock = () => Date.now(), assertLease = async () => {} } = {}) {
   if (batchRunning) return { processed: 0, skipped: true, reason: "OUTREACH_BATCH_ALREADY_RUNNING" };
   batchRunning = true;
   try {
@@ -176,7 +177,7 @@ async function runBatchWork({ triggerRunKey = "", recovering = false, clock = ()
       }
       const keyword = keywords[index];
       info("outreach.batch.keyword", { index, keyword });
-      const result = await runKeyword(keyword, { assertLease });
+      const result = await runKeyword(keyword, { assertLease, singleInboxVersion });
       results.push({ keyword, savedLeads: result.savedLeads, automation: result.automation || null });
       for (const key of Object.keys(automation)) automation[key] += Number(result?.automation?.[key] || 0);
       index += 1;
@@ -236,7 +237,7 @@ function safeRunResult(result) {
   };
 }
 
-export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
+export async function runNextBatch({ triggerRunKey = "", now = () => new Date(), singleInboxVersion = null,
   getContext = async () => {
     const runtime = await import("../../comms-hub/runtime.js");
     return runtime.getCommsHubContext();
@@ -253,6 +254,9 @@ export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
   if (!context?.d1) throw new Error("Durable Comms Hub D1 is required for Guest Article occurrence control.");
   const controls = new BookFeatureRepository(context.d1, { now });
   const mode = await controls.mode();
+  if (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion)) {
+    return { ok: true, skipped: true, reason: "controlled_approval_changed" };
+  }
   if (["disabled", "suspended"].includes(mode.effective)) {
     return { ok: false, processed: 0, skipped: true, status: "blocked", reason: "OUTREACH_MODE_BLOCKS_DISCOVERY" };
   }
@@ -292,7 +296,7 @@ export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
 
   try {
     await renewLease();
-    const result = await execute({ triggerRunKey, recovering: lease.attempt > 1,
+    const result = await execute({ triggerRunKey, recovering: lease.attempt > 1, singleInboxVersion,
       clock: () => current.getTime(), assertLease });
     await assertLease();
     const summary = safeRunResult(result);

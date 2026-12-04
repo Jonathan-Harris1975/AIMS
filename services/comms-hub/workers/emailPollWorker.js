@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { safeErrorLog } from '../domain/redaction.js';
 import { log } from '../../../logger.js';
 import { CommsHubError } from '../errors.js';
+import { sha256Hex, stableId } from '../domain/ids.js';
 import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening } from '../domain/businessHours.js';
 
 function delay(attempt) {
@@ -93,10 +94,43 @@ export class CommsHubEmailPollWorker {
     if (sourceId !== `${accountKey}:${mailbox}`) {
       throw new CommsHubError(409, 'email_poll_replay_target_invalid', 'Email poll replay target does not match the configured mailbox.');
     }
-    await this.context.operationsRepository.resetEmailPollStateForReplay({ accountKey, mailbox });
     const result = await this.runOnce({ force: true, lookbackUids: Number(this.context.config.emailManualRecoveryUidLookback || 100) });
     if (result.skipped) throw new CommsHubError(409, 'email_poll_replay_not_run', 'Email poll replay could not be started.');
     return result;
+  }
+
+  async quarantineUnprocessableMessage({ accountKey, mailbox, uidValidity, message, errorCode }) {
+    if (!Buffer.isBuffer(message.raw) || !message.raw.length || !this.context.privateR2?.putBuffer || !this.context.quarantineService?.quarantine) {
+      throw new CommsHubError(503, 'email_poll_evidence_unavailable', 'Private evidence storage is required to quarantine unreadable email.', {
+        failureClass: 'temporary',
+      });
+    }
+    const digest = sha256Hex(message.raw);
+    // Content identity, not UID, deduplicates receipts when IMAP renumbers the
+    // same untouched message. Nothing from the raw message enters D1 or logs.
+    const sourceId = stableId('eml', accountKey, mailbox, digest);
+    const payloadReference = `quarantine/email/${sourceId}.eml`;
+    const stored = await this.context.privateR2.putBuffer(payloadReference, message.raw, 'application/octet-stream', { sha256: digest });
+    if (stored?.key !== payloadReference) {
+      throw new CommsHubError(503, 'email_poll_evidence_unconfirmed', 'Private raw evidence storage was not confirmed.', { failureClass: 'temporary' });
+    }
+    const prior = await this.context.operationsRepository.getQuarantineItem?.(stableId('qua', 'email_poll_message', sourceId));
+    // An operator may already have resolved this exact item. Preserve the
+    // original durable decision if mailbox recovery sees these bytes again.
+    if (prior?.payload_reference === payloadReference && prior.metadata?.sha256 === digest) return;
+    const receipt = await this.context.quarantineService.quarantine({
+      sourceType: 'email_poll_message',
+      sourceId,
+      failureClass: 'permanent',
+      payloadReference,
+      errorCode,
+      errorMessage: 'Email cannot be safely processed and was preserved privately.',
+      attempts: 1,
+      metadata: { accountKey, mailbox, uid: message.uid, uidValidity, sha256: digest },
+    });
+    if (!receipt?.id) {
+      throw new CommsHubError(503, 'email_poll_quarantine_unconfirmed', 'The individual email quarantine was not confirmed.', { failureClass: 'temporary' });
+    }
   }
 
   async runOnce({ limit, force = false, manual = false, lookbackUids = 0, now: nowValue = new Date() } = {}) {
@@ -148,11 +182,8 @@ export class CommsHubEmailPollWorker {
     });
 
     try {
-      if (force) {
-        stage = 'reset_forced_poll';
-        await this.context.operationsRepository.resetEmailPollStateForReplay({ accountKey, mailbox, at: now.toISOString() });
-      }
-
+      // Forced/manual polling may run before the due time, but never clears an
+      // existing lease. Claim and due-time bypass happen in the same D1 write.
       stage = 'claim_state';
       state = await this.context.operationsRepository.claimEmailPollState({
         accountKey,
@@ -160,7 +191,7 @@ export class CommsHubEmailPollWorker {
         workerId: this.workerId,
         now: now.toISOString(),
         leaseExpiresAt: new Date(now.getTime() + this.context.config.emailPollLeaseMs).toISOString(),
-        allowEarly: manual,
+        allowEarly: manual || force,
       });
 
       if (!state) {
@@ -195,10 +226,8 @@ export class CommsHubEmailPollWorker {
         leaseExpiresAt: state.lease_expires_at || null,
       });
 
-      // Safety boundary: inspect mailbox metadata before fetching any body.
-      // UIDVALIDITY changes and mailbox resets still establish a fresh watermark.
-      // A normal first run performs a tightly bounded recent-message recovery so
-      // mail that arrived shortly before a deployment cannot be skipped forever.
+      // Inspect mailbox metadata before fetching any body. Startup and reset
+      // use the same bounded recent-message recovery before committing a cursor.
       stage = 'mailbox_cursor';
       log.info('commsHub.emailPoll.imapCursor.start', { workerId: this.workerId, accountKey, mailbox });
       const cursor = await this.mailClient.getMailboxCursor({ mailbox });
@@ -213,38 +242,23 @@ export class CommsHubEmailPollWorker {
       });
 
       const lastUid = Number(state.last_uid || 0);
-      const previousUidValidity = Number(state.uid_validity || 0) || null;
-      const uidValidityChanged = Boolean(previousUidValidity && cursor.uidValidity && previousUidValidity !== cursor.uidValidity);
-      const mailboxReset = lastUid > Number(cursor.highestUid || 0);
-
-      if (uidValidityChanged || mailboxReset) {
-        stage = 'complete_baseline';
-        await this.context.operationsRepository.completeEmailPollState({
-          accountKey,
-          mailbox,
-          workerId: this.workerId,
-          lastUid: cursor.highestUid,
-          uidValidity: cursor.uidValidity,
-          nextAttemptAt: new Date(now.getTime() + this.context.config.emailPollMs).toISOString(),
-        });
-        const reason = uidValidityChanged ? 'uidvalidity_rebaseline' : 'mailbox_reset_rebaseline';
-        log.info('commsHub.emailPoll.baseline', {
-          workerId: this.workerId,
-          accountKey,
-          mailbox,
-          reason,
-          highestUid: cursor.highestUid,
-          uidValidity: cursor.uidValidity,
-        });
-        return { skipped: true, reason, highestUid: cursor.highestUid };
+      const highestUid = Number(cursor.highestUid);
+      if (!Number.isSafeInteger(highestUid) || highestUid < 0) {
+        throw new CommsHubError(503, 'email_poll_invalid_mailbox_cursor', 'Mailbox returned an invalid UID cursor.', { failureClass: 'temporary' });
       }
+      const previousUidValidity = Number(state.uid_validity || 0) || null;
+      const cursorUidValidity = Number(cursor.uidValidity || 0) || null;
+      const uidValidityChanged = Boolean(previousUidValidity && cursorUidValidity && previousUidValidity !== cursorUidValidity);
+      const mailboxReset = lastUid > highestUid;
 
       const startupRecovery = !lastUid && !this.context.config.emailHistoricalBackfillEnabled;
-      const recoveryLookbackUids = requestedLookbackUids || (startupRecovery ? Number(this.context.config.emailStartupRecoveryUidLookback || 25) : 0);
+      const resetRecovery = uidValidityChanged ? 'uidvalidity_recovery' : mailboxReset ? 'mailbox_reset_recovery' : null;
+      const windowRecovery = startupRecovery || Boolean(resetRecovery);
+      const recoveryLookbackUids = requestedLookbackUids || (windowRecovery ? Number(this.context.config.emailStartupRecoveryUidLookback || 25) : 0);
       const fetchAfterUid = recoveryLookbackUids
-        ? Math.max(0, (startupRecovery ? Number(cursor.highestUid || 0) : lastUid) - recoveryLookbackUids)
+        ? Math.max(0, (windowRecovery ? highestUid : lastUid) - recoveryLookbackUids)
         : lastUid;
-      const startupRecoveryCutoffMs = startupRecovery
+      const startupRecoveryCutoffMs = windowRecovery
         ? now.getTime() - Number(this.context.config.emailStartupRecoveryMaxAgeDays || 14) * 86_400_000
         : null;
 
@@ -259,8 +273,9 @@ export class CommsHubEmailPollWorker {
         lastUid,
         limit: batchLimit,
         startupRecovery,
+        resetRecovery,
         recoveryLookbackUids,
-        startupRecoveryMaxAgeDays: startupRecovery ? this.context.config.emailStartupRecoveryMaxAgeDays : null,
+        startupRecoveryMaxAgeDays: windowRecovery ? this.context.config.emailStartupRecoveryMaxAgeDays : null,
         mode: 'bounded_one_message_at_a_time',
       });
 
@@ -271,18 +286,30 @@ export class CommsHubEmailPollWorker {
       // buffer before moving to the next UID.
       const results = [];
       let workingUid = fetchAfterUid;
-      let observedUidValidity = cursor.uidValidity;
+      let observedUidValidity = cursorUidValidity;
+      let handledCount = 0;
+      let quarantinedCount = 0;
       for (let index = 0; index < batchLimit; index += 1) {
         stage = 'fetch_message';
         const fetched = await this.mailClient.fetchMessages({
           mailbox,
           afterUid: workingUid,
           limit: 1,
+          includeRaw: true,
         });
-        observedUidValidity = fetched.uidValidity || observedUidValidity;
+        const fetchedUidValidity = Number(fetched.uidValidity || 0) || null;
+        if (observedUidValidity && fetchedUidValidity && fetchedUidValidity !== observedUidValidity) {
+          throw new CommsHubError(503, 'email_poll_generation_changed_during_fetch', 'Mailbox UID generation changed during polling.', { failureClass: 'temporary' });
+        }
+        observedUidValidity = fetchedUidValidity || observedUidValidity;
         if (!fetched.messages.length) break;
 
         const message = fetched.messages[0];
+        const messageUid = Number(message.uid);
+        if (!Number.isSafeInteger(messageUid) || messageUid <= workingUid) {
+          throw new CommsHubError(503, 'email_poll_message_uid_invalid', 'Mailbox returned a non-advancing message UID.', { failureClass: 'temporary' });
+        }
+        handledCount += 1;
         log.info('commsHub.emailPoll.messageFetched', {
           workerId: this.workerId,
           accountKey,
@@ -292,8 +319,8 @@ export class CommsHubEmailPollWorker {
           limit: batchLimit,
         });
 
-        workingUid = Number(message.uid || fetched.highestUid || workingUid);
-        if (startupRecovery && startupRecoveryCutoffMs) {
+        workingUid = messageUid;
+        if (windowRecovery && startupRecoveryCutoffMs) {
           const receivedAtMs = Date.parse(message.parsed?.receivedAt || '');
           if (Number.isFinite(receivedAtMs) && receivedAtMs < startupRecoveryCutoffMs) {
             log.info('commsHub.emailPoll.startupRecoverySkippedOldMessage', {
@@ -308,15 +335,26 @@ export class CommsHubEmailPollWorker {
         }
 
         stage = 'persist_message';
-        const persisted = await this.context.emailService.persistFetched({
-          uid: message.uid,
-          parsed: message.parsed,
-          mailbox,
-          accountKey,
-          managedAddress: this.account.address,
-          mailboxRole: this.account.mailboxRole,
-          automationEnabled: this.account.workflowEvaluationEnabled === true,
-        });
+        let persisted;
+        try {
+          if (message.parseFailed === true) throw new CommsHubError(422, 'email_message_parse_failed', 'Email content could not be parsed.');
+          persisted = await this.context.emailService.persistFetched({
+            uid: message.uid,
+            parsed: message.parsed,
+            mailbox,
+            accountKey,
+            managedAddress: this.account.address,
+            mailboxRole: this.account.mailboxRole,
+            automationEnabled: this.account.workflowEvaluationEnabled === true,
+          });
+        } catch (error) {
+          if (!['email_sender_missing', 'email_message_parse_failed'].includes(error?.code)) throw error;
+          stage = 'quarantine_message';
+          await this.quarantineUnprocessableMessage({ accountKey, mailbox, uidValidity: observedUidValidity, message, errorCode: error.code });
+          quarantinedCount += 1;
+          log.warn('commsHub.emailPoll.messageQuarantined', { workerId: this.workerId, accountKey, mailbox, uid: workingUid, errorCode: error.code });
+          continue;
+        }
         results.push(persisted);
 
         log.info('commsHub.emailPoll.messagePersisted', {
@@ -329,27 +367,33 @@ export class CommsHubEmailPollWorker {
         });
       }
 
+      const completedUid = Math.max(windowRecovery ? highestUid : lastUid, workingUid);
       log.info('commsHub.emailPoll.fetch.complete', {
         workerId: this.workerId,
         accountKey,
         mailbox,
         afterUid: fetchAfterUid,
-        fetched: results.length,
-        highestUid: Math.max(lastUid, workingUid),
+        fetched: handledCount,
+        quarantinedCount,
+        highestUid: completedUid,
         uidValidity: Number(observedUidValidity || 0) || null,
       });
 
       stage = 'complete_state';
-      await this.context.operationsRepository.completeEmailPollState({
+      const receipt = await this.context.operationsRepository.completeEmailPollState({
         accountKey,
         mailbox,
         workerId: this.workerId,
-        lastUid: startupRecovery ? Number(cursor.highestUid || workingUid) : Math.max(lastUid, workingUid),
+        lastUid: completedUid,
         uidValidity: observedUidValidity,
         // Drain another batch almost immediately when the configured batch was
         // filled; otherwise return to the normal poll cadence.
-        nextAttemptAt: new Date(now.getTime() + (results.length >= batchLimit ? 1_000 : this.context.config.emailPollMs)).toISOString(),
+        nextAttemptAt: new Date(now.getTime() + (handledCount >= batchLimit ? 1_000 : this.context.config.emailPollMs)).toISOString(),
       });
+      if (!receipt) {
+        log.warn('commsHub.emailPoll.leaseLost', { workerId: this.workerId, accountKey, mailbox });
+        return { skipped: true, reason: 'lease_lost' };
+      }
 
       const attachmentCount = results.reduce((total, item) => total + (item.attachments?.length || 0), 0);
       log.info('commsHub.emailPoll.complete', {
@@ -360,7 +404,8 @@ export class CommsHubEmailPollWorker {
         processed: results.length,
         attachmentCount,
         previousUid: lastUid,
-        highestUid: startupRecovery ? Number(cursor.highestUid || workingUid) : Math.max(lastUid, workingUid),
+        quarantinedCount,
+        highestUid: completedUid,
       });
       if (results.length) {
         log.info('commsHub.emailPoll.processed', {
@@ -372,8 +417,7 @@ export class CommsHubEmailPollWorker {
           attachmentCount,
         });
       }
-      const completedUid = startupRecovery ? Number(cursor.highestUid || workingUid) : Math.max(lastUid, workingUid);
-      if (results.length >= batchLimit && this.timer && !this.stopping && !this.drainTimer) {
+      if (handledCount >= batchLimit && this.timer && !this.stopping && !this.drainTimer) {
         this.drainTimer = setTimeout(() => {
           this.drainTimer = null;
           void this.runOnce().catch((error) => log.error('commsHub.emailPoll.drainFailed', {
@@ -385,7 +429,7 @@ export class CommsHubEmailPollWorker {
         }, 1_100);
         this.drainTimer.unref?.();
       }
-      return { processed: results.length, highestUid: completedUid, results, startupRecovery, recoveryLookbackUids };
+      return { processed: results.length, quarantinedCount, highestUid: completedUid, results, startupRecovery, resetRecovery, recoveryLookbackUids };
     } catch (error) {
       const failure = safeErrorLog(error);
       const failedStage = providerStage(error, stage);

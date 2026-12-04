@@ -49,6 +49,7 @@ import { CommsHubQuarantineService } from "./quarantineService.js";
 import { CommsHubMetricsService } from "./metricsService.js";
 import { CommsHubWorkerHeartbeatService } from "./workerHeartbeatService.js";
 import { OutreachAutomationService } from "../outreach/services/automationService.js";
+import { ControlledOutreachDispatchWorker } from "../outreach/services/controlledDispatchWorker.js";
 import { safeErrorLog } from "./domain/redaction.js";
 import { recoverCommsHubSchema } from "./migrations/schemaRecovery.js";
 
@@ -216,6 +217,7 @@ export function createCommsHubContext({ env = process.env, fetchImpl, r2ArchiveS
   active.quarantineService = new CommsHubQuarantineService({ context: active });
   active.metricsService = new CommsHubMetricsService({ context: active });
   active.outreachAutomationService = new OutreachAutomationService({ context: active });
+  active.controlledOutreachDispatchWorker = new ControlledOutreachDispatchWorker({ context: active });
   active.archiveWorker = new CommsHubArchiveWorker({ repository, objectStore: primaryR2, config });
   active.socialPollWorker = new CommsHubSocialPollWorker({ context: active });
   active.aiWorkflowService = new CommsHubAiWorkflowService({ context: active });
@@ -340,6 +342,7 @@ export async function startCommsHubRuntime() {
       const backupWorkerStarted = active.backupWorker.start();
       const emailPollWorkerStarted = Object.fromEntries(Object.entries(active.emailPollWorkers).map(([key, worker]) => [key, worker.start()]));
       const delayedActionWorkerStarted = active.delayedActionWorker.start();
+      const controlledOutreachDispatchWorkerStarted = active.controlledOutreachDispatchWorker.start();
       const retentionWorkerStarted = active.retentionWorker.start();
       const monthEndConversationArchiveWorkerStarted = active.monthEndConversationArchiveWorker.start();
       const newsletterDeliveryWorkerStarted = active.newsletterDeliveryWorker.start();
@@ -369,6 +372,7 @@ export async function startCommsHubRuntime() {
           backup: backupWorkerStarted,
           emailPoll: emailPollWorkerStarted,
           delayedActions: delayedActionWorkerStarted,
+          controlledOutreachDispatch: controlledOutreachDispatchWorkerStarted,
           retention: retentionWorkerStarted,
           monthEndConversationArchive: monthEndConversationArchiveWorkerStarted,
           newsletterDelivery: newsletterDeliveryWorkerStarted,
@@ -384,6 +388,7 @@ export async function startCommsHubRuntime() {
         backupWorkerStarted,
         emailPollWorkerStarted,
         delayedActionWorkerStarted,
+        controlledOutreachDispatchWorkerStarted,
         retentionWorkerStarted,
         monthEndConversationArchiveWorkerStarted,
         housekeepingWorkerStarted,
@@ -481,6 +486,7 @@ export async function stopCommsHubRuntime() {
       context.backupWorker.stop(),
       ...Object.values(context.emailPollWorkers || {}).map((worker) => worker.stop()),
       context.delayedActionWorker.stop(),
+      context.controlledOutreachDispatchWorker.stop(),
       context.retentionWorker.stop(),
       context.monthEndConversationArchiveWorker.stop(),
       context.housekeepingWorker.stop(),

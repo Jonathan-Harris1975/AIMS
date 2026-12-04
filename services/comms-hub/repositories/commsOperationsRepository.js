@@ -1947,18 +1947,6 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return rows(result)[0] || null;
   }
 
-  async resetEmailPollStateForReplay({ accountKey, mailbox, at = nowIso() }) {
-    await this.ensureEmailPollState({ accountKey, mailbox, at });
-    const result = await this.d1.query(
-      `UPDATE comms_hub_email_poll_state
-          SET next_attempt_at = ?, attempts = 0, lease_owner = NULL, lease_expires_at = NULL,
-              failure_class = NULL, error = NULL, updated_at = ?
-        WHERE account_key = ? AND mailbox = ? RETURNING *`,
-      [at, at, accountKey, mailbox]
-    );
-    return rows(result)[0] || null;
-  }
-
   async recordWorkerHeartbeat({ category, key = "default", instanceId, enabled, pollIntervalMs, event, errorCode = null, at = nowIso() }) {
     const allowedEvents = new Set(["registered", "attempt", "success", "failure"]);
     if (!allowedEvents.has(event)) throw new CommsHubError(400, "worker_heartbeat_event_invalid", "Worker heartbeat event is invalid.");

@@ -12,9 +12,9 @@ test("email poll worker uses bounded first-run recovery instead of silently skip
   assert.match(source, /lookbackUids/);
 });
 
-test("email poll worker re-baselines on UIDVALIDITY change or mailbox reset", () => {
-  assert.match(source, /uidvalidity_rebaseline/);
-  assert.match(source, /mailbox_reset_rebaseline/);
+test("email poll worker runs bounded recovery on UIDVALIDITY change or mailbox reset", () => {
+  assert.match(source, /uidvalidity_recovery/);
+  assert.match(source, /mailbox_reset_recovery/);
   assert.match(source, /uidValidityChanged/);
 });
 

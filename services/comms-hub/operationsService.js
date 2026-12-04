@@ -1,3 +1,4 @@
+import { describeOutreachOperatorComposer } from "../outreach/services/operatorReply.js";
 import { CommsHubError } from "./errors.js";
 import { channelFamily, isSocialChannel } from "./domain/channels.js";
 import { stableId } from "./domain/ids.js";
@@ -82,7 +83,8 @@ export class CommsHubOperationsService {
       conversationId,
       requestId: req.id || null,
     });
-    return { conversation, ...workspace, ai };
+    const outreachReply = await describeOutreachOperatorComposer({ context: this.context, conversation });
+    return { conversation, ...workspace, ai, ...(outreachReply ? { outreachReply } : {}) };
   }
 
   async updateStatus({ conversationId, status, snoozedUntil = null, reason = "", expectedVersion = null }, req) {

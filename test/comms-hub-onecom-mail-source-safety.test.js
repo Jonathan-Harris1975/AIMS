@@ -21,9 +21,11 @@ test("one.com cursor uses UIDNEXT so expunged recent mail cannot move the waterm
   assert.match(source, /cursorSource: "uidnext"/);
 });
 
-test("one.com socket reader avoids repeated whole-buffer concatenation and raw message retention", () => {
+test("one.com socket reader avoids whole-buffer copies and only retains raw bytes for one explicitly requested message", () => {
   assert.doesNotMatch(source, /Buffer\.concat\(\[this\.buffer/);
   assert.match(source, /this\.chunks\.push\(value\)/);
   assert.match(source, /return this\.consume\(length\)/);
-  assert.doesNotMatch(source, /messages\.push\(\{ uid, raw,/);
+  assert.match(source, /includeRaw = false/);
+  assert.match(source, /boundedLimit = includeRaw \? 1 :/);
+  assert.match(source, /if \(!includeRaw\) throw error/);
 });

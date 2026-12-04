@@ -11,6 +11,7 @@ import { qualifyVerifiedOrganisations } from "./qualification.js";
 import { discoverEligibleContacts } from "./contactEligibility.js";
 import { createAndReviewPitch } from "./pitchWorkflow.js";
 import { scheduledLondonOccurrence, verifyBook } from "./core.js";
+import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
 
 const EXTRACTION_CONFIG_VERSION = "book-feature-pdf-v1";
 const MAX_PDF_BYTES = 30 * 1024 * 1024;
@@ -81,11 +82,14 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
   qualifyOrganizations = qualifyVerifiedOrganisations,
   discoverContacts = discoverEligibleContacts,
   draftAndReview = createAndReviewPitch,
-  heartbeatIntervalMs = 5 * 60_000 } = {}) {
+  heartbeatIntervalMs = 5 * 60_000, singleInboxVersion = null } = {}) {
   const occurrence = scheduledLondonOccurrence(now);
   if (!occurrence) return { ok: false, status: "blocked", reason: "Outside Tuesday/Thursday 09:00–11:00 Europe/London assessment window." };
   if (!repository) throw new Error("Durable Book Feature repository is required.");
   const mode = await repository.mode();
+  if (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion)) {
+    return { ok: true, skipped: true, reason: "controlled_approval_changed", dispatched: 0 };
+  }
   if (!["assessment", "controlled_test"].includes(mode.effective)) {
     return { ok: false, status: "suspended", mode: mode.effective, reason: "Configured mode forbids scheduled assessment." };
   }
@@ -168,7 +172,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
           try {
             await assertLease();
             const queued = await repository.queueControlledTest({ opportunityId, recipient: mode.testRecipients[0],
-              runKey: occurrence.id,
+              runKey: occurrence.id, expectedConfigurationVersion: singleInboxVersion,
               idempotencyKey: `${occurrence.id}:${opportunityId}:v${pitch.version}` });
             queueResults.push({ candidateId, status: "queued", duplicate: queued.duplicate, outboxId: queued.outbox?.id || null });
           } catch (error) {
