@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { booleanValue } from "../../comms-hub/config.js";
 import { roleAllows } from "../../comms-hub/domain/rbac.js";
 import { stableId } from "../../comms-hub/domain/ids.js";
@@ -117,7 +118,9 @@ async function prepareOutreachReplyAdmission({ context, conversation, actor, act
       if (!canSend(mode) || mode.version !== currentMode.version ||
           (await admissible(await context.repository.getConversation(conversation.id)))?.recipient !== admitted.recipient) return false;
       await context.operationsRepository.recordAuditEvent({
-        id: stableId("audit", "outreach-thread-reply", conversation.id, messageId),
+        // Audit rows record each permitted attempt. Delivery deduplication
+        // remains keyed to the original inbound turn, not this audit ID.
+        id: randomUUID(),
         actor, actorRole, action,
         objectType: "message", objectId: messageId, conversationId: conversation.id, occurredAt: now().toISOString(),
         outcome: "success", details: { configurationVersion: mode.version, stage: "authorization_checked_not_delivered" },

@@ -3,6 +3,7 @@ import { putPrivateJson } from "../../shared/utils/r2-client.js";
 
 const MAX_EVENT_AGE_MS = 5 * 60_000;
 const OPT_OUT = /\b(?:please unsubscribe|unsubscribe me|(?:want|like) to unsubscribe|remove (?:me|us) from|do not contact|don't contact|stop emailing|opt (?:me|us) out|no (?:further|more) emails)\b/i;
+const SHORT_OPT_OUT = /^(?:please\s+)?(?:unsubscribe(?: me)?|(?:kindly\s+)?remove (?:me|us)|(?:i|we) (?:would like|want) to opt out|(?:i|we)'d like to opt out|(?:could|can|would) you (?:please )?(?:unsubscribe|remove) (?:me|us))[.!?\s]*$/i;
 const BOUNCE = /\b(?:delivery failed|undeliverable|mailbox unavailable|recipient rejected)\b/i;
 const AWAY = /\b(?:out of (?:the )?office|automatic reply|on (?:annual leave|vacation))\b/i;
 const DECLINE = /\b(?:not interested|no thanks|we decline|not a fit|do not accept|don't accept)\b/i;
@@ -37,7 +38,7 @@ export function describeOutreachInboundTurn(text) {
   const any = (pattern, except) => clauses.some((clause) => pattern.test(clause) && !(except?.test(clause)));
   const disposition = (category, noReplyNeeded = false) => ({ category, noReplyNeeded });
   if (any(OPT_OUT, /\b(?:no need to|do not unsubscribe|don't unsubscribe|not asking you to)\b/i)) return disposition("opt_out", true);
-  if (/^unsubscribe[.!\s]*$/i.test(value)) return disposition("opt_out", true);
+  if (clauses.some((clause) => SHORT_OPT_OUT.test(clause.trim()))) return disposition("opt_out", true);
   if (any(BOUNCE)) return disposition("bounce", true);
   if (any(AWAY, NEGATION)) return disposition("out_of_office", true);
   if (any(DECLINE, /\b(?:not saying|didn't say|not that we are)\b/i)) return disposition("decline", true);

@@ -20,6 +20,7 @@ function fixture({ mode = "pilot", workflow = "outreach_book_feature", bodyText 
     repository: { getConversation: async () => conversation },
     operationsRepository: { recordAuditEvent: async (event) => {
       assert.ok(["success", "denied", "failed"].includes(event.outcome), "audit row must match the production schema");
+      assert.ok(!audits.some((row) => row.id === event.id), "audit primary key must be unique");
       audits.push(event);
       if (flags.suppressDuringAudit) flags.suppressed = true;
     } },
@@ -56,6 +57,13 @@ test("Outreach current-turn disposition handles negation, planned publication, a
     ["We're interested. Could you send details?", "question"],
     ["We're interested, but could you revise the title?", "revision"],
     ["We are interested, but please unsubscribe me.", "opt_out"],
+    ["Please remove me.", "opt_out"],
+    ["I would like to opt out.", "opt_out"],
+    ["Unsubscribe, thanks.", "opt_out"],
+    ["Could you please remove me?", "opt_out"],
+    ["No need to remove me.", "uncertain"],
+    ["Please do not unsubscribe me.", "uncertain"],
+    ["How do I opt out?", "question"],
     ["No placement fee applies. Could you send the synopsis?", "question"],
     ["We do not accept paid placements.", "decline"],
     ["There is no publishing fee.", "uncertain"],
@@ -142,4 +150,29 @@ test("a suppression arriving during the audit write still blocks handoff", async
     env, now, checkAssessment });
   flags.suppressDuringAudit = true;
   assert.equal(await admission.beforeProviderHandoff(), false);
+});
+
+test("a definite pre-delivery failure permits a fresh audit on a safe retry of the same turn", async () => {
+  const { context, audits, transport, checkAssessment } = fixture();
+  const originalSend = context.emailService.send;
+  let first = true;
+  let firstKey;
+  context.emailService.send = async (message) => {
+    if (!first) {
+      assert.equal(message.idempotencyKey, firstKey);
+      return originalSend(message);
+    }
+    first = false;
+    firstKey = message.idempotencyKey;
+    assert.equal(await message.beforeProviderHandoff(), true);
+    throw new Error("SMTP connection refused before delivery");
+  };
+  const options = { context, conversationId: "conv", messageId: "inbound", eventId: "<reply-event>", env, now, checkAssessment };
+  await assert.rejects(processAutomaticBookFeatureTurn(options), /SMTP connection refused/);
+  assert.equal(transport.length, 0);
+  assert.equal((await processAutomaticBookFeatureTurn(options)).accepted, true);
+  assert.equal(transport.length, 1);
+  assert.equal(audits.length, 2);
+  assert.notEqual(audits[0].id, audits[1].id);
+  assert.ok(audits.every(({ objectId, conversationId }) => objectId === "inbound" && conversationId === "conv"));
 });
