@@ -1,5 +1,6 @@
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { randomBytes } from "node:crypto";
+import { CONTENT_AM_RECOVERY_TIMES } from "../../ops/contentRecoverySchedule.js";
 import {
   beginJob,
   completeJob,
@@ -1661,8 +1662,9 @@ export function isRetryablePendingRenderFailure(job = {}, now = new Date()) {
     : job.type === "blotato-weekend-spotlight-publish" ? "sunday" : null;
   const plan = weekendDay && job.scheduleSlot === "pm" && code === "blotato-poll-duration-exceeded"
     ? fridayWeekendBlotatoPlan(weekendDay, "pm", now) : null;
+  const [hour, minute] = CONTENT_AM_RECOVERY_TIMES[1].split(":").map(Number);
   const secondBackstopOpen = plan && plan.scheduleDate === job.scheduleDate
-    && now.getTime() >= Date.parse(londonLocalToUtcIso({ ...londonDateParts(now), hour: 17, minute: 45 }));
+    && now.getTime() >= Date.parse(londonLocalToUtcIso({ ...londonDateParts(now), hour, minute }));
   const maxAttempts = positiveIntEnv("BLOTATO_RENDER_RECONCILE_ATTEMPTS", secondBackstopOpen ? 5 : 4, 8);
   return Math.max(1, Number(job.attempt || 1)) < maxAttempts;
 }

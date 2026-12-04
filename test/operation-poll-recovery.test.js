@@ -90,18 +90,20 @@ test("the live status route exposes interruption and leaves the receipt availabl
 
 
 test("a settled failure advertises a deployment recovery only when the durable claim permits it", () => {
+  // Isolate the revision allowance before the first scheduled recovery opens.
+  const preBackstop = { ...options, nowMs: Date.parse("2026-10-30T06:20:00Z") };
   const receipt = { ...interrupted(), status: "completed-with-failures", terminal: true,
-    finishedAt: "2026-10-30T11:00:00Z" };
-  const available = operationWindowPollStatus(receipt, { ...options, recoveryRevision: NEWSLETTER_RECOVERY_REVISION });
+    finishedAt: "2026-10-30T05:00:00Z" };
+  const available = operationWindowPollStatus(receipt, { ...preBackstop, recoveryRevision: NEWSLETTER_RECOVERY_REVISION });
   assert.equal(available.status, "completed-with-failures");
   assert.equal(available.recoveryAvailable, true);
   assert.equal(available.retryable, true);
   assert.equal(operationWindowPollStatus({ ...receipt, recoveryRevision: NEWSLETTER_RECOVERY_REVISION },
-    { ...options, recoveryRevision: NEWSLETTER_RECOVERY_REVISION }).recoveryAvailable, undefined);
-  assert.equal(operationWindowPollStatus(receipt, { ...options, allowRecovery: false,
+    { ...preBackstop, recoveryRevision: NEWSLETTER_RECOVERY_REVISION }).recoveryAvailable, undefined);
+  assert.equal(operationWindowPollStatus(receipt, { ...preBackstop, allowRecovery: false,
     recoveryRevision: NEWSLETTER_RECOVERY_REVISION }).recoveryAvailable, undefined);
-  assert.equal(operationWindowPollStatus({ ...receipt, finishedAt: "2026-10-30T11:57:45Z" },
-    { ...options, recoveryRevision: NEWSLETTER_RECOVERY_REVISION }).recoveryAvailable, undefined);
+  assert.equal(operationWindowPollStatus({ ...receipt, finishedAt: "2026-10-30T06:19:45Z" },
+    { ...preBackstop, recoveryRevision: NEWSLETTER_RECOVERY_REVISION }).recoveryAvailable, undefined);
 });
 
 test("an incomplete or ambiguous skip cannot count as finished content", () => {
@@ -195,11 +197,11 @@ test("RSS terminal phase-three evidence unblocks downstream content and pending 
   } } } }), false);
 });
 
-test("late content recovery slots each reserve exactly one bounded extra attempt", () => {
+test("early content recovery slots each reserve exactly one bounded extra attempt", () => {
   const id = "2026-11-13:friday-am";
   const failed = { id, window: "friday-am", status: "completed-with-failures",
     attempt: 3, recoveryRevision: NEWSLETTER_RECOVERY_REVISION,
-    finishedAt: "2026-11-13T10:55:00Z",
+    finishedAt: "2026-11-13T05:55:00Z",
     results: [{ name: "newsletter-generate", ok: false, retryable: true }] };
   const check = (receipt, time) => evaluateOperationWindowClaim(receipt, {
     nowMs: Date.parse(`2026-11-13T${time}:00Z`),
@@ -207,29 +209,29 @@ test("late content recovery slots each reserve exactly one bounded extra attempt
     recoveryRevision: NEWSLETTER_RECOVERY_REVISION,
   });
 
-  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-13T15:44:00Z")), 0);
-  assert.equal(check(failed, "15:44").claimable, false);
-  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-13T15:45:00Z")), 1);
-  assert.deepEqual({ allowed: check(failed, "15:45").claimable,
-    attempt: check(failed, "15:45").attempt }, { allowed: true, attempt: 4 });
-  const fourthAttempt = { ...failed, attempt: 4, finishedAt: "2026-11-13T15:55:00Z" };
-  assert.equal(check(fourthAttempt, "16:30").claimable, false);
-  assert.equal(check(fourthAttempt, "17:44").claimable, false);
-  assert.equal(sameDayBackstopAllowance(fourthAttempt, Date.parse("2026-11-13T17:45:00Z")), 2);
-  assert.equal(check(fourthAttempt, "17:45").attempt, 5);
+  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-13T06:29:00Z")), 0);
+  assert.equal(check(failed, "06:29").claimable, false);
+  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-13T06:30:00Z")), 1);
+  assert.deepEqual({ allowed: check(failed, "06:30").claimable,
+    attempt: check(failed, "06:30").attempt }, { allowed: true, attempt: 4 });
+  const fourthAttempt = { ...failed, attempt: 4, finishedAt: "2026-11-13T06:40:00Z" };
+  assert.equal(check(fourthAttempt, "07:30").claimable, false);
+  assert.equal(check(fourthAttempt, "08:24").claimable, false);
+  assert.equal(sameDayBackstopAllowance(fourthAttempt, Date.parse("2026-11-13T08:25:00Z")), 2);
+  assert.equal(check(fourthAttempt, "08:25").attempt, 5);
   const fifthAttempt = { ...failed, attempt: 5, finishedAt: "2026-11-13T21:30:00Z" };
   assert.equal(check(fifthAttempt, "22:00").claimable, false);
-  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-14T15:45:00Z")), 0);
+  assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-14T06:30:00Z")), 0);
 
   const podcast = { ...failed, id: "2026-11-13:friday-pm", window: "friday-pm" };
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T16:59:00Z")), 0);
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T17:00:00Z")), 1);
-  assert.equal(check(podcast, "17:00").attempt, 4);
-  assert.equal(check({ ...podcast, attempt: 4, finishedAt: "2026-11-13T17:10:00Z" }, "18:00").attempt, 5);
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T18:00:00Z")), 2);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T10:29:00Z")), 0);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T10:30:00Z")), 1);
+  assert.equal(check(podcast, "10:30").attempt, 4);
+  assert.equal(check({ ...podcast, attempt: 4, finishedAt: "2026-11-13T10:40:00Z" }, "13:00").attempt, 5);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T13:00:00Z")), 2);
   const monday = { ...failed, id: "2026-07-06:monday-am", window: "monday-am" };
-  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T16:59:00Z")), 1);
-  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T17:00:00Z")), 2);
+  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T07:24:00Z")), 1);
+  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T07:25:00Z")), 2);
   assert.equal(sameDayBackstopAllowance({ ...failed, window: "unrecognised" },
     Date.parse("2026-11-13T22:00:00Z")), 0);
   assert.equal(sameDayBackstopAllowance({ ...failed, id: "2026-11-12:thursday-am" },
