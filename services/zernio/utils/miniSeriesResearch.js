@@ -9,7 +9,7 @@ const EVERGREEN_TOPICS = [
 ];
 
 function cleanText(value, limit) {
-  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+  return (typeof value === "string" ? value : "").replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
 function safeEvidenceUrl(value) {
@@ -30,12 +30,17 @@ function publisherKey(url) {
   const labels = url.hostname.split(".");
   // Conservative common second-level registries; subdomains never count as
   // independent evidence. The research panel must also reject syndication.
-  const suffixLength = /^(?:co|org|gov|ac|com|net|edu)\.[a-z]{2}$/i.test(labels.slice(-2).join(".")) ? 2 : 1;
+  const suffixLength = /^(?:co|org|gov|ac|com|net|edu|ne|or|go|mil|nom|asn|id|sch|gen|firm|ind|res|gob|gouv|asso|nic|med|school)\.[a-z]{2}$/i.test(labels.slice(-2).join(".")) ? 2 : 1;
   return labels.slice(-(suffixLength + 1)).join(".");
 }
 
 export function independentMiniSeriesPublishers(sources) {
-  return new Set(sources.map((source) => safeEvidenceUrl(source.link)).filter(Boolean).map(publisherKey)).size;
+  return new Set((Array.isArray(sources) ? sources : []).map((source) => safeEvidenceUrl(source?.link)).filter(Boolean).map(publisherKey)).size;
+}
+
+// Only built-in public topics can leave AIMS; explicit and private briefs stay local.
+export function shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired } = {}) {
+  return !suppliedSources && !effectiveTopicSeed && !topicRequired;
 }
 
 export function miniSeriesResearchCandidates(rssItems, weekStartDate) {
@@ -66,19 +71,22 @@ export async function loadMiniSeriesWebEvidence(candidate, {
   } catch {
     return { status: "failed", sourceItems: [] };
   }
+  if (!Array.isArray(results)) return { status: "failed", sourceItems: [] };
+  const isRecord = (row) => row !== null && typeof row === "object" && !Array.isArray(row);
   const seen = new Set();
   const sourceItems = [];
-  for (const item of [...results.map((row) => ({
+  for (const item of [...results.filter(isRecord).map((row) => ({
     title: row.title, summary: row.snippet, link: row.url, pubDate: row.published, provenance: "web",
-  })), ...rssItems.map((row) => ({ ...row, provenance: "rss" }))]) {
-    const url = safeEvidenceUrl(item.link);
+  })), ...(Array.isArray(rssItems) ? rssItems : []).filter(isRecord).map((row) => ({ ...row, provenance: "rss" }))]) {
+    const url = typeof item.link === "string" ? safeEvidenceUrl(item.link) : null;
     const title = cleanText(item.title, 300);
     const summary = cleanText(item.summary, 1000);
     if (!url || !title || !summary || seen.has(url.href)) continue;
     seen.add(url.href);
+    const parsedDate = typeof item.pubDate === "number" ? item.pubDate : typeof item.pubDate === "string" ? Date.parse(item.pubDate) : NaN;
     sourceItems.push({
       title, summary, link: url.href, provenance: item.provenance,
-      pubDate: (typeof item.pubDate === "number" ? item.pubDate : Date.parse(item.pubDate || "")) || null,
+      pubDate: Number.isFinite(parsedDate) && Math.abs(parsedDate) <= 8.64e15 ? parsedDate : null,
     });
     if (sourceItems.length >= 12) break;
   }
