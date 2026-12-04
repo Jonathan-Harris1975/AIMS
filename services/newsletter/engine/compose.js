@@ -102,7 +102,8 @@ function brandGuardrails(profile) {
     "Strip RSS subscription prompts, promotional boilerplate and unrelated navigation. " +
       "Never repeat a numerical claim when the model name, units or parameter accounting contradict it; qualify or omit unresolved figures.",
     "For extraordinary scientific claims, distinguish a reported claim from independently established results; require original article evidence for precise figures and attribute claims explicitly.",
-    "Prefer distinct developments and diverse publishers; select the strongest remaining radar items to meet the required coverage. Give concrete actions and measurable checks instead of generic advice.",
+    "Prefer distinct developments and diverse publishers; select the strongest remaining radar items to meet the required coverage. " +
+      "Give concrete actions and measurable checks instead of generic advice.",
     "Never use: game-changing, revolutionary, groundbreaking, cutting-edge, delve, paradigm shift, unlock the power of.",
     "No emoji, clickbait, breathless hype or exclamation-mark stacking.",
   ].join("\n");
