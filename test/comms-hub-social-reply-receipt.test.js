@@ -85,7 +85,7 @@ for (const [platform, type] of [["facebook", "dm"], ["instagram", "dm"], ["faceb
     assert.equal((await reply()).duplicate, true);
     assert.equal(calls.length, 1);
     if (type === "dm") {
-      await context.repository.persistZernioEvent(event({ platform, type, outbound: true, status: "message.delivered" }));
+      await context.repository.persistZernioEvent(event({ platform, type, outbound: true, status: "message.delivered", mislabeled: true }));
       assert.equal(JSON.parse((await outbound())[0].metadata_json).deliveryStatus, "delivered");
     }
   });

@@ -346,7 +346,7 @@ export class CommsHubRepository {
   }
 
   async persistZernioEvent(event) {
-    if (event.direction === "inbound" && event.messageId && event.providerMessageId) {
+    if (["message", "comment"].includes(event.kind) && event.direction === "inbound" && event.messageId && event.providerMessageId) {
       const known = await this.d1.query(
         `SELECT id FROM comms_hub_messages WHERE id = ? AND provider_message_id = ?
           AND direction = 'outbound' AND json_extract(metadata_json, '$.verifiedProviderReceipt') = 1`,
