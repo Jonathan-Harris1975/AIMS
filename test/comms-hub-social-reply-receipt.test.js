@@ -124,6 +124,10 @@ test("an inbound-looking known outbound echo cannot reopen its archived conversa
   assert.equal(scheduled, 0);
   assert.equal((await context.operationsRepository.getConversationOperations(initial.conversationId)).operational_status, "archived");
   assert.equal((await outbound())[0].body_text, content);
+  const status = makeEnvelope({ platform: "instagram", type: "dm", outbound: true, status: "message.delivered", mislabeled: true });
+  await processZernioWebhook({ envelope: status, correlationId: "status-fixture", context });
+  assert.equal((await context.operationsRepository.getConversationOperations(initial.conversationId)).operational_status, "archived");
+  assert.equal(JSON.parse((await outbound())[0].metadata_json).deliveryStatus, "delivered");
 });
 
 test("the exact receipt corrects a same-thread echo that arrived first", async () => {

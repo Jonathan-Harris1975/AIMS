@@ -552,7 +552,7 @@ export class CommsHubRepository {
     const duplicate = !rows(results.at(-1)).length;
     const savedDirection = hasTranscriptMessage ? rows(results[transcriptResultIndex])[0]?.direction : null;
     if (event.direction === "inbound" && savedDirection === "outbound") return { duplicate: true, outboundEcho: true };
-    if (!duplicate && event.direction === "inbound" && event.conversationId) {
+    if (!duplicate && ["message", "comment"].includes(event.kind) && event.direction === "inbound" && event.conversationId) {
       await this.d1.query(
         `UPDATE comms_hub_conversation_operations
             SET operational_status = 'open', snoozed_until = NULL, resolved_at = NULL,

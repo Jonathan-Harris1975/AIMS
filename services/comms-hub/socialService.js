@@ -190,7 +190,7 @@ function kickSocialDmHumanContact(event, context) {
 }
 
 async function scheduleSocialDmHumanContact(event, context) {
-  if (!event || event.threadType !== 'dm' || event.direction !== 'inbound' || !event.conversationId || !event.messageId) return null;
+  if (!event || event.kind !== 'message' || event.threadType !== 'dm' || event.direction !== 'inbound' || !event.conversationId || !event.messageId) return null;
   if (!humanContactRequested(event.bodyText)) return null;
   if (!context.operationsRepository?.scheduleDelayedAction) {
     kickSocialDmHumanContact(event, context);
@@ -229,7 +229,7 @@ async function scheduleSocialDmHumanContact(event, context) {
 
 
 async function scheduleSocialConversationAutomation(event, context) {
-  if (!event || event.direction !== 'inbound' || !event.bodyText || !event.conversationId) return false;
+  if (!event || !['message', 'comment'].includes(event.kind) || event.direction !== 'inbound' || !event.bodyText || !event.conversationId) return false;
   if (event.threadType === 'dm' && humanContactRequested(event.bodyText)) return false;
   if (Array.isArray(event.attachments) && event.attachments.length) {
     await context.notificationService?.create?.({
