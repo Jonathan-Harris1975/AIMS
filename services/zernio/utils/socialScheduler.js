@@ -1347,20 +1347,20 @@ function miniSeriesPublishSlots(weekStartDate, count) {
 
 export function normalisePodcastPromoOutput(raw, episode) {
   const parsed = parseJsonObject(raw, "Thursday podcast promotion");
-  const generatedContent = stripHashtags(parsed.content || "");
-  const episodeTitle = compactText(episode.title || "Turing's Torch published episode");
+  const episodeTitle = compactText(episode.title || "");
+  if (!episodeTitle) throw Object.assign(new Error("Verified podcast episode title is missing."), { statusCode: 422 });
+  const description = stripHashtags(episode.description || "");
+  const opening = episode.mode === "preview" ? "Coming Friday on Turing's Torch: AI Weekly" : "Available on Turing's Torch: AI Weekly";
+  // Publish only verified episode metadata; generated prose can advertise another episode.
+  // Retain the model's artwork direction, subject to the existing artwork gate.
   return {
-    // The episode identity is source metadata, not a creative field. Bind it
-    // deterministically so a model cannot shorten or invent the advertised
-    // title and cause an otherwise sound Thursday promotion to be discarded.
     title: episodeTitle.slice(0, 80),
-    topic: compactText(parsed.topic || episode.title || "Turing's Torch").slice(0, 120),
-    content: normaliseSimple(generatedContent).includes(normaliseSimple(episodeTitle))
-      ? generatedContent
-      : `${episodeTitle}. ${generatedContent}`.trim(),
+    topic: episodeTitle.slice(0, 120),
+    content: [`${opening}: ${episodeTitle}.`, description].filter(Boolean).join("\n\n"),
     imagePrompt: compactText(parsed.imagePrompt || ""),
   };
 }
+
 
 function normaliseEbookOutput(raw, featuredBook, dayKey) {
   const parsed = parseJsonObject(raw, `${dayKey} ebook post`);
