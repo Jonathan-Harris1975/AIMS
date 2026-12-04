@@ -9,6 +9,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
    buildAccountVariant } from "./prompts.js";
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates } from "./miniSeriesResearch.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -2214,6 +2215,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   let topicRequired = false;
   let briefDispositionAttempted = false;
   let externalMiniSeriesPublications = [];
+  const researchAttempts = [];
 
   let seriesClaim = null;
   if (!dryRun && apiKey) {
@@ -2229,12 +2231,18 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
       : await claimScheduleSlot(claimInput);
     if (seriesClaim.duplicatePrevented) {
       info("zernio.mini_series.duplicate_prevented", { weekStartDate, slotKey: seriesClaim.key, reason: seriesClaim.reason });
+      const previous = seriesClaim.existing?.result;
+      const scheduledCount = Number(previous?.scheduledCount || 0);
+      const confirmed = previous?.ok === true && !previous?.skipped && scheduledCount >= MINI_SERIES_CONFIG.minPosts;
       return {
-        ok: true,
+        ok: confirmed,
+        confirmed,
+        scheduledCount,
+        outcome: confirmed ? "scheduled" : previous?.outcome || "unconfirmed",
         lane: "weekly-mini-series",
-        skipped: true,
+        skipped: !confirmed,
         duplicatePrevented: true,
-        reason: seriesClaim.reason,
+        reason: previous?.reason || seriesClaim.reason,
         weekStartDate,
         posts: [],
         warnings: [duplicateSlotWarning(seriesClaim.reason)],
@@ -2243,13 +2251,16 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   }
 
   const finishMiniSeries = async (result) => {
-    if (seriesClaim?.claimed) {
+    if (seriesClaim?.claimed && result?.outcome === "search-unavailable") {
+      await releaseScheduleSlot(seriesClaim);
+    } else if (seriesClaim?.claimed) {
       await completeScheduleSlot(seriesClaim, {
         lane: "weekly-mini-series",
         weekStartDate,
         ok: result?.ok !== false,
         skipped: Boolean(result?.skipped),
         reason: result?.reason || null,
+        outcome: result?.outcome || null,
         scheduledCount: Number(result?.scheduledCount || 0),
       });
     }
@@ -2303,6 +2314,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
 
     return {
       ...result,
+      researchAttempts,
       partialFailure: Boolean(result?.partialFailure || briefHandoff?.reconciliationRequired),
       editorialBriefIds: editorialBriefIds(editorialBriefEntries),
       editorialBriefFingerprint: editorialBriefFingerprint(editorialBriefEntries),
@@ -2312,7 +2324,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
 
   try {
   const configuredBriefLimit = Number(process.env.COMMS_HUB_CONTENT_AUTOMATION_ZERNIO_MINI_SERIES_BRIEF_LIMIT || 1);
-  editorialBriefEntries = await claimPendingEditorialBriefs("zernio_mini_series", {
+  editorialBriefEntries = dryRun ? [] : await claimPendingEditorialBriefs("zernio_mini_series", {
     limit: Math.min(1, Math.max(1, Number.isFinite(configuredBriefLimit) ? Math.floor(configuredBriefLimit) : 1)),
     consumerId: sessionId,
   });
@@ -2321,97 +2333,95 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   effectiveTopicSeed = topicRequired
     ? editorialBriefTopicSeed(editorialBriefEntries)
     : effectiveTopicSeed;
-  const loaded = Array.isArray(options.sourceItems) && options.sourceItems.length
-    ? { ok: true, items: options.sourceItems, warning: null }
+  const suppliedSources = Array.isArray(options.sourceItems) && options.sourceItems.length > 0;
+  const loaded = suppliedSources ? { items: options.sourceItems, warning: null }
     : await loadRecentRssContext({
         days: MINI_SERIES_CONFIG.researchLookbackDays,
         maxItems: MINI_SERIES_CONFIG.researchMaxItems,
       });
-
-  const sourceItems = (loaded.items || []).map((item) => ({
+  const rssItems = (loaded.items || []).map((item) => ({
     title: compactText(item.title || ""),
     summary: compactText(item.summary || ""),
     link: String(item.link || "").trim(),
     pubDate: typeof item.pubDate === "number" ? item.pubDate : (Date.parse(item.pubDate || "") || null),
   })).filter((item) => item.title && item.summary && item.link);
 
-  if (sourceItems.length < 2) {
-    info("zernio.mini_series.skipped", { weekStartDate, reason: "insufficient-source-evidence", sourceCount: sourceItems.length });
+  // Explicit input and private briefs keep their existing evidence path. Only
+  // a title from the built-in RSS feed or a curated public topic may go to search.
+  const useWebSearch = !suppliedSources && !effectiveTopicSeed && !topicRequired;
+  const candidates = useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
+  let research = null;
+  let researchSources = [];
+  let researchApproved = false;
+  const stopResearch = (reason, outcome = "no-suitable-topic") => {
+    info("zernio.mini_series.research_stopped", { weekStartDate, reason, outcome, attempts: researchAttempts });
     return finishMiniSeries({
-      ok: true,
-      lane: "weekly-mini-series",
-      skipped: true,
-      reason: "insufficient-source-evidence",
-      sourceCount: sourceItems.length,
-      warnings: [loaded.warning].filter(Boolean),
-      posts: [],
-    });
-  }
-
-  const research = await requestStructuredZernioJson({
-    routeName: "zernioMiniSeriesResearch",
-    sessionId: `${sessionId}-RESEARCH`,
-    prompt: buildMiniSeriesResearchPrompt({
-      weekStartDate,
-      sourceItems,
-      topicSeed: effectiveTopicSeed,
-      topicRequired,
-      editorialContext,
-    }),
-    label: "mini-series research panel",
-    normalise: normaliseMiniSeriesResearch,
-    maxTokens: ZERNIO_MINI_SERIES_RESEARCH_MAX_TOKENS,
-    temperature: 0.18,
-  });
-
-  research.sourceUrls = validMiniSeriesSourceUrls(research.sourceUrls, sourceItems);
-  const researchSources = selectSourcesByUrls(research.sourceUrls, sourceItems);
-  const researchFidelity = miniSeriesFidelity({
-    generated: `${research.topic || ""} ${research.rationale || ""}`,
-    sources: researchSources,
-    requiredTopic: effectiveTopicSeed || research.topic || "",
-    minScore: 64,
-  });
-  const requestedTopicSourceFidelity = topicRequired
-    ? miniSeriesFidelity({
-        generated: researchSources.map((source) => `${source.title || ""} ${source.summary || ""}`).join(" "),
-        sources: researchSources,
-        requiredTopic: effectiveTopicSeed,
-        minScore: 58,
-      })
-    : null;
-  research.topicFidelity = researchFidelity;
-  research.requestedTopicSourceFidelity = requestedTopicSourceFidelity;
-  const researchApproved =
-    research.decision === "create" &&
-    research.suitabilityScore >= minimumScore &&
-    research.authorityScore >= 70 &&
-    research.audienceValueScore >= 70 &&
-    research.sourceUrls.length >= 2 &&
-    researchFidelity.ok &&
-    (!requestedTopicSourceFidelity || requestedTopicSourceFidelity.ok);
-
-  if (!researchApproved) {
-    const reason = research.decision === "skip" ? "research-panel-skip" : "research-threshold-not-met";
-    info("zernio.mini_series.skipped", {
-      weekStartDate,
-      reason,
-      topic: research.topic || null,
-      suitabilityScore: research.suitabilityScore,
-      authorityScore: research.authorityScore,
-      audienceValueScore: research.audienceValueScore,
-      sourceCount: research.sourceUrls.length,
-    });
-    return finishMiniSeries({
-      ok: true,
-      lane: "weekly-mini-series",
-      skipped: true,
-      reason,
-      research,
-      posts: [],
+      ok: false, confirmed: false, outcome, lane: "weekly-mini-series", skipped: outcome === "no-suitable-topic",
+      reason, research, scheduledCount: 0, posts: [],
       warnings: [loaded.warning].filter(Boolean),
     });
+  };
+
+  for (const candidate of candidates) {
+    const evidence = useWebSearch ? await loadMiniSeriesWebEvidence(candidate, {
+      rssItems: candidate.kind === "topical" ? rssItems : [],
+    }) : { status: "not-requested", sourceItems: rssItems };
+    const { sourceItems } = evidence;
+    const attempt = { kind: candidate.kind, searchStatus: evidence.status, sourceCount: sourceItems.length };
+    researchAttempts.push(attempt);
+    if (evidence.status === "not-configured" || evidence.status === "failed") {
+      return stopResearch(evidence.status === "failed" ? "mini-series-web-search-failed" : "mini-series-web-search-not-configured", "search-unavailable");
+    }
+    if (sourceItems.length < 2 || (useWebSearch && (
+      evidence.status !== "available" || independentMiniSeriesPublishers(sourceItems) < 2
+    ))) {
+      attempt.reason = "insufficient-source-evidence";
+      continue;
+    }
+
+    research = await requestStructuredZernioJson({
+      routeName: "zernioMiniSeriesResearch",
+      sessionId: `${sessionId}-RESEARCH-${researchAttempts.length}`,
+      prompt: buildMiniSeriesResearchPrompt({
+        weekStartDate, sourceItems, topicSeed: candidate.topic, topicRequired, editorialContext, useWebSearch,
+      }),
+      label: "mini-series research panel",
+      normalise: normaliseMiniSeriesResearch,
+      maxTokens: ZERNIO_MINI_SERIES_RESEARCH_MAX_TOKENS,
+      temperature: 0.18,
+    });
+    research.sourceUrls = validMiniSeriesSourceUrls(research.sourceUrls, sourceItems);
+    researchSources = selectSourcesByUrls(research.sourceUrls, sourceItems);
+    const researchFidelity = miniSeriesFidelity({
+      generated: `${research.topic || ""} ${research.rationale || ""}`,
+      sources: researchSources,
+      requiredTopic: effectiveTopicSeed || research.topic || "",
+      minScore: 64,
+    });
+    const requestedTopicSourceFidelity = topicRequired
+      ? miniSeriesFidelity({
+          generated: researchSources.map((source) => `${source.title || ""} ${source.summary || ""}`).join(" "),
+          sources: researchSources, requiredTopic: effectiveTopicSeed, minScore: 58,
+        })
+      : null;
+    research.topicFidelity = researchFidelity;
+    research.requestedTopicSourceFidelity = requestedTopicSourceFidelity;
+    const citationsValid = research.sourceUrls.length >= 2 && (!useWebSearch || (
+      researchSources.some((source) => source.provenance === "web") && independentMiniSeriesPublishers(researchSources) >= 2
+    ));
+    researchApproved = research.decision === "create" &&
+      research.suitabilityScore >= minimumScore && research.authorityScore >= 70 && research.audienceValueScore >= 70 &&
+      citationsValid && researchFidelity.ok && (!requestedTopicSourceFidelity || requestedTopicSourceFidelity.ok);
+    Object.assign(attempt, {
+      reason: researchApproved ? "approved" : research.decision === "skip" ? "research-panel-skip" : "research-threshold-not-met",
+      suitabilityScore: research.suitabilityScore, authorityScore: research.authorityScore,
+      audienceValueScore: research.audienceValueScore, citationCount: researchSources.length,
+      citationsValid, topicFidelityOk: researchFidelity.ok,
+    });
+    if (researchApproved) break;
   }
+  if (!researchApproved) return stopResearch(researchAttempts.at(-1)?.reason || "mini-series-no-suitable-topic");
+  info("zernio.mini_series.research_approved", { weekStartDate, attempts: researchAttempts });
 
   let theme = null;
   let themeGate = null;
@@ -2428,19 +2438,13 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
              MINI_SERIES_CONFIG.minPosts)} genuinely distinct parts with exact approved source URLs and at least one topic-specific hashtag.`,
         ].join(" ")
       : "";
+    const prompt = buildMiniSeriesThemePrompt({
+      weekStartDate, research, sourceItems: researchSources, requiredTopic: effectiveTopicSeed, editorialContext,
+    });
     theme = await requestStructuredZernioJson({
       routeName: "zernioMiniSeriesTheme",
       sessionId: `${sessionId}-THEME-${themeAttempt}`,
-      prompt: [
-        buildMiniSeriesThemePrompt({
-          weekStartDate,
-          research,
-          sourceItems: researchSources,
-          requiredTopic: effectiveTopicSeed,
-          editorialContext,
-        }),
-        repairInstruction,
-      ].filter(Boolean).join("\n\n"),
+      prompt: { ...prompt, user: [prompt.user, repairInstruction].filter(Boolean).join("\n\n") },
       label: `mini-series articles theme panel attempt ${themeAttempt}`,
       normalise: (raw) => normaliseMiniSeriesTheme(raw, research),
       maxTokens: ZERNIO_MINI_SERIES_THEME_MAX_TOKENS,
@@ -2501,23 +2505,21 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
 
   const buildPreparedMiniSeriesPart = async ({ index, postPlan, distinctnessAttempt = 0, contrastInstruction = "" }) => {
     const slot = slots[index];
+    const prompt = buildMiniSeriesPostPrompt({
+      weekStartDate,
+      series: theme,
+      postPlan,
+      index,
+      total: theme.posts.length,
+      sourceItems: researchSources,
+      requiredTopic: effectiveTopicSeed,
+    });
     const generated = await requestStructuredZernioJson({
       routeName: "zernioMiniSeriesPost",
       sessionId: distinctnessAttempt > 0
         ? `${sessionId}-PART-${index + 1}-DISTINCT-${distinctnessAttempt}`
         : `${sessionId}-PART-${index + 1}`,
-      prompt: [
-        buildMiniSeriesPostPrompt({
-          weekStartDate,
-          series: theme,
-          postPlan,
-          index,
-          total: theme.posts.length,
-          sourceItems: researchSources,
-          requiredTopic: effectiveTopicSeed,
-        }),
-        contrastInstruction,
-      ].filter(Boolean).join("\n\n"),
+      prompt: { ...prompt, user: [prompt.user, contrastInstruction].filter(Boolean).join("\n\n") },
       label: distinctnessAttempt > 0
         ? `mini-series part ${index + 1} distinctness repair ${distinctnessAttempt}`
         : `mini-series part ${index + 1}`,
@@ -3024,6 +3026,8 @@ infrastructure grounded in this part's evidence.",
   return finishMiniSeries({
     ok,
     partialFailure: !ok,
+    confirmed: ok && !dryRun,
+    outcome: ok ? (dryRun ? "drafted" : "scheduled") : "scheduling-failed",
     quarantined: !ok,
     reason: ok ? null : rollbackFailedCount ? "mini-series-rollback-failed" : "mini-series-incomplete-rolled-back",
     lane: "weekly-mini-series",
