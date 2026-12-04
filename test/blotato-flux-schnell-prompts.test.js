@@ -102,6 +102,9 @@ test("production prompt and manual template carry the source action, audible hoo
   const prompt = buildNewsShortPrompt({ lane: "news-insight", article });
   assert.match(prompt.system, /3–15 seconds: deliver one immediately useful check/);
   assert.match(prompt.system, /first auto-caption fragment on mute/);
+  assert.match(prompt.system, /specific check and what to look for/);
+  assert.match(prompt.user, /one broad category hashtag with two or more source-specific tags/);
+  assert.match(prompt.user, /No filler hashtags, trend claims, duplicates/);
   assert.match(prompt.system, /never turn a forecast into an observed result/i);
   const pack = {
     lane: "news-insight",

@@ -471,6 +471,8 @@ greeting, title card, fade-in instruction or slow reveal.
 work as the first auto-caption fragment on mute, without a label, a number alone, or a vague imperative. Use the selected hook verbatim at the start of both script and scenes[0].script.
 - 3–15 seconds: deliver one immediately useful check, comparison or decision rule in plain language, accompanied by a distinct visual consequence. Give viewers something to try or \
 notice before they hear a long setup. Show who stands to gain or lose and what changes for them. Do not promise a framework or list unless the short actually delivers it.
+- Make the headline useful to the person affected: show the thing that goes wrong or improves, then name the decision they can make. Turn an abstract KPI into a visible consequence, \
+such as a closed ticket while a refund is still missing, only where supported or explicitly framed as an illustration. Use a specific check and what to look for, not generic advice.
 - Separate observed fact, forecast and editorial advice. Keep attribution, qualifiers and forecast horizon on supported statistics; never turn a forecast into an observed result. Add no \
 numbers, examples presented as fact, or guaranteed outcomes from the quality brief.
 - For muted viewing, pair each short spoken phrase with a visible cause or consequence. Reserve a clean caption area; real captions come from the voiceover, never from the image \
@@ -614,7 +616,8 @@ Output rules:
 - Include a hook, the practical meaning, one clear risk or limitation, one useful action, and a soft CTA.
 - Never use engagement-bait CTA wording, including "follow for more", "please share", "smash the like", "tag a friend", "share this with", or "comment yes".
 - Do not use phrases like "game changer", "AI is changing everything", "you won't believe", "the future is here", or "this changes everything".
-- Hashtags must be relevant to artificial intelligence, business, tools, work, podcast/news, or the article topic.
+- For TikTok, Instagram and YouTube, mix one broad category hashtag with two or more source-specific tags where supported. Choose searchable tags for the affected job, \
+process, topic, verified company or tool. No filler hashtags, trend claims, duplicates, or unrelated reach tags. Do not lift suggested tags from an audit as topical evidence.
 - Instagram must have no more than 5 hashtags.
 - TikTok must have no more than 5 hashtags.
 - Keep post captions platform-specific rather than copy-pasted. Lead each with the concrete viewer stake and the useful check, not a generic headline. Keep source qualifications intact \

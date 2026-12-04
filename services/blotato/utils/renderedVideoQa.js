@@ -266,6 +266,8 @@ visual tension, immediate source relevance and whether it stops a rapid scroll."
 abstract command are weak even if the captions are technically legible. Do not infer actual motion between stills.",
     "3–15 seconds: look for a visually distinct consequence and a useful check, comparison or decision in observed captions and visuals. Record weak early payoff, generic corporate \
 language or mute dependence as actionable defects. Do not credit promises that the sampled render does not support.",
+    "Name the affected person and consequence seen in the clip. A forecast alone is not a practical payoff. A bare instruction such as ‘cut unnecessary checks’ is too vague \
+if the render never identifies what to check or what the check reveals.",
     "Give special weight to source relevance, scene-to-narration fit, visual progression and whether the sequence tells one coherent story.",
     "Penalise repeated static portraits, repeated desk scenes, arbitrary cards/board games/miniatures/toys/puzzles, generic AI imagery, irrelevant lifestyle imagery, weak \
 change between scenes and visuals that could illustrate any article.",

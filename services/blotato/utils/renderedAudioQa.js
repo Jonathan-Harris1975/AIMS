@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { parseStructuredJson, strictJsonResponseFormat } from "../../shared/utils/structuredJson.js";
 
 const execFileAsync = promisify(execFile);
-export const AUDIO_QA_VERSION = 2;
+export const AUDIO_QA_VERSION = 1;
 const schema = {
   type: "object", additionalProperties: false,
   properties: {
