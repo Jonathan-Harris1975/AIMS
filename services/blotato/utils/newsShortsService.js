@@ -963,7 +963,7 @@ export function buildBlotatoVideoInputs(pack = {}) {
       ["Show the concrete process in action", "Show the affected object or consequence", "Show the real verification or decision point"][(index - 1) % 3];
     // Put the source and scene action ahead of style; the provider uses the
     // manual mediaSource, not the AIMS-only storyboard fields.
-    const direction = [topic, concept, phase, cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90)].filter(Boolean).join(". ");
+    const direction = [topic, phase, cleanText(concept.split(/Opening reaction:|Context reaction:|Closing reaction:/i)[0], 140), cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90)].filter(Boolean).join(". ");
     return { ...scene, mediaSource: enforceTextFreeVisualPrompt(direction, 900, index) };
   }) : normalised;
   return {
