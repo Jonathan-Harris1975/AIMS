@@ -10,9 +10,12 @@ const week = "2026-12-07";
 const topic = "Workplace AI output evaluation";
 const urls = ["https://standards.example.org/evaluation", "https://research.example.edu/workplace"];
 const angles = [
-  ["Benchmark design", "Benchmark design samples representative documents before launch. Compare examples of expected answers against actual responses. Record common mistakes and keep the benchmark stable while comparing versions."],
-  ["Human escalation", "Human escalation gives uncertain responses a clear route to a named reviewer. Separate reversible drafts from decisions that affect customers. Capture the reason for each escalation before sharing any response."],
-  ["Error monitoring", "Error monitoring tracks recurring mistakes after launch. Review changes across release versions and collect a short record of what triggered each error. Inspect a small sample of ordinary responses as well."],
+  ["Benchmark design", "Benchmark design samples representative documents before launch. Compare examples of expected answers against actual responses. " +
+    "Record common mistakes and keep the benchmark stable while comparing versions."],
+  ["Human escalation", "Human escalation gives uncertain responses a clear route to a named reviewer. Separate reversible drafts from decisions that affect customers. " +
+    "Capture the reason for each escalation before sharing any response."],
+  ["Error monitoring", "Error monitoring tracks recurring mistakes after launch. Review changes across release versions and collect a short record of what triggered each error. " +
+    "Inspect a small sample of ordinary responses as well."],
 ];
 const sourceTitle = topic + " benchmark design human escalation error monitoring";
 const evidence = urls.map((url) => ({ url, title: sourceTitle, content: angles.map(([, text]) => text).join(" ") }));
