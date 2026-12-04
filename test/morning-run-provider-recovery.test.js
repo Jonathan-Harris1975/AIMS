@@ -274,8 +274,8 @@ test("the second Friday backstop grants a fifth status check only to its exact p
       status: "failed", phase: "video-rendering", attempt: 4, videoId: "original-paid-visual",
       error: { code: "blotato-poll-duration-exceeded", status: 504 },
     };
-    const early = new Date("2026-12-04T17:44:59Z");
-    const late = new Date("2026-12-04T17:45:00Z");
+    const early = new Date("2026-12-04T08:24:59Z");
+    const late = new Date("2026-12-04T08:25:00Z");
     assert.equal(isRetryablePendingRenderFailure({ ...pending, attempt: 3 }, early), true);
     assert.equal(isRetryablePendingRenderFailure(pending, early), false);
     assert.equal(isRetryablePendingRenderFailure(pending, late), true);
@@ -290,7 +290,7 @@ test("the second Friday backstop grants a fifth status check only to its exact p
       { ...pending, videoId: null },
       { ...pending, publicationReferences: [{ submissionOutcome: "ambiguous" }] },
     ]) assert.equal(isRetryablePendingRenderFailure(job, late), false);
-    assert.equal(isRetryablePendingRenderFailure(pending, new Date("2026-12-05T17:45:00Z")), false);
+    assert.equal(isRetryablePendingRenderFailure(pending, new Date("2026-12-05T08:25:00Z")), false);
     process.env[key] = "4";
     assert.equal(isRetryablePendingRenderFailure(pending, late), false, "explicit attempt limit remains authoritative");
   } finally {

@@ -1,5 +1,7 @@
 import { flushStateWrites, readJsonStateFresh, writeJsonState } from "../shared/utils/stateFile.js";
 
+import { CONTENT_AM_RECOVERY_TIMES, PODCAST_FRIDAY_RECOVERY_TIMES } from "./contentRecoverySchedule.js";
+
 const STATE_FILE = "operation-window-state.json";
 const MAX_RECEIPTS = 90;
 const TERMINAL_STATUSES = new Set(["completed", "completed-with-failures", "failed"]);
@@ -150,20 +152,18 @@ export function operationWindowPollStatus(receipt, {
   };
 }
 
-// Reserve one bounded recovery attempt for each late MAST backstop. Without
+// Reserve one bounded recovery attempt for each MAST backstop. Without
 // this reservation, the original worker can exhaust the whole attempt budget
-// before the afternoon or evening continuity checks start. Never grant one
+// before the publication-protection checks start. Never grant one
 // on a different calendar day, a non-content window, or before the slot opens.
 export function sameDayBackstopAllowance(receipt = {}, nowMs = Date.now()) {
   const windowName = normalise(receipt.window || normalise(receipt.id).split(":")[1]);
   // Match MAST's operationContentBackstops. A backstop opening before its
   // AIMS allowance otherwise consumes its scheduler slot on a terminal no-op.
   const slots = windowName === "friday-pm"
-    ? ["17:00", "18:00"]
-    : windowName === "friday-am"
-      ? ["15:45", "17:45"]
-      : /^(monday|tuesday|wednesday|thursday)-am$/.test(windowName)
-        ? ["15:45", "18:00"] : [];
+    ? PODCAST_FRIDAY_RECOVERY_TIMES
+    : /^(monday|tuesday|wednesday|thursday|friday)-am$/.test(windowName)
+      ? CONTENT_AM_RECOVERY_TIMES : [];
   if (!slots.length || !Number.isFinite(nowMs)) return 0;
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
