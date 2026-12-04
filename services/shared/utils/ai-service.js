@@ -39,6 +39,8 @@ const RETRY_BASE_MS = finiteEnvNumber("AI_RETRY_BASE_MS", 750, { min: 0, integer
 const EMPTY_COMPLETION_RETRIES_PER_PROVIDER = finiteEnvNumber("AI_EMPTY_COMPLETION_RETRIES_PER_PROVIDER", 1, { min: 0, integer: true });
 const __aiRouteCallsBySession = new Map();
 const __lastSuccessProvider = new Map();
+const PODCAST_PROSE_ROUTES = new Set(["scriptIntro", "scriptMain", "scriptOutro"]);
+const taskPodcastPortable = new WeakMap();
 const __loggedCredentialSources = new Set();
 
 function __sid(sessionIdLike) {
@@ -353,7 +355,7 @@ async function callOpenRouter(args) {
   try {
     return await callOpenRouterAttempt(args);
   } catch (error) {
-    if (args.relaxedParameters || args.signal?.aborted ||
+    if ((args.relaxedParameters && !args.preferredPortable) || args.signal?.aborted ||
         getServiceTier(args.routeKey, args.model) !== "flex" ||
         !(error?.code === "OPENROUTER_TIMEOUT" || [408, 429, 502, 503, 504].includes(Number(error?.status)))) throw error;
     // Preserve an operational record when Flex is unavailable so a later standard
@@ -568,6 +570,7 @@ async function requestWithProviders(routeName, {
   const attempted = [];
   const attemptedProviderTargets = new Set();
 
+  const taskBudget = currentTaskRepairBudget();
   let configuredTargetsTried = 0;
   for (const providerId of chain) {
     const providerPosition = chain.indexOf(providerId) + 1;
@@ -593,7 +596,15 @@ async function requestWithProviders(routeName, {
     }
     const headroom = await compressForOpenRouter({ routeName, routeKey, model: provider.name, messages, signal });
     const providerMessages = headroom.messages;
-    let compatibilityRelaxationUsed = false;
+    // Podcast sections use the same plain-text request profile. Reuse a proven
+    // Flex shape within this task instead of spending one recovery per section.
+    const portableKey = taskBudget && PODCAST_PROSE_ROUTES.has(routeKey) && !response_format
+      && reasoning === undefined && !headers && getServiceTier(routeKey, provider.name) === "flex"
+      ? JSON.stringify([getOpenRouterChatEndpoint(), providerId, targetKey, temperature, top_p,
+        getReasoningOptions(), getOpenRouterProviderOptions({ routeKey })])
+      : null;
+    const learnedProfile = portableKey && taskPodcastPortable.get(taskBudget)?.get(portableKey);
+    let compatibilityRelaxationUsed = Boolean(learnedProfile);
     let completionBudget = max_tokens;
     for (let attempt = 0; attempt <= effectiveMaxRetries; attempt++) {
       if (attempt > 0) claimRepairAction("recoveries");
@@ -644,7 +655,8 @@ async function requestWithProviders(routeName, {
       };
       try {
         const result = await callOpenRouter({ routeKey, providerId, model: provider.name, apiKey: provider.apiKey, messages: providerMessages, max_tokens: completionBudget, temperature, top_p,
-           response_format, headers, timeoutMs, reasoning, signal, relaxedParameters: compatibilityRelaxationUsed,
+           response_format, headers, timeoutMs, reasoning: learnedProfile?.mandatoryReasoning ? { effort: "low" } : reasoning,
+           signal, relaxedParameters: compatibilityRelaxationUsed, preferredPortable: Boolean(learnedProfile),
            onUsage: result => logReturnedUsage(result, compatibilityRelaxationUsed ? "relaxed" : "standard") });
         if (typeof validateContent === "function") await validateContent(result.content, { routeName, routeKey, providerId, model: result.model || provider.name });
         const keyEnv = provider.apiKeyEnv || "provider-config";
@@ -720,6 +732,11 @@ async function requestWithProviders(routeName, {
               onUsage: result => logReturnedUsage(result, "relaxed"),
             });
             if (typeof validateContent === "function") await validateContent(relaxed.content, { routeName, routeKey, providerId, model: relaxed.model || provider.name });
+            if (portableKey && relaxed.serviceTier === "flex") {
+              let profiles = taskPodcastPortable.get(taskBudget);
+              if (!profiles) taskPodcastPortable.set(taskBudget, profiles = new Map());
+              profiles.set(portableKey, { mandatoryReasoning: isMandatoryReasoningError(err) });
+            }
             recordProviderOutcome({ routeKey, provider: providerId, ok: true, durationMs: relaxed.durationMs, status: "success-relaxed" });
             __record(sessionId, routeName, providerId, relaxed.model || provider.name);
             __lastSuccessProvider.set(routeKey, providerId);

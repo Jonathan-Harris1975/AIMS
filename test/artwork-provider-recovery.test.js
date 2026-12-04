@@ -86,3 +86,40 @@ test("daily pixel QA has a shared bounded reserve even after copy recovery is ex
     assert.equal(copyBudget.snapshot().used.recoveries, 1);
   }, { repairs: 0, recoveries: 1 });
 });
+
+test("Zernio reviews FLUX before spending the shared recovery budget on a second Meta image", async () => {
+  const originalFetch = globalThis.fetch;
+  const savedRegens = process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS;
+  process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS = "1";
+  const images = [];
+  const billedReviews = [];
+  globalThis.fetch = async (url, options) => {
+    const payload = JSON.parse(options.body);
+    if (String(url).endsWith("/images")) {
+      images.push(payload);
+      return { ok: true, json: async () => ({ data: [{ b64_json: Buffer.from("qa-budget-" + payload.model + "-" + images.length).toString("base64") }] }) };
+    }
+    const imageUrl = payload.messages[0].content.find(part => part.type === "image_url").image_url.url;
+    const reviewedModel = Buffer.from(imageUrl.split(",").at(-1), "base64").toString();
+    if (Object.hasOwn(payload, "temperature")) {
+      // Real AI router spends one recovery to retry the portable request.
+      return { ok: false, status: 400, text: async () => "unsupported parameter temperature" };
+    }
+    billedReviews.push(reviewedModel);
+    const isFlux = reviewedModel.includes("flux");
+    const qa = { score: isFlux ? 90 : 40, relevance: isFlux ? 92 : 28, textSafety: 100,
+      composition: 80, brandFit: 80, defects: isFlux ? [] : ["Symbolic blocks do not depict software"],
+      hardDefects: [], summary: isFlux ? "Pass" : "Off topic" };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(qa) } }] }) };
+  };
+  try {
+    const { generateSocialArtwork } = await import("../services/artwork/utils/artwork.js");
+    const image = await generateSocialArtwork("An operator disables a redundant software stage.", { generationKey: "qa-budget-two-models" });
+    assert.deepEqual(images.map(request => request.model), ["meta/muse-image", "black-forest-labs/flux-3-image-klein"]);
+    assert.equal(billedReviews.length, 2);
+    assert.match(Buffer.from(image, "base64").toString(), /flux/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env.SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS = savedRegens;
+  }
+});

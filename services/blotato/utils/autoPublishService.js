@@ -29,6 +29,7 @@ import {
   repairShortPackForBlotatoGate,
 } from "./newsShortsService.js";
 import { DEFAULT_BLOTATO_SHORT_LANE, getShortLaneJobTypes, requireShortLaneConfig } from "./shortLanes.js";
+import { fridayWeekendBlotatoPlan } from "./weekendSchedule.js";
 import { selectRssArticleForBlotato } from "./rssArticleSource.js";
 import { info, warn } from "../../../logger.js";
 import { recordUsedSocialSource } from "../../zernio/utils/state.js";
@@ -1648,12 +1649,21 @@ export function isRetryableRenderedPublishFailure(job = {}) {
  * A provider timeout is not evidence that the paid visual failed. Retry only
  * its GET status lookup, never POST another render for this slot.
  */
-export function isRetryablePendingRenderFailure(job = {}) {
+export function isRetryablePendingRenderFailure(job = {}, now = new Date()) {
   if (job.status !== "failed" || job.phase !== "video-rendering" || !job.videoId) return false;
   if (jobHasPublicationEvidence(job)) return false;
   const code = String(job.error?.code || "").trim();
   if (!["blotato-poll-duration-exceeded", "blotato-poll-attempt-limit", "blotato-poll-provider-error-limit", "blotato-credit-visual-link-failed"].includes(code)) return false;
-  const maxAttempts = positiveIntEnv("BLOTATO_RENDER_RECONCILE_ATTEMPTS", 4, 8);
+  // Give the second Friday continuity window one status-only attempt at
+  // the original paid PM visuals, not permission to render another video.
+  // Day, slot and date must all match the exact current Friday plan.
+  const weekendDay = job.type === "blotato-weekend-debate-publish" ? "saturday"
+    : job.type === "blotato-weekend-spotlight-publish" ? "sunday" : null;
+  const plan = weekendDay && job.scheduleSlot === "pm" && code === "blotato-poll-duration-exceeded"
+    ? fridayWeekendBlotatoPlan(weekendDay, "pm", now) : null;
+  const secondBackstopOpen = plan && plan.scheduleDate === job.scheduleDate
+    && now.getTime() >= Date.parse(londonLocalToUtcIso({ ...londonDateParts(now), hour: 17, minute: 45 }));
+  const maxAttempts = positiveIntEnv("BLOTATO_RENDER_RECONCILE_ATTEMPTS", secondBackstopOpen ? 5 : 4, 8);
   return Math.max(1, Number(job.attempt || 1)) < maxAttempts;
 }
 
@@ -1686,7 +1696,7 @@ async function findRetryableScheduledRender(jobType, scheduleSlot, scheduleDate)
   return getJobsByType(jobType)
     .filter((job) => inferScheduleSlotFromJob(job) === scheduleSlot)
     .filter((job) => scheduleDateFromJob(job) === scheduleDate)
-    .filter(isRetryablePendingRenderFailure)
+    .filter((job) => isRetryablePendingRenderFailure(job))
     .sort((a, b) => Date.parse(b.updatedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.createdAt || 0))[0] || null;
 }
 

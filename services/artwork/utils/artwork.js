@@ -16,7 +16,7 @@ import { applyArtworkPromptPolicy } from "./artworkPromptPolicy.js";
 import { buildModelAwareArtworkPrompt } from "./artworkModelPrompt.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
 import { auditArtworkBase64 } from "./artworkVisualQa.js";
-import { withIsolatedTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
+import { currentTaskRepairBudget, withIsolatedTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { resolveImageProviderPlan } from "../../blotato/utils/imageQualityGovernance.js";
 import { checkArtworkDuplicate, createVisualEvidenceTracker, imageDigest, persistVisualEvidence } from "./visualEvidence.js";
 import { filterImagePayloadByCapabilities, getImageSupportedParameters } from "./openrouterImageCapabilities.js";
@@ -450,6 +450,11 @@ async function requestArtworkFromProvider(provider, prompt, mode, date, {
             qa = await (evidence?.runDailyPixelQa ? evidence.runDailyPixelQa(audit) : audit());
           } catch (qaError) {
             evidence?.qaUsage({});
+            if (evidenceRow) {
+              evidenceRow.qaUnavailableReason = qaError?.code === "AI_TASK_REPAIR_BUDGET_EXHAUSTED"
+                ? "recovery-budget-exhausted"
+                : (signal?.aborted ? "aborted" : "review-unavailable");
+            }
             warn("artwork.visual_qa.unavailable", { mode, provider: provider.id, error: qaError?.message || String(qaError) });
             throw qaError;
           }
@@ -575,6 +580,10 @@ async function generateArtworkBase64(prompt, options = {}) {
     if (["social", "social-blog"].includes(options.mode)) {
       await withDailyArtworkQaBudget(() => {
         evidence.runDailyPixelQa = AsyncResource.bind((audit) => audit());
+        evidence.hasDailyPixelQaRecovery = AsyncResource.bind(() => {
+          const { limits, used } = currentTaskRepairBudget().snapshot();
+          return used.recoveries < limits.recoveries;
+        });
       });
     }
     image = await run();
@@ -603,11 +612,23 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
   let lastError;
   const qaCandidates = [];
   let nextPrompt = prompt;
+  // Daily social has a single recovery budget across all pixel QA calls.
+  // Review a distinct approved image model before using the same-model repair
+  // loop: each pixel review can consume a recovery on route compatibility.
+  const prioritizeDistinctSocialModels = mode === "social" && providerPlan.models.length > 1;
+  const initialReviewOptions = prioritizeDistinctSocialModels ? { maxQaRegenerations: 0 } : {};
+  const rejectedSocialModels = new Set();
 
   for (const provider of selectedProviders) {
+    // An independently credentialled alias can recover transport failure,
+    // but another credential for a model already rejected by pixel QA won't
+    // get first claim on the distinct model's review reserve.
+    if (prioritizeDistinctSocialModels && rejectedSocialModels.has(provider.model)) continue;
     if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Artwork generation aborted");
     try {
-      const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, { signal, generationKey: stableGenerationKey, variation: "full", originalBrief: prompt, evidence });
+      const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, {
+        signal, generationKey: stableGenerationKey, variation: "full", originalBrief: prompt, evidence, ...initialReviewOptions,
+      });
       if (provider.id === "backup") {
         info("🎨 Artwork generated with backup OpenRouter image model", {
           modelEnv: provider.modelEnv,
@@ -621,6 +642,7 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
       lastError = e;
       if (e?.artworkCandidate) {
         qaCandidates.push(e.artworkCandidate);
+        rejectedSocialModels.add(provider.model);
         if (["social", "newsletter", "social-blog", "blog"].includes(String(mode).toLowerCase())) {
           nextPrompt = buildQaRepairPrompt(prompt, e.artworkCandidate.qa, mode);
         }
@@ -645,7 +667,7 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
       if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Artwork generation aborted");
       try {
         const image = await requestArtworkFromProvider(provider, nextPrompt, mode, date, {
-          useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", originalBrief: prompt, evidence,
+          useShortInstruction: true, signal, generationKey: stableGenerationKey, variation: "short", originalBrief: prompt, evidence, ...initialReviewOptions,
         });
         info("🎨 Artwork generated with shortened prompt after full-prompt failures", {
           provider: provider.id,
@@ -676,7 +698,7 @@ async function generateArtworkWithEvidence(prompt, { mode = "podcast", date, sig
     const nearMiss = selectRepairableSocialArtworkCandidate(qaCandidates);
     const provider = providers.find((item) => item.id === nearMiss?.provider?.id &&
       item.model === nearMiss?.provider?.model);
-    if (nearMiss && provider && !signal?.aborted) {
+    if (nearMiss && provider && !signal?.aborted && evidence?.hasDailyPixelQaRecovery?.() !== false) {
       info("artwork.social.final_qa_rescue_start", {
         provider: provider.id, score: nearMiss.qa.score, relevance: nearMiss.qa.relevance,
       });
