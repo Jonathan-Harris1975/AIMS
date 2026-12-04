@@ -373,6 +373,15 @@ export async function runPrintProduction({
       }
     }
     const interruptedReconciliation = await reconcileInterrupted(books, shelf, { now });
+    // A foreign print title has no durable creation/submission history. Do not
+    // infer its quota week from a title ID or publishing status. Recovered
+    // interrupted jobs are checked again before classifying it as foreign.
+    failureStage = "account_print_quota_reconciliation";
+    const reconciledRefs = await listKnownPrintJobs();
+    if (shelf.refs.some(ref => ref.format !== "kindle" &&
+      !reconciledRefs.some(known => known.format === ref.format && known.titleId === ref.titleId))) {
+      throw new Error("Untracked account print title: weekly quota consumption cannot be verified.");
+    }
     const capacity = getPrintRolloutCapacity({ observedAt: now().toISOString(), weeklyLimit: weekLimit });
     failureStage = "quota_and_listing_reconciliation";
     const quotaUsageBefore = await getPrintQuotaUsage(utcPrintWeek(now()));
@@ -427,7 +436,7 @@ export async function runPrintProduction({
     const quotaUsageAfter = await getPrintQuotaUsage(utcPrintWeek(now()));
     const expectedEditions = eligible.length * 2;
     const eligibleIds = new Set(eligible.map(book => book.ebookId));
-    const submittedBefore = knownRefs.filter(ref => eligibleIds.has(ref.ebookId) &&
+    const submittedBefore = reconciledRefs.filter(ref => eligibleIds.has(ref.ebookId) &&
       ["submitted", "live_verified"].includes(ref.state)).length;
     const submittedNow = outcomes.filter(x => x.status === "submitted_to_kdp_review").length;
     const deferredOnly = !writeAttempted && quotaDeferred > 0 &&
