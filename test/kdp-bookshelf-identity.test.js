@@ -200,3 +200,49 @@ test('a timed-out direct next URL can recover on that verified URL without anoth
   assert.equal(reloads, 1);
   assert.equal(clicks, 0);
 });
+
+for (const movedLink of [false, true]) {
+  test(movedLink ? 'Bookshelf never clicks a different next target after a stale navigation'
+    : 'Bookshelf can recover a stale direct URL through the verified original page control', async () => {
+    const initial = 'https://kdp.amazon.com/en_US/bookshelf'
+    const later = initial + '?page=2'
+    let url = initial, index = 0, restored = false, clicks = 0
+    const page = {
+      url: () => url,
+      locator: () => ({ first: () => ({
+        count: async () => index === 0 ? 1 : 0,
+        getAttribute: async () => restored && movedLink ? '?page=3' : '?page=2',
+        click: async () => {
+          assert.equal(url, initial, 'must not click Next on the stale later URL')
+          clicks++
+          url = later
+          index = 1
+        },
+      }) }),
+      reload: async () => {},
+      waitForFunction: async () => {
+        if (index === 0) throw Object.assign(new Error('unchanged rows'), { name: 'TimeoutError' })
+      },
+    }
+    const visit = []
+    const run = collectBookshelfRefsViaBrowser(page, {
+      scanPage: async () => pageScan(index),
+      navigate: async (_, target) => {
+        visit.push(target)
+        restored = target === initial && visit.length > 1
+        url = target
+      },
+      throttle: async () => {},
+    })
+    if (movedLink) {
+      await assert.rejects(run, /pagination stalled after page 1/)
+      assert.equal(clicks, 0)
+    } else {
+      const result = await run
+      assert.equal(result.pagesScanned, 2)
+      assert.equal(result.refs.length, 2)
+      assert.equal(clicks, 1)
+    }
+    assert.deepEqual(visit, [initial, later, initial])
+  })
+}

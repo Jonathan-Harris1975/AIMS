@@ -265,19 +265,18 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
     // clicking its JS paginator can leave the rendered rows unchanged and hang.
     // Never follow an unrelated action, domain, or javascript: URL.
     const currentUrl = page.url()
-    const href = typeof next.getAttribute === 'function'
-      ? await next.getAttribute('href') : null
-    let nextUrl: URL | null = null
-    if (href) {
+    const verifiedNextUrl = async (): Promise<URL | null> => {
+      const href = typeof next.getAttribute === 'function' ? await next.getAttribute('href') : null
+      if (!href) return null
       try {
         const candidate = new URL(href, currentUrl)
         const previous = new URL(currentUrl)
-        if (candidate.protocol === 'https:' && candidate.origin === previous.origin &&
-            candidate.pathname === previous.pathname && candidate.href !== previous.href) {
-          nextUrl = candidate
-        }
-      } catch { /* Malformed pagination links are handled by a normal click. */ }
+        return candidate.protocol === 'https:' && candidate.origin === previous.origin &&
+          candidate.pathname === previous.pathname && candidate.search !== previous.search &&
+          !candidate.username && !candidate.password ? candidate : null
+      } catch { return null }
     }
+    const nextUrl = await verifiedNextUrl()
     try {
       if (nextUrl) {
         await navigate(page, nextUrl.href, { waitUntil: 'domcontentloaded', timeout: 45_000 })
@@ -295,28 +294,53 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
       const observed = await scanPage(page)
       const observedSignature = observed.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
       if (observedSignature !== signature && observed.refs.length > 0) continue
-      // One read-only reload can recover a stalled navigation. No create or
-      // publish action has started; never accept an incomplete Bookshelf scan.
-      if (nextUrl && typeof page.reload === 'function') {
-        await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 })
-        if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
-        const reloaded = await scanPage(page)
-        const afterReload = reloaded.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
-        if (reloaded.refs.length > 0 && afterReload !== signature) continue
-      }
-      // A direct URL can be ignored by a client-side paginator. Retry the
-      // actual next control once, only if the original URL and rows are still visible.
-      // A committed later URL with stale rows must never trigger another advance.
-      if (nextUrl && page.url() === currentUrl && await next.count() > 0) {
-        await next.click({ timeout: 15_000 })
-        await page.waitForFunction(`(() => {
-          const scan = (${SCAN_BOOKSHELF_FN})()
-          return scan.refs.length > 0 && scan.refs.map(r => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
-        })()`, undefined, { timeout: 30_000 }).catch(() => null)
-        if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
-        const retried = await scanPage(page)
-        const retrySignature = retried.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
-        if (retried.refs.length > 0 && retrySignature !== signature && !seen.has(retrySignature)) continue
+      if (nextUrl) {
+        // A committed URL is not proof of advance: some Bookshelf paginators
+        // render the old rows on a direct GET. Only click again after positively
+        // re-establishing the original page and its original next destination.
+        const committedNext = page.url() === nextUrl.href
+        try {
+          if (committedNext && typeof page.reload === 'function') {
+            await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => null)
+            if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+            const reloaded = await scanPage(page)
+            const afterReload = reloaded.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
+            if (reloaded.refs.length > 0 && afterReload !== signature) continue
+          }
+          if (committedNext && page.url() === nextUrl.href) {
+            await navigate(page, currentUrl, { waitUntil: 'domcontentloaded', timeout: 15_000 })
+          }
+          if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+          if (page.url() === currentUrl) {
+            const originalRowsMatch = async () => (await scanPage(page)).refs
+              .map(r => r.titleId + ':' + r.format).sort().join(',') === signature
+            if (!(await originalRowsMatch())) {
+              await page.waitForFunction(`(() => {
+                const scan = (${SCAN_BOOKSHELF_FN})()
+                return scan.refs.map(r => r.titleId + ':' + r.format).sort().join(',') === ${JSON.stringify(signature)}
+              })()`, undefined, { timeout: 10_000 }).catch(() => null)
+            }
+            if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+            if (page.url() === currentUrl && await originalRowsMatch() && await next.count() > 0 &&
+                (await verifiedNextUrl())?.href === nextUrl.href) {
+              await throttle()
+              await next.click({ timeout: 15_000 })
+              await page.waitForFunction(`(() => {
+                const scan = (${SCAN_BOOKSHELF_FN})()
+                return scan.refs.length > 0 && scan.refs.map(r => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
+              })()`, undefined, { timeout: 18_000 }).catch(() => null)
+              if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+              const retried = await scanPage(page)
+              const retrySignature = retried.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
+              if (retried.refs.length > 0 && retrySignature !== signature && !seen.has(retrySignature)) continue
+            }
+          }
+        } catch (recoveryError) {
+          if (recoveryError instanceof KdpAuthError || page.url().toLowerCase().includes('signin')) {
+            throw new KdpAuthError()
+          }
+          // Preserve the bounded preflight failure; never return partial rows.
+        }
       }
       throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}`)
     }
