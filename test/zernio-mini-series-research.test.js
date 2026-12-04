@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import request from "supertest";
+import { testCredential } from "./helpers/testCredentials.js";
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates } from
+  "../services/zernio/utils/miniSeriesResearch.js";
+
+const week = "2026-12-07";
+const topic = "Workplace AI output evaluation";
+const urls = ["https://standards.example.org/evaluation", "https://research.example.edu/workplace"];
+const angles = [
+  ["Benchmark design", "Benchmark design samples representative documents before launch. Compare examples of expected answers against actual responses. " +
+    "Record common mistakes and keep the benchmark stable while comparing versions."],
+  ["Human escalation", "Human escalation gives uncertain responses a clear route to a named reviewer. Separate reversible drafts from decisions that affect customers. " +
+    "Capture the reason for each escalation before sharing any response."],
+  ["Error monitoring", "Error monitoring tracks recurring mistakes after launch. Review changes across release versions and collect a short record of what triggered each error. " +
+    "Inspect a small sample of ordinary responses as well."],
+];
+const sourceTitle = topic + " benchmark design human escalation error monitoring";
+const evidence = urls.map((url) => ({ url, title: sourceTitle, content: angles.map(([, text]) => text).join(" ") }));
+const research = { decision: "create", topic, rationale: sourceTitle, suitabilityScore: 90, authorityScore: 90,
+  audienceValueScore: 90, suggestedPostCount: 3, sourceUrls: urls };
+const theme = { seriesTitle: topic, seriesSummary: sourceTitle, hashtags: ["#WorkplaceEvaluation"],
+  posts: angles.map(([angle, brief]) => ({ title: angle, angle, brief: topic + ". " + brief, sourceUrls: urls })) };
+
+test("search leads are normalised, bounded and cannot count copies on one publisher as independent", async () => {
+  const rss = [{ title: "Public RSS headline", link: "https://news.example.org/story" }];
+  const candidates = miniSeriesResearchCandidates(rss, week);
+  assert.equal(candidates.length, 2);
+  assert.deepEqual(candidates[0], { kind: "topical", topic: rss[0].title });
+  assert.equal(candidates[1].kind, "evergreen");
+  const out = await loadMiniSeriesWebEvidence(candidates[0], {
+    apiKey: "fixture",
+    rssItems: [{ title: "Duplicate", summary: "Duplicate", link: "https://first.example.org/eval#other" }],
+    search: async (input) => {
+      assert.equal(input.freshness, true);
+      assert.match(input.query, /^Public RSS headline /);
+      return [
+        { title: "First", snippet: "Relevant", url: "https://first.example.org/eval?utm_source=x&utm_medium=y#text" },
+        { title: "Second subdomain", snippet: "Relevant", url: "https://second.example.org/eval" },
+        { title: "Private address", snippet: "Not evidence", url: "https://127.0.0.1/eval" },
+        { title: "Invalid", snippet: "Not evidence", url: "http://other.example.com/eval" },
+      ];
+    },
+  });
+  assert.equal(out.status, "available");
+  assert.deepEqual(out.sourceItems.map(x => x.link), ["https://first.example.org/eval", "https://second.example.org/eval"]);
+  assert.equal(independentMiniSeriesPublishers(out.sourceItems), 1);
+});
+
+async function withRoute(t, options, run) {
+  const env = { NODE_ENV: "test", TAVILY_SEARCH_API: options.configured === false ? "" : "fixture",
+    OPENROUTER_API_KEY: testCredential("openrouter"), OPENROUTER_API_BASE: "https://openrouter.example/api/v1",
+    AI_MODEL_AUDIT: "anthropic/claude-sonnet-test", AI_MODEL_HIGH_QUALITY: "anthropic/claude-sonnet-test",
+    OPENROUTER_CLAUDE_SONNET_5: "anthropic/claude-sonnet-test", HEADROOM_ENABLED: "false",
+    ZERNIO_API_KEY: "", ASYNC_SERVICE_ROUTES_ALWAYS: "false", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "" };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const searches = [];
+  const prompts = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const { hostname } = new URL(url);
+    const body = JSON.parse(init.body);
+    if (hostname === "api.tavily.com") {
+      searches.push(body);
+      return options.searchFails ? new Response("", { status: 503 })
+        : Response.json({ results: (options.evidence ?? evidence) });
+    }
+    assert.equal(hostname, "openrouter.example", "must not call Zernio, artwork or other providers");
+    const [system, user] = body.messages.map((message) => message.content);
+    assert.equal(typeof system, "string", "preserve the structured prompt");
+    assert.equal(typeof user, "string");
+    prompts.push({ system, user });
+    let response;
+    if (system.includes("You are the Research Panel")) response = options.rejectResearch?.(prompts) ? { decision: "skip" } : research;
+    else if (system.includes("Theme Panel")) {
+      const themeCalls = prompts.filter(({ system }) => system.includes("Theme Panel")).length;
+      if (options.repairTheme && themeCalls === 1) response = { ...theme, posts: [] };
+      else {
+        if (options.repairTheme) assert.match(user, /This is theme repair attempt 2/);
+        response = theme;
+      }
+    }
+    else if (system.includes("writing one post")) {
+      const i = Number(user.match(/Part: (\d) of 3/)[1]) - 1;
+      assert.ok(user.includes(urls[0]), "each part receives approved evidence");
+      response = { title: angles[i][0], topic, content: `${topic}. ${angles[i][1]}`, imagePrompt: angles[i][0] };
+    } else assert.fail("unexpected model call: " + system.slice(-500));
+    return Response.json({ model: "anthropic/claude-sonnet-test",
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(response) } }],
+      usage: { prompt_tokens: 20, completion_tokens: 10 } });
+  });
+  const { default: router } = await import("../services/zernio/routes/social.js");
+  const app = express().use(express.json()).use("/zernio", router);
+  const post = (body = {}) => request(app).post("/zernio/mini-series/weekly").send({ dryRun: true, weekStartDate: week, ...body });
+  await run({ post, searches, prompts });
+}
+
+test("weekly route dry run recovers once and drafts three distinct sourced parts without scheduling", async (t) => {
+  await withRoute(t, { rejectResearch: (prompts) => prompts.length === 1, repairTheme: true }, async ({ post, searches, prompts }) => {
+    const { status, body } = await post();
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.equal(body.outcome, "drafted", JSON.stringify(body).slice(0, 3000));
+    assert.equal(body.previewCount, 3);
+    assert.equal(body.scheduledCount, 0);
+    assert.equal(body.confirmed, false);
+    assert.equal(new Set(body.posts.map(({ post }) => post.content)).size, 3);
+    assert.equal(searches.length, 2);
+    assert.notEqual(searches[0].query, searches[1].query);
+    assert.equal(prompts.filter(({ system }) => system.includes("writing one post")).length, 3);
+  });
+});
+
+test("weekly route distinguishes unavailable search from a well-behaved zero-post editorial decision", async (t) => {
+  await t.test("provider error", async (t) => {
+    await withRoute(t, { searchFails: true }, async ({ post, searches, prompts }) => {
+      const { body } = await post();
+      assert.equal(body.ok, false);
+      assert.equal(body.outcome, "search-unavailable");
+      assert.equal(body.reason, "mini-series-web-search-failed");
+      assert.equal(searches.length, 1);
+      assert.equal(prompts.length, 0);
+    });
+  });
+  await t.test("missing search configuration", async (t) => {
+    await withRoute(t, { configured: false }, async ({ post, searches, prompts }) => {
+      const { body } = await post();
+      assert.equal(body.ok, false);
+      assert.equal(body.outcome, "search-unavailable");
+      assert.equal(body.reason, "mini-series-web-search-not-configured");
+      assert.equal(searches.length, 0);
+      assert.equal(prompts.length, 0);
+    });
+  });
+  await t.test("no suitable topic", async (t) => {
+    await withRoute(t, { rejectResearch: () => true }, async ({ post, searches, prompts }) => {
+      const { body } = await post();
+      assert.equal(body.ok, false);
+      assert.equal(body.outcome, "no-suitable-topic");
+      assert.equal(body.skipped, true);
+      assert.equal(body.scheduledCount, 0);
+      assert.equal(searches.length, 2);
+      assert.equal(prompts.length, 2);
+    });
+  });
+  await t.test("private topic never sent to search", async (t) => {
+    await withRoute(t, {}, async ({ post, searches }) => {
+      const { body } = await post({ topicSeed: "private editorial direction" });
+      assert.equal(body.reason, "insufficient-source-evidence");
+      assert.equal(searches.length, 0);
+    });
+  });
+});
