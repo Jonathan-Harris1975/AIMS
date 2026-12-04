@@ -1,3 +1,4 @@
+import { summariseQualityTarget } from "../../content-quality/professionalQualityTarget.js";
 import { createHash, randomUUID } from "node:crypto";
 import { hasDurableStateEnv } from "../../shared/utils/durableStateEnv.js";
 import { info, warn } from "../../../logger.js";
@@ -98,7 +99,12 @@ export function summariseArtworkEvidence(records = [], { benchmarkOnly = false }
     ...model, averageQaScore: model.reviewed ? scoreTotal / model.reviewed : null,
     generationCostPerQaAcceptedUsd: model.qaAccepted && !model.unknownCosts ? model.knownCostUsd / model.qaAccepted : null,
   }));
-  return { records: production.length, qaAccepted: accepted, qaAdvisoryAccepted: advisoryAccepted, duplicateAssetCount: duplicateAssets.size,
+  // Measure final assets, not the best rejected attempt or the average of retries.
+  const finalAssets = production.filter((record) => record.status === "qa-accepted" || record.status === "qa-advisory-accepted");
+  const finalScores = finalAssets.map((record) => (record.attempts || []).filter((row) => row.assetHash === record.assetHash).at(-1)?.qaScore)
+    .filter((score) => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 100);
+  const professionalQuality = summariseQualityTarget(finalScores, finalAssets.length);
+  return { records: production.length, qaAccepted: accepted, qaAdvisoryAccepted: advisoryAccepted, duplicateAssetCount: duplicateAssets.size, professionalQuality,
     knownCostUsd, unknownCosts, costPerQaAcceptedUsd: accepted && !unknownCosts ? knownCostUsd / accepted : null,
     models: perModel, costBasis: "provider-reported image and returned QA usage; unknown costs are never estimated",
     comparisonBasis: "observational production outcomes; not a controlled benchmark" };

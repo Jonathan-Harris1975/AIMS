@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkArtworkDuplicate, createVisualEvidenceTracker, summariseArtworkEvidence } from "../services/artwork/utils/visualEvidence.js";
-import { summariseVideoEvidence, renderVisualQualityAppendix } from "../services/blotato/utils/visualQualityEvidence.js";
+import { summariseVideoEvidence, renderVisualQualityAppendix, summariseQualityTarget } from "../services/blotato/utils/visualQualityEvidence.js";
 
 test("cost evidence uses returned usage and counts rejected generation expenditure", () => {
   const evidence = createVisualEvidenceTracker({ mode: "social", prompt: "specific brief" });
@@ -51,4 +51,12 @@ test("monthly evidence reports missing audio separately from completed jobs", ()
 test("benchmark requires explicit paid confirmation before invoking any provider", async () => {
   const { benchmarkArtworkModels } = await import("../services/artwork/utils/artwork.js");
   await assert.rejects(benchmarkArtworkModels({ briefs: [] }), /confirmation/);
+});
+
+test("professional quality target requires complete evidence and every measured asset at 95", () => {
+  assert.equal(summariseQualityTarget([95, 100]).status, "met");
+  assert.equal(summariseQualityTarget([94, 100]).status, "below-target");
+  assert.equal(summariseQualityTarget([95], 2).status, "insufficient-evidence");
+  assert.equal(summariseQualityTarget([]).status, "insufficient-evidence");
+  assert.equal(summariseQualityTarget([101]).status, "insufficient-evidence");
 });
