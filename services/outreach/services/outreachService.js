@@ -45,7 +45,7 @@ export function bestEmail(entry, env = process.env) {
   }).filter((item) => item.eligibility.eligible);
   return candidates.sort((a, b) => b.score - a.score)[0] || null;
 }
-export async function runKeyword(keyword, { assertLease = async () => {} } = {}) {
+export async function runKeyword(keyword, { assertLease = async () => {}, singleInboxVersion = null } = {}) {
   const result = await serpOutreach(keyword);
   await assertLease();
   const collection = Array.isArray(result?.acceptedDomains) ? result.acceptedDomains : [];
@@ -90,7 +90,7 @@ export async function runKeyword(keyword, { assertLease = async () => {} } = {})
   if (good.length && String(process.env.OUTREACH_AUTOMATION_ENABLED || "true").toLowerCase() !== "false") {
     await assertLease();
     const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
-    automation = await getCommsHubContext().outreachAutomationService.automateLeads(good, { keyword, assertLease });
+    automation = await getCommsHubContext().outreachAutomationService.automateLeads(good, { keyword, assertLease, singleInboxVersion });
   }
   return {
     keyword,

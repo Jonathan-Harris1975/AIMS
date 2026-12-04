@@ -246,10 +246,11 @@ export class BookFeatureRepository {
     return { pitchId, qaId, version, passed: qa.passed, score: qa.score };
   }
 
-  async queueControlledTest({ opportunityId, recipient, idempotencyKey, runKey, notBefore = this.now(), expiresAt }) {
+  async queueControlledTest({ opportunityId, recipient, idempotencyKey, runKey, notBefore = this.now(), expiresAt, expectedConfigurationVersion = null }) {
     const email = normalisedEmail(recipient);
     const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch || !config.testRecipients.includes(email)) {
+    if (config.effective !== "controlled_test" || config.killSwitch || !config.testRecipients.includes(email) ||
+        (expectedConfigurationVersion !== null && config.version !== expectedConfigurationVersion)) {
       throw Object.assign(new Error("Controlled-test recipient or mode is not authorised."), { code: "BOOK_FEATURE_TEST_NOT_AUTHORISED" });
     }
     const existingByKey = first(await this.d1.query("SELECT * FROM book_feature_outbox WHERE idempotency_key=?", [idempotencyKey]));
@@ -452,7 +453,7 @@ export class BookFeatureRepository {
   }
 
   async processInboundEvent({ providerEventId, providerMessageId = null, opportunityId = null, contactId = null,
-    category, authenticated, bodyEvidenceKey = null, occurredAt }) {
+    category, authenticated, noReplyNeeded = false, bodyEvidenceKey = null, occurredAt }) {
     const allowed = new Set(["positive","question","decline","opt_out","out_of_office","paid_placement","revision","publication","bounce","uncertain","malformed"]);
     if (!authenticated || !providerEventId || !allowed.has(category)) throw new Error("Authenticated inbound event and supported category are required.");
     const at = this.now().toISOString();
@@ -465,7 +466,7 @@ export class BookFeatureRepository {
     const controlled = Boolean(testAddress && testAddress !== normalisedEmail(context?.email));
     const pending = "NOT EXISTS (SELECT 1 FROM outreach_inbound_events WHERE provider_event_id=?)";
     const statements = [];
-    let action = context ? "operator_review" : "unmatched_preserved";
+    let action = context ? (noReplyNeeded ? "no_reply_needed" : "operator_review") : "unmatched_preserved";
     let nextState = null;
     if (context && ["opt_out","decline","bounce"].includes(category)) {
       const suppressionEmail = controlled ? testAddress : normalisedEmail(context.email);
@@ -494,7 +495,7 @@ export class BookFeatureRepository {
       statements.push({ sql: `UPDATE book_feature_opportunities SET state=?,reason=?,updated_at=?
         WHERE id=? AND state NOT IN ('suppressed','declined','expired','outcome_verified') AND ${pending}`,
         params: [nextState,`inbound_${category}`,at,context.id,providerEventId] });
-      action = "state_updated";
+      action = noReplyNeeded || category === "positive" ? "state_updated" : "operator_review";
     }
     statements.push({ sql: `INSERT OR IGNORE INTO outreach_inbound_events
       (id,provider_event_id,provider_message_id,opportunity_id,contact_id,category,authenticated,body_evidence_key,occurred_at,processed_at,action_json)

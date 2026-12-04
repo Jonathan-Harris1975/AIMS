@@ -2,6 +2,7 @@ import { info, warn } from "../../../logger.js";
 import { resilientRequest, getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
 import { ControlledGuestOutbox } from "./controlledGuestOutbox.js";
+import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
 import { stableId } from "../../comms-hub/domain/ids.js";
 import { businessHoursPolicy, ensureFutureBusinessTime, isWithinBusinessHours } from "../../comms-hub/domain/businessHours.js";
 import { scanOutboundLanguagePolicy } from "../../comms-hub/conversationConductService.js";
@@ -14,6 +15,7 @@ import {
 import { BookFeatureRepository } from "../bookFeature/repository.js";
 import { currentOutreachReplyText } from "../bookFeature/inboundLifecycle.js";
 import { OutreachRepository } from "./outreachRepository.js";
+import { outreachExactTurnKey } from "./operatorReply.js";
 import { serpLookup } from "./outreachCore.js";
 import { isAuthorisedOutreachSession, nextAuthorisedOutreachSession, OUTREACH_AUTHORISED_WEEKDAYS, OUTREACH_TIME_ZONE, OUTREACH_SESSION_WINDOW_MINUTES } from "../utils/schedule.js";
 import { OUTREACH_QUALIFICATION_POLICY_VERSION, OUTREACH_QUALIFICATION_THRESHOLD } from "../utils/qualification.js";
@@ -298,12 +300,13 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     }, { actor: "outreach-automation", role: "admin" });
   }
 
-  async automateLeads(leads = [], { keyword = "", assertLease = async () => {} } = {}) {
+  async automateLeads(leads = [], { keyword = "", assertLease = async () => {}, singleInboxVersion = null } = {}) {
     const cfg = this.config();
     const controls = new BookFeatureRepository(this.context.d1, { now: this.now });
     const mode = await controls.mode(this.env);
     const results = [];
-    if (!cfg.enabled || !["assessment","controlled_test"].includes(mode.effective)) {
+    if (!cfg.enabled || !["assessment","controlled_test"].includes(mode.effective) ||
+        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) {
       return { enabled: false, sent: 0, queued: 0, skipped: leads.length, failed: 0, results };
     }
     const now = this.now();
@@ -350,7 +353,7 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
             { pitch, qualification: lead.qualification, source: lead.editorialEvidence, validationExpiresAt });
           results.push({ status: "qa_passed_assessment" }); continue;
         }
-        const queued = await outbox.queue({ lead: { ...lead, domain }, pitch, keyword, validationExpiresAt, assessmentKey, recipientType: type });
+        const queued = await outbox.queue({ lead: { ...lead, domain }, pitch, keyword, validationExpiresAt, assessmentKey, recipientType: type, singleInboxVersion });
         results.push(queued ? { status: "queued", outboxId: queued.id } : { status: "skipped", reason: "queue_admission_denied" });
       } catch (error) {
         warn("outreach.automation.assessment.failed", { code: error?.code || "assessment_failed" });
@@ -484,7 +487,8 @@ I'm happy to send a short outline or work to your contributor guidelines.${this.
         at.getTime() >= Date.parse(currentTarget.last_sent_at || "") + currentConfig.followUpDays * 86_400_000;
     };
     return this.context.emailService.send({ conversationId: target.conversation_id, bodyText: body, subject, recipients: [target.email],
-      idempotencyKey, scheduledDelivery: true, beforeProviderHandoff });
+      idempotencyKey: replyMessageId ? outreachExactTurnKey(target.conversation_id, replyMessageId) : idempotencyKey,
+      scheduledDelivery: true, beforeProviderHandoff });
   }
 
   async generateReply(target, conversation, message, category) {

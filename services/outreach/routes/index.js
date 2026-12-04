@@ -7,6 +7,7 @@ import { runBookFeatureAssessment } from "../bookFeature/run.js";
 import { BookFeatureRepository } from "../bookFeature/repository.js";
 import { BookFeatureDispatchWorker } from "../bookFeature/dispatchWorker.js";
 import { ControlledGuestOutbox } from "../services/controlledGuestOutbox.js";
+import { controlledAssessmentAdmission, isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
 import { handleBookFeatureInbound, verifyInboundSignature } from "../bookFeature/inboundLifecycle.js";
 import { runKeyword } from "../services/outreachService.js";
 import { runNextBatch, resetProgress } from "../services/batchService.js";
@@ -44,10 +45,13 @@ router.get("/book-feature/status", asyncRoute(async (_req, res) => {
   const repository = await bookFeatureRepository(res);
   if (!repository) return;
   const mode = await repository.mode();
+  const { getCommsHubRuntimeReadiness } = await import("../../comms-hub/runtime.js");
+  const workerRunning = getCommsHubRuntimeReadiness().workers?.controlledOutreachDispatch === true;
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, service: "book_feature_outreach", mode: mode.effective, configurationVersion: mode.version,
     killSwitch: mode.killSwitch, testRecipientsConfigured: mode.testRecipients.length, perRunCap: mode.perRunCap,
     dailyCap: mode.dailyCap, dispatchEnabled: mode.effective === "controlled_test" && !mode.killSwitch,
+    automaticDispatch: { workerRunning, singleInboxApproved: isSingleInboxDispatchApproved(mode) },
     schedulerOwner: "MAST", pilotAuthorised: mode.effective === "pilot" });
 }));
 
@@ -147,18 +151,28 @@ router.post("/book-feature/inbound", outreachWebhookRateLimit, asyncRoute(async 
   res.status(202).json({ ok: true, ...result });
 }));
 
-router.post("/book-feature/run", asyncRoute(async (req, res) => {
+const assessScheduledBookFeature = asyncRoute(async (req, res) => {
+  const controlledTest = req.path === "/book-feature/controlled-assessment";
   const now = new Date();
   const occurrence = scheduledLondonOccurrence(now);
   if (!occurrence) return res.status(409).json({ ok: false, error: "Outside Book Feature assessment window." });
   const repository = await bookFeatureRepository(res);
   if (!repository) return;
   const job = await startAsyncServiceRouteJob({ service: "book-feature", lane: "run", req,
-    payload: { sessionId: occurrence.id },
+    payload: { sessionId: controlledTest ? `controlled-${occurrence.id}` : occurrence.id },
     statusBasePath: "/outreach/book-feature/jobs", reuseTerminal: true,
-    runner: () => runBookFeatureAssessment({ now, repository }) });
+    runner: async () => {
+      if (controlledTest) {
+        const admission = await controlledAssessmentAdmission(repository, "book_feature");
+        if (!admission.allowed) return { ok: true, skipped: true, reason: admission.reason, dispatched: 0 };
+        return runBookFeatureAssessment({ now, repository, singleInboxVersion: admission.version });
+      }
+      return runBookFeatureAssessment({ now, repository });
+    } });
   res.status(202).json(job);
-}));
+});
+router.post("/book-feature/run", assessScheduledBookFeature);
+router.post("/book-feature/controlled-assessment", assessScheduledBookFeature);
 
 router.get("/book-feature/jobs/run/:sessionId", asyncRoute(async (req, res) => {
   res.set("Cache-Control", "no-store");
@@ -211,11 +225,21 @@ router.post("/keyword", requestDedupe("outreach:keyword"), asyncRoute(async (req
   res.json({ ok: true, ...result });
 }));
 
-router.post("/batch/next", asyncRoute(async (req, res) => {
-  const result = await runNextBatch({ triggerRunKey: getRequestIdempotencyKey(req) || "" });
+const assessScheduledGuestArticle = asyncRoute(async (req, res) => {
+  let singleInboxVersion = null;
+  if (req.path === "/guest-article/controlled-assessment") {
+    const repository = await bookFeatureRepository(res);
+    if (!repository) return;
+    const admission = await controlledAssessmentAdmission(repository, "guest_article");
+    if (!admission.allowed) return res.json({ ok: true, skipped: true, reason: admission.reason });
+    singleInboxVersion = admission.version;
+  }
+  const result = await runNextBatch({ triggerRunKey: getRequestIdempotencyKey(req) || "", singleInboxVersion });
   res.set("Cache-Control", "no-store");
   res.json(result);
-}));
+});
+router.post("/batch/next", assessScheduledGuestArticle);
+router.post("/guest-article/controlled-assessment", assessScheduledGuestArticle);
 
 router.post("/batch/reset", requestDedupe("outreach:batchReset"), asyncRoute(async (req, res) => {
   const parsed = validateBody(outreachResetBodySchema, req.body);

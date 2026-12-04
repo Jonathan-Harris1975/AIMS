@@ -1148,7 +1148,9 @@ export function createCommsHubRouter({
   router.post("/conversations/:conversationId/email", permit("send_reply"), async (req, res, next) => {
     try { const result = await contextProvider().emailService.send({ conversationId: req.params.conversationId, bodyText: req.body?.bodyText, bodyHtml: req.body?.bodyHtml,
        subject: req.body?.subject, recipients: req.body?.recipients || [], cc: req.body?.cc || [], attachments: [], attachmentIds: req.body?.attachmentIds || [],
-          idempotencyKey: req.get("idempotency-key"), manualReply: true }); return res.json({ ok: true, ...result }); }
+          idempotencyKey: req.get("idempotency-key"), manualReply: true, outreachOperator: req.body?.outreachReplyMessageId ? {
+            identity: req.commsIdentity, messageId: boundedId(req.body.outreachReplyMessageId, "msg"),
+          } : null }); return res.json({ ok: true, ...result }); }
     catch (error) { next(error); }
   });
 

@@ -240,6 +240,6 @@ test("forced email replay can still be run deliberately outside business hours",
   const worker = new CommsHubEmailPollWorker({ context });
   const result = await worker.runOnce({ force: true, now: new Date("2026-09-06T20:00:00.000Z") });
   assert.equal(result.processed, 0);
-  assert.deepEqual(calls, { reset: 1, claim: 1, cursor: 1 });
+  assert.deepEqual(calls, { reset: 0, claim: 1, cursor: 1 });
 });
 

@@ -2,9 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
 import { BookFeatureRepository } from "../bookFeature/repository.js";
 import { OutreachRepository } from "./outreachRepository.js";
-import { classifyBookFeatureInbound } from "../bookFeature/inboundLifecycle.js";
+import { describeOutreachInboundTurn } from "../bookFeature/inboundLifecycle.js";
 import { checkCurrentContactAssessment } from "../bookFeature/contactEligibility.js";
 import { isAuthorisedOutreachSession } from "../utils/schedule.js";
+import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
 
 const first = (r) => r?.results?.[0] || null;
 const changes = (r) => Number(r?.meta?.changes || 0);
@@ -18,9 +19,10 @@ export class ControlledGuestOutbox {
     this.shared = new OutreachRepository(d1);
   }
 
-  async queue({ lead, pitch, keyword, validationExpiresAt, assessmentKey, recipientType }) {
+  async queue({ lead, pitch, keyword, validationExpiresAt, assessmentKey, recipientType, singleInboxVersion = null }) {
     const mode = await this.controls.mode();
-    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor || !mode.testRecipients.length) return null;
+    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor || !mode.testRecipients.length ||
+        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) return null;
     const at = this.now().toISOString();
     const recipient = normal(mode.testRecipients[0]);
     const domain = normal(lead.domain).replace(/^www\./, '');
@@ -61,13 +63,14 @@ export class ControlledGuestOutbox {
     return { recent: rows, statusCounts: (await this.d1.query("SELECT status,COUNT(*) AS total FROM guest_article_controlled_outbox GROUP BY status")).results || [] };
   }
 
-  async runOnce(context) {
+  async runOnce(context, { singleInboxVersion = null } = {}) {
     const at = this.now().toISOString();
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='unknown',last_error_code='lease_expired',
       lease_owner=NULL,lease_expires_at=NULL,updated_at=? WHERE status='leased' AND lease_expires_at<=?`, [at,at]);
     if (!isAuthorisedOutreachSession(this.now())) return { processed: false, reason: "outside_authorised_session" };
     const mode = await this.controls.mode();
-    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor) return { processed: false };
+    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor ||
+        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) return { processed: false };
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='cancelled',last_error_code='approval_changed_or_expired',updated_at=?
       WHERE status='queued' AND (configuration_version<>? OR expires_at<=?)`, [at,mode.version,at]);
     const owner = randomUUID();
@@ -92,6 +95,7 @@ export class ControlledGuestOutbox {
       const beforeProviderHandoff = async () => {
         const effective = await this.controls.mode();
         if (!isAuthorisedOutreachSession(this.now()) || effective.effective !== "controlled_test" || effective.killSwitch || effective.version !== row.configuration_version ||
+          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(effective, singleInboxVersion)) ||
           !await this.checkAssessment({ domain: row.official_domain, email: row.intended_email, recipientType: archived.recipientType,
             campaign: "guest_article", assessmentKey: archived.assessmentKey, now: this.now() })) return false;
         const now = this.now().toISOString();
@@ -143,7 +147,7 @@ export class ControlledGuestOutbox {
     if (!providerMessageId || !eventId) return { matched: false };
     const row = first(await this.d1.query("SELECT * FROM guest_article_controlled_outbox WHERE provider_message_id=? AND delivery_recipient=?", [providerMessageId,normal(sender)]));
     if (!row) return { matched: false };
-    const category = classifyBookFeatureInbound(text);
+    const { category, noReplyNeeded } = describeOutreachInboundTurn(text);
     const at = this.now().toISOString();
     const statements = [];
     if (!["malformed","bounce"].includes(category)) statements.push({ sql: `UPDATE guest_article_controlled_outbox SET status='delivered',
@@ -163,6 +167,6 @@ export class ControlledGuestOutbox {
     statements.push({ sql: "INSERT OR IGNORE INTO guest_article_controlled_events (id,outbox_id,category,created_at) VALUES (?,?,?,?)",
       params: [eventId,row.id,category,at] });
     const result = await this.d1.batch(statements);
-    return { matched: true, category, duplicate: changes(result[result.length-1]) !== 1 };
+    return { matched: true, category, noReplyNeeded, duplicate: changes(result[result.length-1]) !== 1 };
   }
 }

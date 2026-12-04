@@ -456,8 +456,9 @@ export class OneComMailClient {
     });
   }
 
-  async fetchMessages({ mailbox = "INBOX", afterUid = 0, limit = 25 } = {}) {
-    const boundedLimit = Math.min(Math.max(Number(limit) || 25, 1), 100);
+  async fetchMessages({ mailbox = "INBOX", afterUid = 0, limit = 25, includeRaw = false } = {}) {
+    // Raw evidence is available only to the one-message-at-a-time poll path.
+    const boundedLimit = includeRaw ? 1 : Math.min(Math.max(Number(limit) || 25, 1), 100);
     return this.withImapSession(async (session) => {
       const selected = await session.command(`EXAMINE ${quoteImap(mailbox)}`);
       const uidValidityLine = selected.lines.find((line) => /UIDVALIDITY/i.test(line)) || "";
@@ -471,7 +472,15 @@ export class OneComMailClient {
         const raw = fetched.literals[0];
         if (!raw) continue;
         session.stage = "message_parse";
-        messages.push({ uid, parsed: parseRawEmail(raw) });
+        let parsed;
+        try {
+          parsed = parseRawEmail(raw);
+        } catch (error) {
+          if (!includeRaw) throw error;
+          messages.push({ uid, raw, parseFailed: true });
+          continue;
+        }
+        messages.push({ uid, parsed, ...(includeRaw ? { raw } : {}) });
       }
       return { mailbox, uidValidity, messages, highestUid: uids.length ? Math.max(...uids) : Number(afterUid) || 0 };
     });
