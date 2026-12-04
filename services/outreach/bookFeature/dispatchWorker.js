@@ -26,10 +26,12 @@ export class BookFeatureDispatchWorker {
       await this.repository.recoverExpiredOutboxLeases?.();
       return { processed: false, reason: "outside_authorised_session" };
     }
-    if (singleInboxVersion !== null && !isSingleInboxDispatchApproved(await this.repository.mode(), singleInboxVersion)) {
+    const approval = await this.repository.mode();
+    singleInboxVersion ??= approval.version;
+    if (!isSingleInboxDispatchApproved(approval, singleInboxVersion)) {
       return { processed: false, reason: "single_inbox_dispatch_not_authorised" };
     }
-    const lease = await this.repository.claimOutbox();
+    const lease = await this.repository.claimOutbox({ expectedConfigurationVersion: singleInboxVersion });
     if (!lease) return { processed: false, reason: "no_authorised_work" };
     let handoffStarted = false;
     let handoffRecorded = false;
@@ -39,7 +41,7 @@ export class BookFeatureDispatchWorker {
       const email = String(context?.email || "").toLowerCase();
       const controlled = config.effective === "controlled_test";
       if (config.killSwitch || config.effective !== "controlled_test" ||
-          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(config, singleInboxVersion)) ||
+          !isSingleInboxDispatchApproved(config, singleInboxVersion) ||
           (controlled && !config.testRecipients.includes(email))) {
         await this.repository.finishOutboxLease(lease, { status: "cancelled", failureClass: "policy", errorCode: "mode_or_kill_switch" });
         return { processed: true, status: "cancelled" };
@@ -68,7 +70,7 @@ export class BookFeatureDispatchWorker {
       // immediately before provider handoff.
       const finalConfig = await this.repository.mode();
       if (finalConfig.killSwitch || finalConfig.effective !== "controlled_test" ||
-          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(finalConfig, singleInboxVersion)) ||
+          !isSingleInboxDispatchApproved(finalConfig, singleInboxVersion) ||
           (finalConfig.effective === "controlled_test" && !finalConfig.testRecipients.includes(email)) ||
           await this.shared.isSuppressed(email, context.official_domain) ||
           (context.intended_email && await this.shared.isSuppressed(context.intended_email, context.official_domain))) {
@@ -86,7 +88,7 @@ export class BookFeatureDispatchWorker {
         return { processed: true, status: "cancelled" };
       }
       const contentHash = createHash("sha256").update(`${archived.pitch.subject}\n${archived.pitch.body}`).digest("hex");
-      if (!await this.repository.admitHandoff(lease, contentHash)) {
+      if (!await this.repository.admitHandoff(lease, contentHash, singleInboxVersion)) {
         await this.repository.finishOutboxLease(lease, { status: "cancelled", failureClass: "policy", errorCode: "atomic_admission_denied" });
         return { processed: true, status: "cancelled" };
       }
@@ -97,7 +99,7 @@ export class BookFeatureDispatchWorker {
         idempotencyKey: context.idempotency_key, scheduledDelivery: true, beforeProviderHandoff: async () => {
           const latest = await this.repository.mode();
           return Boolean(scheduledLondonOccurrence(this.now())) && latest.effective === "controlled_test" && !latest.killSwitch && latest.testRecipients.includes(email) &&
-            (singleInboxVersion === null || isSingleInboxDispatchApproved(latest, singleInboxVersion)) &&
+            isSingleInboxDispatchApproved(latest, singleInboxVersion) &&
             !(await this.shared.isSuppressed(email, context.official_domain)) &&
             !(context.intended_email && await this.shared.isSuppressed(context.intended_email, context.official_domain)) &&
             Date.parse(lease.lease_expires_at) > this.now().getTime() &&

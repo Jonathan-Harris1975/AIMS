@@ -8,7 +8,7 @@ import { isAuthorisedOutreachSession, londonParts } from "../services/outreach/u
 
 function d1Fixture() {
   const db = new DatabaseSync(":memory:");
-  for (const name of ["0028_book_feature_outreach", "0029_guest_article_run_ledger", "0030_outreach_production_controls"]) {
+  for (const name of ["0028_book_feature_outreach", "0029_guest_article_run_ledger", "0030_outreach_production_controls", "0031_guest_article_controlled_outbox"]) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
   const query = async (sql, params = []) => {
@@ -240,4 +240,32 @@ test("Guest Article automation failures cannot become successful zero-send occur
   const stored = db.prepare("SELECT status,error_code FROM comms_hub_guest_article_runs").get();
   assert.equal(stored.status, "failed");
   assert.equal(stored.error_code, "GUEST_ARTICLE_AUTOMATION_FAILURES");
+});
+
+test("a regular Guest Article run pins the controlled approval and does not replay it after an existing receipt", async (t) => {
+  const { db, d1 } = d1Fixture(); t.after(() => db.close());
+  const previous = process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+  process.env.AIMS_OPERATION_OUTREACH_ENABLED = "true";
+  t.after(() => {
+    if (previous === undefined) delete process.env.AIMS_OPERATION_OUTREACH_ENABLED;
+    else process.env.AIMS_OPERATION_OUTREACH_ENABLED = previous;
+  });
+  db.exec(`UPDATE book_feature_configuration SET mode='controlled_test',kill_switch=0,approval_actor='operator',
+    test_recipients_json='["test@example.org"]',per_run_cap=1,daily_cap=1`);
+  let current = new Date("2026-11-30T09:00:00.000Z");
+  let executed = 0;
+  const options = { now: () => current, getContext: async () => ({ d1 }), execute: async ({ singleInboxVersion }) => {
+    assert.equal(singleInboxVersion, 2);
+    executed += 1;
+    return { processed: 1, automation: { queued: 1 } };
+  } };
+  assert.equal((await runNextBatch({ ...options, singleInboxVersion: 1 })).reason, "controlled_test_not_authorised");
+  assert.equal((await runNextBatch(options)).status, "completed");
+  db.exec(`INSERT INTO guest_article_controlled_outbox(id,run_key,opportunity_key,intended_email,official_domain,delivery_recipient,subject,
+    body_key,content_sha256,qa_score,qa_version,configuration_version,source_url,validation_expires_at,status,created_at,updated_at,expires_at)
+    VALUES ('approved-receipt','old-run','target','editor@example.net','example.net','test@example.org','fixture',
+    'outreach/private.json','sha',9.5,'fixture-qa',2,'https://example.net','2026-12-07','accepted','2026-11-30','2026-11-30','2026-12-07')`);
+  current = new Date("2026-12-02T09:00:00.000Z");
+  assert.equal((await runNextBatch(options)).reason, "controlled_item_already_recorded");
+  assert.equal(executed, 1);
 });

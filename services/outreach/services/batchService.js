@@ -1,4 +1,4 @@
-import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
+import { controlledAssessmentAdmission } from "./controlledDispatchPolicy.js";
 import fs from "fs";
 import path from "path";
 
@@ -189,6 +189,7 @@ async function runBatchWork({ triggerRunKey = "", recovering = false, singleInbo
         lastTriggeredAt: new Date(now).toISOString(),
         lastTriggerRunKey: trigger || progress.lastTriggerRunKey || null,
       });
+      if (singleInboxVersion !== null && automation.queued > 0) break;
       if (delayMs > 0 && processed < batchSize) await wait(delayMs);
       if (!cycle && index >= keywords.length) break;
     }
@@ -254,8 +255,10 @@ export async function runNextBatch({ triggerRunKey = "", now = () => new Date(),
   if (!context?.d1) throw new Error("Durable Comms Hub D1 is required for Guest Article occurrence control.");
   const controls = new BookFeatureRepository(context.d1, { now });
   const mode = await controls.mode();
-  if (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion)) {
-    return { ok: true, skipped: true, reason: "controlled_approval_changed" };
+  if (mode.effective === "controlled_test" || singleInboxVersion !== null) {
+    const approval = await controlledAssessmentAdmission(controls, "guest_article", { expectedVersion: singleInboxVersion, mode });
+    if (!approval.allowed) return { ok: true, skipped: true, reason: approval.reason };
+    singleInboxVersion = approval.version;
   }
   if (["disabled", "suspended"].includes(mode.effective)) {
     return { ok: false, processed: 0, skipped: true, status: "blocked", reason: "OUTREACH_MODE_BLOCKS_DISCOVERY" };

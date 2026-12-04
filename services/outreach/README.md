@@ -6,7 +6,13 @@
 
 This is a separate service under `/outreach/book-feature`. It shares Comms Hub D1 suppression, email delivery and inbound infrastructure. Migrations `0028_book_feature_outreach` and `0030_outreach_production_controls` own campaigns, occurrence leases, evidence, verified organisations, contacts, opportunities, immutable pitch/QA versions, cross-campaign reservations, outbox delivery, inbound events, cost attribution and audit evidence.
 
-The initial effective mode is `assessment` with the kill switch engaged. Environment `disabled` or `suspended` overrides database state. Authenticated, administrator-only controls can select `disabled`, `assessment` or `suspended`. `controlled_test` can only be enabled through `PUT /outreach/book-feature/controlled-test` with one to five explicit test inboxes, per-run/daily caps, a reason and the expected configuration version. Prospect delivery is not enabled by that mode: the outbox stores an allowlisted delivery override and preserves the intended verified contact separately. Pilot mode has no operator endpoint until acceptance is complete.
+The initial effective mode is `assessment` with the kill switch engaged. Environment `disabled` or `suspended` overrides database state.
+Authenticated, administrator-only controls can select `disabled`, `assessment` or `suspended`.
+`controlled_test` requires exactly one expressly approved test inbox, caps of one per run and day,
+an approval reason and the expected configuration version through `PUT /outreach/book-feature/controlled-test`.
+Each campaign can queue one controlled item independently per approval version; both campaigns share the daily provider cap of one.
+The outbox stores the approved inbox separately from the intended verified contact. Controlled tests cannot deliver to prospects.
+Pilot enrolment requires a separate explicit release after controlled acceptance, and there is no operator endpoint to enable it.
 
 MAST owns the Tuesday/Thursday 09:00 Europe/London schedule. It remains manual by default until the controlled test passes. `POST /outreach/book-feature/run` accepts the 09:00–11:00 local catch-up window, claims and renews a durable per-date lease, verifies the catalogue/PDF, classifies exact passages, performs bounded current-source research, safely fetches source pages, requires corroborated identity/domain evidence, persists deterministic scoring, discovers traceable contacts, requires valid address verification and a private lawful-basis assessment, then drafts and independently reviews a private pitch through the central model router. One repair is permitted. Failed or missing gates stop the workflow.
 

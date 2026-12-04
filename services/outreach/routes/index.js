@@ -50,7 +50,7 @@ router.get("/book-feature/status", asyncRoute(async (_req, res) => {
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, service: "book_feature_outreach", mode: mode.effective, configurationVersion: mode.version,
     killSwitch: mode.killSwitch, testRecipientsConfigured: mode.testRecipients.length, perRunCap: mode.perRunCap,
-    dailyCap: mode.dailyCap, dispatchEnabled: mode.effective === "controlled_test" && !mode.killSwitch,
+    dailyCap: mode.dailyCap, dispatchEnabled: isSingleInboxDispatchApproved(mode),
     automaticDispatch: { workerRunning, singleInboxApproved: isSingleInboxDispatchApproved(mode) },
     schedulerOwner: "MAST", pilotAuthorised: mode.effective === "pilot" });
 }));
@@ -82,6 +82,11 @@ router.put("/book-feature/mode", asyncRoute(async (req, res) => {
 
 router.put("/book-feature/controlled-test", asyncRoute(async (req, res) => {
   if (!requireAdminMutation(req, res)) return;
+  if (!Array.isArray(req.body?.recipients) || req.body.recipients.length !== 1 ||
+      (req.body?.perRunCap !== undefined && req.body.perRunCap !== 1) ||
+      (req.body?.dailyCap !== undefined && req.body.dailyCap !== 1)) {
+    return res.status(400).json({ ok: false, error: "Controlled testing requires exactly one approved inbox and caps of one." });
+  }
   const repository = await bookFeatureRepository(res);
   if (!repository) return;
   const mode = await repository.configureControlledTest({ recipients: req.body?.recipients,
@@ -98,8 +103,13 @@ router.post("/book-feature/dispatch/once", asyncRoute(async (req, res) => {
   if (!repository) return;
   const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
   const context = getCommsHubContext();
-  let result = await new BookFeatureDispatchWorker({ repository, context }).runOnce();
-  if (!result.processed) result = await new ControlledGuestOutbox(context.d1).runOnce(context);
+  const mode = await repository.mode();
+  if (!isSingleInboxDispatchApproved(mode)) {
+    return res.status(409).json({ ok: false, processed: false, reason: "single_inbox_dispatch_not_authorised" });
+  }
+  const dispatchScope = { singleInboxVersion: mode.version };
+  let result = await new BookFeatureDispatchWorker({ repository, context }).runOnce(dispatchScope);
+  if (!result.processed) result = await new ControlledGuestOutbox(context.d1).runOnce(context, dispatchScope);
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, ...result });
 }));
@@ -221,7 +231,18 @@ router.post("/keyword", requestDedupe("outreach:keyword"), asyncRoute(async (req
     return res.status(400).json({ ok: false, error: parsed.error });
   }
 
-  const result = await runKeyword(parsed.data.keyword);
+  const repository = await bookFeatureRepository(res);
+  if (!repository) return;
+  const mode = await repository.mode();
+  let singleInboxVersion = null;
+  if (mode.effective === "controlled_test") {
+    const admission = await controlledAssessmentAdmission(repository, "guest_article", { mode });
+    if (!admission.allowed) return res.json({ ok: true, skipped: true, reason: admission.reason });
+    singleInboxVersion = admission.version;
+  } else if (mode.effective !== "assessment") {
+    return res.status(409).json({ ok: false, skipped: true, reason: "OUTREACH_MODE_BLOCKS_DISCOVERY" });
+  }
+  const result = await runKeyword(parsed.data.keyword, { singleInboxVersion });
   res.json({ ok: true, ...result });
 }));
 

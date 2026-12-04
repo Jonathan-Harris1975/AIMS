@@ -21,8 +21,7 @@ export class ControlledGuestOutbox {
 
   async queue({ lead, pitch, keyword, validationExpiresAt, assessmentKey, recipientType, singleInboxVersion = null }) {
     const mode = await this.controls.mode();
-    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor || !mode.testRecipients.length ||
-        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) return null;
+    if (!isSingleInboxDispatchApproved(mode, singleInboxVersion ?? mode.version)) return null;
     const at = this.now().toISOString();
     const recipient = normal(mode.testRecipients[0]);
     const domain = normal(lead.domain).replace(/^www\./, '');
@@ -46,13 +45,17 @@ export class ControlledGuestOutbox {
       (id,run_key,opportunity_key,intended_email,official_domain,delivery_recipient,subject,body_key,content_sha256,
        qa_score,qa_version,configuration_version,source_url,validation_expires_at,status,created_at,updated_at,expires_at)
       SELECT ?,?,?,?,?,?,?,?,?,?,'guest-article-pitch-qa-v1',?,?,?,'queued',?,?,?
-      WHERE EXISTS (SELECT 1 FROM book_feature_configuration f WHERE f.singleton=1 AND f.mode='controlled_test' AND f.kill_switch=0 AND f.version=?)
+      WHERE EXISTS (SELECT 1 FROM book_feature_configuration f WHERE f.singleton=1 AND f.mode='controlled_test' AND f.kill_switch=0 AND f.version=?
+        AND f.approval_actor IS NOT NULL AND f.per_run_cap=1 AND f.daily_cap=1 AND json_array_length(f.test_recipients_json)=1
+        AND json_extract(f.test_recipients_json,'$[0]')=?)
+      AND NOT EXISTS (SELECT 1 FROM guest_article_controlled_outbox prior WHERE prior.configuration_version=?
+        AND prior.status IN ('queued','leased','accepted','delivered','unknown','bounced','quarantined'))
       AND NOT EXISTS (SELECT 1 FROM comms_hub_outreach_suppression s WHERE lower(s.email) IN (?,?) OR
         (s.domain<>'' AND lower(s.domain) IN (?,?)))
       AND (SELECT COUNT(*) FROM guest_article_controlled_outbox WHERE run_key=? AND status IN ('queued','leased','accepted','delivered','unknown'))<?
       AND (SELECT COUNT(*) FROM guest_article_controlled_outbox WHERE substr(created_at,1,10)=? AND status IN ('queued','leased','accepted','delivered','unknown'))<?`,
       [id,runKey,opportunity,email,domain,recipient,pitch.subject,key,contentHash,pitch.qa.score,mode.version,source.href,validationExpiresAt,
-       at,at,new Date(Date.parse(at)+24*60*60_000).toISOString(),mode.version,email,recipient,domain,recipient.split("@")[1],
+       at,at,new Date(Date.parse(at)+24*60*60_000).toISOString(),mode.version,recipient,mode.version,email,recipient,domain,recipient.split("@")[1],
        runKey,mode.perRunCap,at.slice(0,10),mode.dailyCap]);
     return changes(result) === 1 ? { id, status: "queued" } : null;
   }
@@ -69,8 +72,8 @@ export class ControlledGuestOutbox {
       lease_owner=NULL,lease_expires_at=NULL,updated_at=? WHERE status='leased' AND lease_expires_at<=?`, [at,at]);
     if (!isAuthorisedOutreachSession(this.now())) return { processed: false, reason: "outside_authorised_session" };
     const mode = await this.controls.mode();
-    if (mode.effective !== "controlled_test" || mode.killSwitch || !mode.approvalActor ||
-        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) return { processed: false };
+    singleInboxVersion ??= mode.version;
+    if (!isSingleInboxDispatchApproved(mode, singleInboxVersion)) return { processed: false, reason: "single_inbox_dispatch_not_authorised" };
     await this.d1.query(`UPDATE guest_article_controlled_outbox SET status='cancelled',last_error_code='approval_changed_or_expired',updated_at=?
       WHERE status='queued' AND (configuration_version<>? OR expires_at<=?)`, [at,mode.version,at]);
     const owner = randomUUID();
@@ -95,17 +98,22 @@ export class ControlledGuestOutbox {
       const beforeProviderHandoff = async () => {
         const effective = await this.controls.mode();
         if (!isAuthorisedOutreachSession(this.now()) || effective.effective !== "controlled_test" || effective.killSwitch || effective.version !== row.configuration_version ||
-          (singleInboxVersion !== null && !isSingleInboxDispatchApproved(effective, singleInboxVersion)) ||
+          !isSingleInboxDispatchApproved(effective, singleInboxVersion) ||
           !await this.checkAssessment({ domain: row.official_domain, email: row.intended_email, recipientType: archived.recipientType,
             campaign: "guest_article", assessmentKey: archived.assessmentKey, now: this.now() })) return false;
         const now = this.now().toISOString();
         const result = await this.d1.query(`INSERT OR IGNORE INTO book_feature_audit
           (id,entity_type,entity_id,action,actor,evidence_json,created_at)
-          SELECT ?,'outbox',g.id,'handoff_admitted',f.approval_actor,json_object('runKey',g.run_key,'campaign','guest_article'),?
+          SELECT ?,'outbox',g.id,'handoff_admitted',f.approval_actor,json_object('runKey',g.run_key,'campaign','guest_article','version',f.version),?
           FROM guest_article_controlled_outbox g JOIN book_feature_configuration f ON f.singleton=1
           WHERE g.id=? AND g.status='leased' AND g.lease_owner=? AND g.lease_expires_at>? AND g.expires_at>?
           AND g.validation_expires_at>? AND f.mode='controlled_test' AND f.kill_switch=0 AND f.version=g.configuration_version AND f.approval_actor IS NOT NULL
-          AND EXISTS (SELECT 1 FROM json_each(f.test_recipients_json) WHERE value=g.delivery_recipient)
+          AND f.per_run_cap=1 AND f.daily_cap=1 AND json_array_length(f.test_recipients_json)=1
+           AND json_extract(f.test_recipients_json,'$[0]')=g.delivery_recipient AND lower(g.intended_email)<>lower(g.delivery_recipient)
+           AND NOT EXISTS (SELECT 1 FROM guest_article_controlled_outbox prior WHERE prior.id<>g.id AND prior.configuration_version=f.version
+             AND prior.status IN ('accepted','delivered','unknown','bounced'))
+           AND NOT EXISTS (SELECT 1 FROM book_feature_audit a JOIN guest_article_controlled_outbox previous ON previous.id=a.entity_id
+             WHERE a.action='handoff_admitted' AND previous.id<>g.id AND previous.configuration_version=f.version)
           AND NOT EXISTS (SELECT 1 FROM comms_hub_outreach_suppression s WHERE lower(s.email) IN (g.intended_email,g.delivery_recipient)
             OR (s.domain<>'' AND lower(s.domain) IN (g.official_domain,substr(g.delivery_recipient,instr(g.delivery_recipient,'@')+1))))
           AND EXISTS (SELECT 1 FROM outreach_target_reservations t WHERE t.target_key=g.official_domain AND t.opportunity_id=g.opportunity_key
