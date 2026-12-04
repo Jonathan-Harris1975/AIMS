@@ -581,8 +581,8 @@ async function generateArtworkBase64(prompt, options = {}) {
       await withDailyArtworkQaBudget(() => {
         evidence.runDailyPixelQa = AsyncResource.bind((audit) => audit());
         evidence.hasDailyPixelQaRecovery = AsyncResource.bind(() => {
-          const { limits, used } = currentTaskRepairBudget().snapshot();
-          return used.recoveries < limits.recoveries;
+          const budget = currentTaskRepairBudget()?.snapshot();
+          return Boolean(budget && budget.used.recoveries < budget.limits.recoveries);
         });
       });
     }

@@ -68,20 +68,30 @@ test("Thursday promotion retains the original brand voice and podcast-only audio
   assert.match(prompt.user, /permissions failures/);
 });
 
-test("Thursday promotion binds the published episode title instead of trusting a speculative model title", () => {
-  const episode = { title: "The Real Published Episode" };
+test("Thursday promotion uses verified metadata and discards conflicting generated episode claims", () => {
+  const episode = { title: "The Real Published Episode", description: "A practical look at deployment." };
   const output = normalisePodcastPromoOutput(JSON.stringify({
     title: "Tomorrow's Imaginary Episode",
-    topic: "Model deployment",
-    content: "A practical look at what failed in production and what operators can learn.",
+    topic: "Imaginary topic",
+    content: "Listen to Tomorrow's Imaginary Episode on Turing's Torch.",
     imagePrompt: "Technical editorial artwork",
   }), episode);
-
   assert.equal(output.title, episode.title);
-  assert.match(output.content, /^The Real Published Episode\./);
-  assert.doesNotMatch(output.title, /Imaginary/);
+  assert.equal(output.topic, episode.title);
+  assert.match(output.content, /Available on Turing's Torch/);
+  assert.ok(output.content.includes(episode.title));
+  assert.ok(output.content.includes(episode.description));
+  assert.doesNotMatch(output.content, /Imaginary/);
+  assert.equal(output.imagePrompt, "Technical editorial artwork");
 });
 
+test("Thursday promotion preserves preview status even when generated copy claims availability", () => {
+  const episode = { title: "Verified Friday Episode", mode: "preview", description: "A discussion of inference costs." };
+  const output = normalisePodcastPromoOutput(JSON.stringify({ title: episode.title, content: "Available now: Verified Friday Episode and Another Episode." }), episode);
+  assert.match(output.content, /Coming Friday/);
+  assert.doesNotMatch(output.content, /Available now|Another Episode/);
+  assert.throws(() => normalisePodcastPromoOutput("{}", {}), /Verified podcast episode title is missing/);
+});
 
 test("verified upcoming Friday metadata uses the previous week's transcript only for style", async () => {
   const entries = {
