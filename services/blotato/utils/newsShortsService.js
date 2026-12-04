@@ -457,7 +457,8 @@ deliberate change. Do not randomly switch between unrelated people, abstract gra
 8. FLOW. Use this arc unless the lane demands a tighter variant: Hook → context/problem → consequence → practical meaning/action → takeaway. Each scene must hand the viewer naturally into the next.
 9. SOURCE-GROUNDED VISUALS. Every scene must visibly contain concrete source-specific anchors such as the named place, industry, equipment, job role, product \
 or affected environment. A generic office person is not source grounding.
-10. VISUAL PROGRESSION. Each scene must show a different stage, action, scale or consequence. Open on the actual source-specific environment or object before a human reaction; never repeat the same seated person, portrait or desk composition.
+10. VISUAL PROGRESSION. Each scene must show a different stage, action, scale or consequence. Open on the actual source-specific environment or object before a human reaction; \
+never repeat the same seated person, portrait or desk composition.
 11. NO GENERIC METAPHOR PROPS. Never substitute board games, playing cards, chess pieces, dominoes, toy people, miniature buildings, puzzles or abstract blocks for the real source context.
 12. HAND SAFETY. Never request visible hands, fingers, typing hands, pointing hands, phones held in hands, handshakes or close-up gestures. If a human is shown, crop below the \
 shoulders or place hands completely outside frame.
@@ -955,14 +956,14 @@ export function buildBlotatoVideoInputs(pack = {}) {
   const brief = pack.creativeDirection;
   const scenes = brief?.topic ? normalised.map((scene, index) => {
     const planned = pack.storyboard?.[index];
-    const concept = cleanText(planned?.visualConcept || scene.mediaSource, 250);
+    const concept = cleanText(stripFluxPromptScaffolding(planned?.visualConcept || scene.mediaSource), 250);
     const topic = cleanText(brief.topic, 140);
     const phase = index === 0 ? "Establish the actual setting and central subject" :
       index === normalised.length - 1 ? "Show the practical outcome or unresolved consequence" :
       ["Show the concrete process in action", "Show the affected object or consequence", "Show the real verification or decision point"][(index - 1) % 3];
     // Put the source and scene action ahead of style; the provider uses the
     // manual mediaSource, not the AIMS-only storyboard fields.
-    const direction = [topic, phase, concept, cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90)].filter(Boolean).join(". ");
+    const direction = [topic, concept, phase, cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90)].filter(Boolean).join(". ");
     return { ...scene, mediaSource: enforceTextFreeVisualPrompt(direction, 900, index) };
   }) : normalised;
   return {
