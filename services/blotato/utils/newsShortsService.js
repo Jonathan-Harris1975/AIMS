@@ -124,7 +124,7 @@ function stripPromptBans(value = "") {
 
 function fluxSceneShotDirection(index = 0) {
   const directions = [
-    "medium close-up opening frame with the tension obvious at a glance",
+    "high-contrast opening frame mid-action, source problem in foreground",
     "medium operational shot showing the process or workflow change",
     "tight consequence shot showing the equipment, condition or impact",
     "over-shoulder verification shot showing the human decision point",
@@ -463,6 +463,20 @@ never repeat the same seated person, portrait or desk composition.
 12. HAND SAFETY. Never request visible hands, fingers, typing hands, pointing hands, phones held in hands, handshakes or close-up gestures. If a human is shown, crop below the \
 shoulders or place hands completely outside frame.
 
+# Opening, silent viewing and early payoff
+- 0–3 seconds: start mid-action with one recognisable object, failure or decision from this story, big enough to read on a phone. Use a distinct angle and a foreground/background \
+contrast. Make any human reaction secondary to that event. Design for a still frame first; movement, if enabled, must reveal it rather than merely zoom into a desk portrait. No \
+greeting, title card, fade-in instruction or slow reveal.
+- Narration starts on the first word. Write a complete, meaningful opening clause of 4–7 short words that names the problem, benefit or stakes before background or attribution. It must \
+work as the first auto-caption fragment on mute, without a label, a number alone, or a vague imperative. Use the selected hook verbatim at the start of both script and scenes[0].script.
+- 3–15 seconds: deliver one immediately useful check, comparison or decision rule in plain language, accompanied by a distinct visual consequence. Give viewers something to try or \
+notice before they hear a long setup. Show who stands to gain or lose and what changes for them. Do not promise a framework or list unless the short actually delivers it.
+- Separate observed fact, forecast and editorial advice. Keep attribution, qualifiers and forecast horizon on supported statistics; never turn a forecast into an observed result. Add no \
+numbers, examples presented as fact, or guaranteed outcomes from the quality brief.
+- For muted viewing, pair each short spoken phrase with a visible cause or consequence. Reserve a clean caption area; real captions come from the voiceover, never from the image \
+generator. A comparison can be two recognisable physical states; no generated charts with numbers, copy, or fake UI.
+- Close by paying off the opening with one achievable next step. Let human stakes come from the real trade-off, not corporate language, scare tactics, shouty cues or engagement bait.
+
 # Writing style
 - British English.
 - Spartan and informative.
@@ -536,8 +550,8 @@ Return exactly one JSON object with these keys:
   "internalTitle": "short working title, max 80 chars",
   "lane": "${laneConfig.slug}",
   "angle": "one sentence explaining the editorial angle",
-  "hook": "opening line following the ${laneConfig.slug} hook rule — see system prompt. No word-count restriction. Content determines length.",
-  ${requestHookAlt ? `"hookAlt": "a second candidate hook for the same lane using a different hook pattern from the system prompt — do not repeat the primary hook structure",` : `"hookAlt": "",`}
+  "hook": "6 to 18 spoken words following the ${laneConfig.slug} hook rule, beginning with a self-contained 4–7 word clause. Copy verbatim to both narration openings.",
+  ${requestHookAlt ? `"hookAlt": "a second phrasing of the same factual premise and payoff, fitting the same opening shot and next line; use a different hook structure",` : `"hookAlt": "",`}
   "editorialHooks": ["selected source-grounded opening line", "alternative opening line with a different angle", "third opening line with another angle"],
   "script": "one continuous spoken story in natural British English, aim for about ${targetScriptWords} words for this story, while staying between ${MIN_SCRIPT_WORDS} and ${MAX_SCRIPT_WORDS} words",
   "narrativeArc": "one sentence describing the complete hook-to-takeaway progression",
@@ -566,7 +580,8 @@ Scene rules:
 - Each scene must include a mediaSource and script.
 - Write the full narrative arc first, then divide it into scenes. Never generate scenes as independent sentence illustrations.
 - Scene scripts must be complete spoken thoughts, normally 12-30 words each. Do not output caption-like fragments such as "and communication", "now baseline" or "candidates".
-- Scene 1 = hook/tension. Middle scenes = context, consequence and practical meaning. Final scene = takeaway/action.
+- Scene 1 = start with the exact selected hook, show a source-specific problem already in progress and give the first useful point without waiting for the next cut. Scene 2 = a distinct \
+view of its consequence and an actionable check. Middle scenes develop proof and limitation. Final scene = payoff/action.
 - Every mediaSource must inherit visualContinuity so the same visual world persists across the short. Deliberate scene changes must still preserve palette, lighting and camera grammar.
 - Each mediaSource must describe a specific physical scene, not a generic instruction.
 - If the image profile is Flux Schnell, build each mediaSource as a positive visual brief in this order: subject, action, real environment, composition, lighting, style.
@@ -576,9 +591,9 @@ Scene rules:
 - The first scene must immediately show the article's real-world tension, not a generic reaction portrait.
 - CRITICAL: every mediaSource must obey this absolute rule: ${BLOTATO_STRICT_NO_TEXT_RULE}
 - Use the lane visual signature: ${laneConfig.visualSignature}
-- ${HUMAN_VISUALS_ENABLED ? `At least ${HUMAN_VISUAL_MIN_SCENES} scenes must include believable adult human presence through face, hands, body language, posture or a clearly \
+- ${HUMAN_VISUALS_ENABLED ? `At least ${HUMAN_VISUAL_MIN_SCENES} scenes must include believable adult human presence through face, body language, posture or a clearly \
 human workplace/customer/creator moment. Do not use Jonathan Harris, celebrities or children.` : "Human subjects are optional for this run."}
-- First frame rule: the first scene must contain a human visual anchor plus the story tension. No object-only opener.
+- First frame rule: show the equipment, affected object or decision visibly mid-action. When a person is present, compose them around the story tension, not as a generic face at a screen.
 - Hook performance rule: the hook must be 6 to 18 words, name the tool/model/source anchor where possible, include contrast or risk language such as "but", "risk", "fails", \
 "cost", "cuts" or "changes", and make the viewer consequence clear with "your", "teams", "workers", "customers", "workflow", "people" or "business". Weak descriptive hooks \
 will be rejected before video rendering.
@@ -602,7 +617,8 @@ Output rules:
 - Hashtags must be relevant to artificial intelligence, business, tools, work, podcast/news, or the article topic.
 - Instagram must have no more than 5 hashtags.
 - TikTok must have no more than 5 hashtags.
-- Keep captions platform-specific rather than copy-pasted.
+- Keep post captions platform-specific rather than copy-pasted. Lead each with the concrete viewer stake and the useful check, not a generic headline. Keep source qualifications intact \
+and do not promise a result the video does not deliver.
 - Do not add any text outside the JSON.
 - Do not truncate the JSON. Close every array and object.`,
   };
@@ -666,7 +682,7 @@ reader|customer|client|silhouette|portrait|shoulder|desk posture|expression|gest
 function humanVisualPromptSuffix(index = 0) {
   if (!HUMAN_VISUALS_ENABLED || index >= HUMAN_VISUAL_MIN_SCENES) return "";
   const cues = [
-    "Opening reaction: visible adult face and eyes turning towards the situation, natural expression, slow push-in; shoulders-up framing.",
+    "Opening reaction: visible adult face and eyes secondary to source action, shoulders-up framing.",
     "Include a professional adult shown shoulders-up beside the AI workflow, with hands and fingers completely outside frame and clear human decision tension.",
     "Include a professional adult silhouette or over-shoulder view showing the work context and consequence, composed so hands and fingers are not visible.",
   ];
@@ -766,7 +782,8 @@ function deriveSourceGroundedScenes(pack = {}, article = {}) {
   const signature = cleanText(laneConfig?.visualSignature || pack.visualDirection || "premium editorial documentary short", 300);
   const continuity = cleanText(pack.visualContinuity || pack.visualDirection || signature, 360);
   const phases = [
-    `Source context: ${context}. Opening close-up of a visible adult face and eyes reacting to the real source-specific risk; shoulders-up framing, slow push-in`,
+    `Source context: ${context}. Open on the concrete failure or decision already in progress, with a visible adult face and eyes secondary to the affected object or process; \
+high-contrast foreground, shoulders-up framing`,
     `Medium operational action in the same source environment: ${context}. Show the real process, machinery, product or job role changing, not a symbolic prop; different \
 camera angle and visible movement; hands fully outside crop`,
     `Tight source-specific consequence shot from: ${context}. Focus on actual equipment, conditions or affected workflow with a human face or upper body for scale; no office \
@@ -926,6 +943,8 @@ export function buildBlotatoVisualPrompt(pack = {}) {
     `Do not replace a source-specific scene with a generic office, warehouse, portrait, US map, abstract AI image or unrelated lifestyle footage.`,
     `SCENE PLAN:\n${scenePlan}`,
     `Opening hook: ${pack.hook}`,
+    "Open on the source-specific event already in progress. Make the first spoken caption fragment independently meaningful on mute; avoid a generic portrait or title card.",
+    "By 15 seconds show a new visual consequence and deliver a concrete check, comparison or decision. Use clean caption space and keep critical visual evidence clear of captions and app chrome.",
     `Editorial angle: ${pack.angle}`,
     `Narrative arc: ${pack.narrativeArc || "Hook to consequence to practical takeaway"}`,
     `Script: ${pack.script}`,
@@ -956,16 +975,17 @@ export function buildBlotatoVideoInputs(pack = {}) {
   const brief = pack.creativeDirection;
   const scenes = brief?.topic ? normalised.map((scene, index) => {
     const planned = pack.storyboard?.[index];
-    const concept = cleanText(stripFluxPromptScaffolding(planned?.visualConcept || scene.mediaSource), 250);
-    const topic = cleanText(brief.topic, 140);
-    const phase = index === 0 ? "Establish the actual setting and central subject" :
+    const concept = cleanText(stripFluxPromptScaffolding(scene.mediaSource || planned?.visualConcept), 400);
+    const topic = cleanText(brief.topic, 80);
+    const phase = index === 0 ? "Keep the focal action clear of subtitles" :
       index === normalised.length - 1 ? "Show the practical outcome or unresolved consequence" :
       ["Show the concrete process in action", "Show the affected object or consequence", "Show the real verification or decision point"][(index - 1) % 3];
     // Put the source and scene action ahead of style; the provider uses the
     // manual mediaSource, not the AIMS-only storyboard fields.
-    const sourceConcept = cleanText(concept.split(/Opening reaction:|Context reaction:|Closing reaction:/i)[0], 140);
+    const sourceConcept = cleanText(concept.split(/Opening reaction:|Context reaction:|Closing reaction:/i)[0], 240);
     const direction = [
-      topic, phase, sourceConcept, cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90),
+      cleanText(sourceConcept, usesFluxSchnellPromptProfile() ? 120 : 240),
+      topic, phase, cleanText(planned?.camera, 90), cleanText(brief.colourGuidance, 90),
     ].filter(Boolean).join(". ");
     return { ...scene, mediaSource: enforceTextFreeVisualPrompt(direction, 900, index) };
   }) : normalised;
@@ -1449,38 +1469,44 @@ function hookExpertScore(hook = "", laneConfig = {}) {
   return score;
 }
 
-/**
- * Selects the stronger hook from the pack using automated hook expert scoring.
- * Mutates pack.hook in place; logs which hook won and the score margin.
- * Returns the (possibly updated) pack.
- */
+// Manual template inputs narrate scenes, not pack.hook. An alternate
+// must be reflected in both spoken outputs or it is not safe to select.
+export function replaceBlotatoOpeningHook(pack = {}, alternate = "") {
+  const primary = cleanText(pack.hook, 400).replace(/[.!?]+$/, "");
+  const next = cleanText(alternate, 400);
+  if (!primary || !next) return false;
+  const prefix = new RegExp(`^${escapeRegExp(primary)}(?=[\\s.!?,;:]|$)[.!?]*`, "i");
+  const openingScene = pack.scenes?.[0];
+  if (!prefix.test(pack.script || "") || !prefix.test(openingScene?.script || "")) return false;
+  const replace = (value) => {
+    const rest = value.replace(prefix, "").trim();
+    if (!rest) return ensureSentence(next);
+    // A comma/dash/colon may continue the original hook grammatically.
+    // Only swap a complete opening, not a clause with an old continuation.
+    if (!/^[A-Z0-9“"'‘]/.test(rest)) return null;
+    return `${ensureSentence(next)} ${rest}`;
+  };
+  const script = replace(pack.script);
+  const opening = replace(openingScene.script);
+  if (!script || !opening) return false;
+  pack.script = script;
+  pack.scenes = [{ ...openingScene, script: opening }, ...pack.scenes.slice(1)];
+  pack.hook = next;
+  return true;
+}
+
 function applyHookExpertReview(pack = {}, laneConfig = {}) {
   if (HOOK_VARIANTS < 2) return pack;
   const hookAlt = cleanText(pack.hookAlt || "", 400);
   if (!hookAlt) return pack;
-
-  const primaryScore = hookExpertScore(pack.hook, laneConfig);
+  const primary = pack.hook;
+  const primaryScore = hookExpertScore(primary, laneConfig);
   const altScore = hookExpertScore(hookAlt, laneConfig);
-
-  if (altScore > primaryScore) {
+  if (altScore > primaryScore && replaceBlotatoOpeningHook(pack, hookAlt)) {
     warn("blotato.hook_expert.alt_selected", {
-      lane: laneConfig.slug,
-      selected: "hookAlt",
-      hookAlt,
-      hookPrimary: pack.hook,
-      scoreMargin: altScore - primaryScore,
-    });
-    pack.hook = hookAlt;
-  } else {
-    warn("blotato.hook_expert.primary_selected", {
-      lane: laneConfig.slug,
-      selected: "hook",
-      hook: pack.hook,
-      hookAlt,
-      scoreMargin: primaryScore - altScore,
+      lane: laneConfig.slug, selected: "hookAlt", hookAlt, hookPrimary: primary, scoreMargin: altScore - primaryScore,
     });
   }
-
   return pack;
 }
 

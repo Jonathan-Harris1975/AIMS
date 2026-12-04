@@ -99,3 +99,13 @@ test("finished-video contact sheet oversamples the first three seconds", () => {
   assert.deepEqual(times.slice(0, 3), [0.25, 1.15, 2.65]);
   assert.ok(times.at(-1) > 39);
 });
+
+test("finished-video review samples and scores the early payoff without inventing audio or motion", () => {
+  const times = renderedVideoSampleTimes(47, 6);
+  assert.deepEqual(times, [0.25, 1.15, 2.65, 7.5, 13.5, 46.8]);
+  const prompt = buildRenderedVideoQaPrompt({ technical: { durationSeconds: 47 }, frameCount: 6 });
+  assert.match(prompt, /Frame times in row-major order \(seconds\): 0.25, 1.15, 2.65, 7.5, 13.5, 46.8/);
+  assert.match(prompt, /generic worker at a desk/);
+  assert.match(prompt, /3–15 seconds: look for a visually distinct consequence/);
+  assert.match(prompt, /Do not infer actual motion between stills/);
+});

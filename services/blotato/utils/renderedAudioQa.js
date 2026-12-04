@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { parseStructuredJson, strictJsonResponseFormat } from "../../shared/utils/structuredJson.js";
 
 const execFileAsync = promisify(execFile);
-export const AUDIO_QA_VERSION = 1;
+export const AUDIO_QA_VERSION = 2;
 const schema = {
   type: "object", additionalProperties: false,
   properties: {
@@ -90,6 +90,8 @@ export async function reviewRenderedAudio({ videoPath, audioPath, contactSheet, 
     const prompt = [
       "Review the actual audio and chronological contact sheet of a finished short. First transcribe only the audible narration verbatim.",
       "Do not copy the intended script into the transcript. Judge intelligibility, pronunciation of names/technical terms, pacing, distortion and voice quality.",
+      "Listen to the opening three seconds for dead air, abrupt clipping, rushed delivery or a late first intelligible phrase. Judge the actual audio; do not assume a score from the \
+visual hook. Minor style preferences are not material defects.",
       "Compare visible captions with the words actually spoken at the exact listed frame times. Report the observed caption and spoken words, not the planned text.",
       "Use one-based frame indices in row-major order. Omit frames where either caption or spoken words cannot be established; never invent evidence.",
       "Score pronunciation and voice quality from 0 to 100; list material defects. British pronunciation and legitimate accent variation are acceptable.",

@@ -206,15 +206,15 @@ async function downloadVideo(mediaUrl, filePath, { maxBytes = DEFAULT_MAX_BYTES 
 export function renderedVideoSampleTimes(durationSeconds, frameCount = DEFAULT_FRAME_COUNT) {
   const safeDuration = Math.max(1, Number(durationSeconds || 1));
   const count = Math.max(6, Math.min(12, Number(frameCount || DEFAULT_FRAME_COUNT)));
-  const early = [0.25, 1.15, 2.65].filter((time) => time < safeDuration - 0.1);
-  const remaining = Math.max(0, count - early.length);
-  const laterStart = Math.min(Math.max(3.5, safeDuration * 0.1), Math.max(0, safeDuration - 0.2));
-  const later = Array.from({ length: remaining }, (_, index) => {
-    if (remaining <= 1) return Math.max(laterStart, safeDuration * 0.55);
-    const fraction = index / (remaining - 1);
-    return laterStart + ((Math.max(laterStart, safeDuration - 0.2) - laterStart) * fraction);
-  });
-  return [...new Set([...early, ...later].map((time) => Number(Math.min(safeDuration - 0.05, Math.max(0, time)).toFixed(3))))].slice(0, count);
+  const early = [0.25, 1.15, 2.65, 7.5, 13.5]
+    .filter((time) => time < safeDuration - 0.3);
+  const end = Math.max(0, safeDuration - 0.2);
+  const remaining = count - early.length;
+  const lastEarly = early.at(-1) ?? 0;
+  const later = Array.from({ length: remaining }, (_, index) =>
+    lastEarly + ((end - lastEarly) * (index + 1)) / remaining
+  );
+  return [...new Set([...early, ...later].map((time) => Number(time.toFixed(3))))];
 }
 
 async function createContactSheet(filePath, outputPath, { durationSeconds, frameCount = DEFAULT_FRAME_COUNT } = {}) {
@@ -248,7 +248,7 @@ async function createContactSheet(filePath, outputPath, { durationSeconds, frame
   ], { maxBuffer: 10_000_000 });
 }
 
-export function buildRenderedVideoQaPrompt({ pack = {}, article = {}, technical = {} } = {}) {
+export function buildRenderedVideoQaPrompt({ pack = {}, article = {}, technical = {}, frameCount = DEFAULT_FRAME_COUNT } = {}) {
   const scenes = Array.isArray(pack.scenes)
     ? pack.scenes.map((scene, index) => `${index + 1}. VO: ${compact(scene?.script, 260)} | planned visual: ${compact(scene?.mediaSource, 500)}`).join("\n")
     : "";
@@ -262,6 +262,10 @@ fail gibberish, cropped/unreadable captions, accidental logos or image-generated
     "Do not claim those audio qualities were audited by this visual-only review; a separate evidence-based audio review follows.",
     "The first three cells are deliberately sampled from the opening three seconds. Assess the hook as one part of publication readiness: movement, specificity, \
 visual tension, immediate source relevance and whether it stops a rapid scroll.",
+    "0–3 seconds: score visible source-specific action, a clear viewer stake in the first readable captions, and framing that still works on mute. A generic worker at a desk and an \
+abstract command are weak even if the captions are technically legible. Do not infer actual motion between stills.",
+    "3–15 seconds: look for a visually distinct consequence and a useful check, comparison or decision in observed captions and visuals. Record weak early payoff, generic corporate \
+language or mute dependence as actionable defects. Do not credit promises that the sampled render does not support.",
     "Give special weight to source relevance, scene-to-narration fit, visual progression and whether the sequence tells one coherent story.",
     "Penalise repeated static portraits, repeated desk scenes, arbitrary cards/board games/miniatures/toys/puzzles, generic AI imagery, irrelevant lifestyle imagery, weak \
 change between scenes and visuals that could illustrate any article.",
@@ -270,6 +274,7 @@ change between scenes and visuals that could illustrate any article.",
     `Source summary: ${compact(article.summary || article.description, 1000)}`,
     `Hook: ${compact(pack.hook, 300)}`,
     `Script: ${compact(pack.script, 1800)}`,
+    `Frame times in row-major order (seconds): ${renderedVideoSampleTimes(technical.durationSeconds, frameCount).join(", ")}`,
     `Technical metadata: ${JSON.stringify(technical)}`,
     `Scene plan:\n${scenes}`,
     "Return JSON only with exactly these keys:",
@@ -417,7 +422,7 @@ export async function reviewRenderedVideo({
     const digest = createHash("sha256");
     for await (const chunk of createReadStream(videoPath)) digest.update(chunk);
     const qaKey = qaFingerprint({ version: 3, route: "blotatoVisualQa", video: digest.digest("hex"), frameCount,
-      prompt: buildRenderedVideoQaPrompt({ pack, article, technical }), technical, schema: RENDERED_VIDEO_QA_SCHEMA,
+      prompt: buildRenderedVideoQaPrompt({ pack, article, technical, frameCount }), technical, schema: RENDERED_VIDEO_QA_SCHEMA,
       threshold: DEFAULT_THRESHOLD, models: getProviderDiagnosticsForRoute("blotatoVisualQa").configuredProviders,
       audioQaVersion: AUDIO_QA_VERSION, audioModels: getProviderDiagnosticsForRoute("blotatoAudioQa").configuredProviders,
       providerPolicy: Object.entries(process.env).filter(([key]) => /^OPENROUTER_(PROVIDER_|SORT_BY|DATA_COLLECTION|SERVICE_TIER)/.test(key)) });
@@ -438,7 +443,7 @@ export async function reviewRenderedVideo({
           messages: [{
             role: "user",
             content: [
-              { type: "text", text: `${buildRenderedVideoQaPrompt({ pack, article, technical })}${attempt > 1 ?
+              { type: "text", text: `${buildRenderedVideoQaPrompt({ pack, article, technical, frameCount })}${attempt > 1 ?
                  "\nYour previous response was invalid JSON. Return one complete JSON object only." : ""}` },
               { type: "image_url", image_url: { url: `data:image/jpeg;base64,${contactSheet.toString("base64")}` } },
             ],

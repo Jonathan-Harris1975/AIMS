@@ -92,3 +92,37 @@ test("long source prompts do not truncate an out-of-frame hand instruction into 
       script: "A safety check matters when a system spreads information." }] });
   assert.doesNotMatch(inputs.scenes[0].mediaSource, /\bhands?\b/i);
 });
+
+test("production prompt and manual template carry the source action, audible hook and early payoff", async () => {
+  process.env.BLOTATO_IMAGE_PROMPT_PROFILE = "flux-schnell";
+  const { buildNewsShortPrompt, buildBlotatoVideoInputs, replaceBlotatoOpeningHook } =
+    await import("../services/blotato/utils/newsShortsService.js");
+  const { buildVisualCreationRequest } = await import("../services/blotato/utils/visualRequest.js");
+  const article = { title: "Gartner forecasts more automation in customer service" };
+  const prompt = buildNewsShortPrompt({ lane: "news-insight", article });
+  assert.match(prompt.system, /3–15 seconds: deliver one immediately useful check/);
+  assert.match(prompt.system, /first auto-caption fragment on mute/);
+  assert.match(prompt.system, /never turn a forecast into an observed result/i);
+  const pack = {
+    lane: "news-insight",
+    hook: "The chatbot closed the case.",
+    script: "The chatbot closed the case. The refund is still missing.",
+    creativeDirection: { topic: article.title },
+    storyboard: [{ visualConcept: "A generic office worker at a laptop." }],
+    scenes: [{ mediaSource: "A sealed return parcel slides back onto a returns conveyor, toward a brightly lit exception bay. The operator looks across from behind the gate.",
+      script: "The chatbot closed the case. The refund is still missing." }],
+  };
+  assert.equal(replaceBlotatoOpeningHook(pack, "Closed ticket. Missing refund."), true);
+  const req = buildVisualCreationRequest({
+    candidateTemplateId: "ai-voice", visualPrompt: prompt.system, visualInputs: buildBlotatoVideoInputs(pack),
+  });
+  assert.equal(req.inputs.scenes[0].script, "Closed ticket. Missing refund. The refund is still missing.");
+  assert.ok(pack.script.startsWith(req.inputs.scenes[0].script));
+  assert.match(req.inputs.scenes[0].mediaSource, /sealed return parcel slides back onto a returns conveyor/i);
+  assert.match(req.inputs.scenes[0].mediaSource, /mid-action/i);
+  assert.doesNotMatch(req.inputs.scenes[0].mediaSource, /generic office worker/);
+  assert.equal("hook" in req.inputs, false);
+  pack.scenes[0].script = "A different scene opening.";
+  assert.equal(replaceBlotatoOpeningHook(pack, "Another option."), false);
+  assert.equal(pack.hook, "Closed ticket. Missing refund.");
+});
