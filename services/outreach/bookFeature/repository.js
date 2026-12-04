@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { effectiveMode, matchedPassage } from "./core.js";
+import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
 
 const first = (response) => response?.results?.[0] || null;
 const changes = (response) => Number(response?.meta?.changes || 0);
@@ -65,12 +66,11 @@ export class BookFeatureRepository {
   }
 
   async configureControlledTest({ recipients, perRunCap = 1, dailyCap = 1, actor, reason, expectedVersion }) {
-    const allowlist = [...new Set((recipients || []).map(normalisedEmail).filter(validEmail))];
-    if (!allowlist.length || allowlist.length > 5 || allowlist.length !== (recipients || []).length) {
-      throw new Error("One to five unique valid test recipients are required.");
+    const allowlist = Array.isArray(recipients) ? recipients.map(normalisedEmail).filter(validEmail) : [];
+    if (!Array.isArray(recipients) || recipients.length !== 1 || allowlist.length !== 1) {
+      throw new Error("Exactly one valid test recipient is required.");
     }
-    if (!Number.isSafeInteger(perRunCap) || perRunCap < 1 || perRunCap > 5 ||
-        !Number.isSafeInteger(dailyCap) || dailyCap < 1 || dailyCap > 10 || perRunCap > dailyCap ||
+    if (perRunCap !== 1 || dailyCap !== 1 ||
         !actor || !String(reason).trim() || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new Error("Valid caps, actor, reason and expected configuration version are required.");
     }
@@ -249,12 +249,14 @@ export class BookFeatureRepository {
   async queueControlledTest({ opportunityId, recipient, idempotencyKey, runKey, notBefore = this.now(), expiresAt, expectedConfigurationVersion = null }) {
     const email = normalisedEmail(recipient);
     const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch || !config.testRecipients.includes(email) ||
-        (expectedConfigurationVersion !== null && config.version !== expectedConfigurationVersion)) {
+    if (!isSingleInboxDispatchApproved(config, expectedConfigurationVersion ?? config.version) || !config.testRecipients.includes(email)) {
       throw Object.assign(new Error("Controlled-test recipient or mode is not authorised."), { code: "BOOK_FEATURE_TEST_NOT_AUTHORISED" });
     }
     const existingByKey = first(await this.d1.query("SELECT * FROM book_feature_outbox WHERE idempotency_key=?", [idempotencyKey]));
-    if (existingByKey) return { duplicate: true, outbox: existingByKey };
+    if (existingByKey && existingByKey.configuration_version === config.version && existingByKey.delivery_recipient === email) {
+      return { duplicate: true, outbox: existingByKey };
+    }
+    if (existingByKey) throw Object.assign(new Error("Controlled-test key belongs to a different approval."), { code: "BOOK_FEATURE_TEST_NOT_AUTHORISED" });
     const now = this.now();
     const at = now.toISOString();
     const expiry = expiresAt instanceof Date ? expiresAt : new Date(expiresAt || now.getTime() + 24 * 60 * 60_000);
@@ -278,6 +280,9 @@ export class BookFeatureRepository {
       WHERE o.id=? AND o.state='qa_passed' AND g.identity_status='verified' AND g.identity_expires_at>?
       AND p.version=(SELECT MAX(v.version) FROM book_feature_pitch_versions v WHERE v.opportunity_id=o.id)
       ORDER BY p.version DESC LIMIT 1`, [opportunityId,at]));
+    if (row && normalisedEmail(row.email) === email) {
+      throw Object.assign(new Error("A controlled inbox cannot be the intended contact."), { code: "BOOK_FEATURE_TEST_NOT_AUTHORISED" });
+    }
     if (!row || row.validation_result !== "valid" ||
         row.eligibility_status !== "eligible" || !(Date.parse(row.validation_expires_at) > now.getTime())) {
       throw Object.assign(new Error("Contact or QA eligibility changed before queueing."), { code: "BOOK_FEATURE_ELIGIBILITY_EXPIRED" });
@@ -324,12 +329,12 @@ export class BookFeatureRepository {
       WHERE status='leased' AND (lease_expires_at IS NULL OR lease_expires_at<=?)`, [at,at]);
   }
 
-  async claimOutbox({ owner = this.leaseId(), leaseMs = 2 * 60_000 } = {}) {
+  async claimOutbox({ owner = this.leaseId(), leaseMs = 2 * 60_000, expectedConfigurationVersion = null } = {}) {
     const now = this.now();
     const at = now.toISOString();
     await this.recoverExpiredOutboxLeases();
     const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch) return null;
+    if (!isSingleInboxDispatchApproved(config, expectedConfigurationVersion ?? config.version)) return null;
     await this.d1.query(`UPDATE book_feature_outbox SET status='cancelled',last_error_code='approval_changed_or_expired',updated_at=?
       WHERE status='queued' AND (configuration_version IS NULL OR configuration_version<>? OR expires_at<=?)`, [at,config.version,at]);
     const expires = new Date(now.getTime() + leaseMs).toISOString();
@@ -344,9 +349,9 @@ export class BookFeatureRepository {
     return first(claimed);
   }
 
-  async admitHandoff(lease, contentHash) {
+  async admitHandoff(lease, contentHash, expectedConfigurationVersion = null) {
     const config = await this.mode();
-    if (config.effective !== "controlled_test" || config.killSwitch || !config.approvalActor) return false;
+    if (!isSingleInboxDispatchApproved(config, expectedConfigurationVersion ?? config.version)) return false;
     const at = this.now().toISOString();
     const day = at.slice(0, 10);
     const id = createHash("sha256").update(`outreach-handoff:${lease.id}:${lease.attempt_count}`).digest("hex");
@@ -359,7 +364,12 @@ export class BookFeatureRepository {
       JOIN book_feature_configuration f ON f.singleton=1
       WHERE b.id=? AND b.status='leased' AND b.lease_owner=? AND b.lease_expires_at>? AND b.expires_at>?
       AND f.mode='controlled_test' AND f.kill_switch=0 AND f.version=? AND f.version=b.configuration_version AND f.approval_actor IS NOT NULL
-      AND EXISTS (SELECT 1 FROM json_each(f.test_recipients_json) WHERE value=b.delivery_recipient)
+      AND f.per_run_cap=1 AND f.daily_cap=1 AND json_array_length(f.test_recipients_json)=1
+       AND json_extract(f.test_recipients_json,'$[0]')=b.delivery_recipient AND lower(c.email)<>lower(b.delivery_recipient)
+       AND NOT EXISTS (SELECT 1 FROM book_feature_outbox prior WHERE prior.id<>b.id AND prior.configuration_version=f.version
+         AND prior.status IN ('accepted','delivered','unknown','bounced'))
+       AND NOT EXISTS (SELECT 1 FROM book_feature_audit a JOIN book_feature_outbox previous ON previous.id=a.entity_id
+         WHERE a.action='handoff_admitted' AND previous.id<>b.id AND previous.configuration_version=f.version)
       AND o.state='queued' AND o.contact_id=c.id AND c.organisation_id=g.id
       AND EXISTS (SELECT 1 FROM outreach_target_reservations t WHERE t.target_key=g.official_domain AND t.opportunity_id=o.id
         AND t.status='active' AND t.expires_at>?)

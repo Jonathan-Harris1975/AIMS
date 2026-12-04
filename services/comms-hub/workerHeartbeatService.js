@@ -2,6 +2,7 @@ import { businessHoursPolicy } from "./domain/businessHours.js";
 import { randomUUID } from "node:crypto";
 import { log } from "../../logger.js";
 import { safeErrorLog } from "./domain/redaction.js";
+import { CONTROLLED_DISPATCH_INTERVAL_MS } from "../outreach/services/controlledDispatchWorker.js";
 import { buildWorkerHeartbeatHealth, workerRunAdvanced } from "./workerHeartbeatState.js";
 
 const INSTRUMENTED = Symbol("commsHubWorkerHeartbeatInstrumented");
@@ -24,6 +25,8 @@ export class CommsHubWorkerHeartbeatService {
       { category: "follow_up", key: "default", enabled: config.followUpWorkerEnabled === true, pollIntervalMs: config.followUpPollMs },
       { category: "provider_monitor", key: "default", enabled: config.providerHealthWorkerEnabled === true, pollIntervalMs: config.providerHealthPollMs },
       { category: "delayed_actions", key: "default", enabled: config.delayedActionWorkerEnabled === true, pollIntervalMs: config.delayedActionPollMs },
+      { category: "controlled_outreach_dispatch", key: "default", enabled: this.context.controlledOutreachDispatchWorker?.enabled === true,
+        pollIntervalMs: CONTROLLED_DISPATCH_INTERVAL_MS },
       { category: "archive", key: "default", enabled: config.archiveWorkerEnabled === true, pollIntervalMs: config.archivePollMs },
       {
         category: "webhook_reconcile",
@@ -114,6 +117,7 @@ export class CommsHubWorkerHeartbeatService {
     bind(this.context.followUpWorker, "follow_up");
     bind(this.context.providerHealthWorker, "provider_monitor");
     bind(this.context.delayedActionWorker, "delayed_actions");
+    bind(this.context.controlledOutreachDispatchWorker, "controlled_outreach_dispatch");
     bind(this.context.archiveWorker, "archive");
     bind(this.context.webhookReconcileWorker, "webhook_reconcile");
     bind(this.context.backupWorker, "backup");

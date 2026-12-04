@@ -23,7 +23,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AIMS_OPERATION_DISPATCH_TIMEOUT_MS` | No | services/ops/index.js:538 |
 | `AIMS_OPERATION_FRIDAY_PM_DELAY_MS` | Yes | services/ops/index.js:215 |
 | `AIMS_OPERATION_NEWSLETTER_ENABLED` | Yes | scripts/contentDeliveryDiagnostics.js:234 |
-| `AIMS_OPERATION_OUTREACH_ENABLED` | Yes | services/outreach/services/batchService.js:249 |
+| `AIMS_OPERATION_OUTREACH_ENABLED` | Yes | services/outreach/services/batchService.js:250 |
 | `AIMS_OPERATION_TASK_TIMEOUT_MS` | Yes | services/ops/index.js:539 |
 | `AIMS_STARTUP_GRACE_MS` | No | services/shared/utils/lifecycle.js:14 |
 | `AI_MODEL_BLOCKLIST` | Yes | services/shared/utils/ai-service.js:90 |
@@ -193,7 +193,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BLOTATO_YOUTUBE_NOTIFY_SUBSCRIBERS` | Yes | services/blotato/utils/autoPublishService.js:1027 |
 | `BLOTATO_YOUTUBE_PRIVACY_STATUS` | Yes | services/blotato/utils/autoPublishService.js:1026 |
 | `BOOK_FEATURE_ALLOW_NAMED_CONTACTS` | Yes | services/outreach/bookFeature/contactEligibility.js:56 |
-| `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:121<br>services/outreach/routes/index.js:148 |
+| `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:131<br>services/outreach/routes/index.js:158 |
 | `BOOK_FEATURE_LAWFUL_BASIS_ASSESSMENT_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:55 |
 | `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:5 |
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:722 |

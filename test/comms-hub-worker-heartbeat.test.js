@@ -11,6 +11,8 @@ import {
 } from "../services/comms-hub/workerHeartbeatState.js";
 import { CommsHubWorkerHeartbeatService } from "../services/comms-hub/workerHeartbeatService.js";
 
+import { ControlledOutreachDispatchWorker } from "../services/outreach/services/controlledDispatchWorker.js";
+
 class SqliteD1 {
   constructor() {
     this.db = new DatabaseSync(":memory:");
@@ -146,4 +148,36 @@ test("inbound email scheduled pause is not mistaken for successful processing or
   assert.equal(evaluateWorkerHeartbeat({ descriptor: email, rows: [{...rows[0], last_failure_at: "2026-10-30T17:00:00.000Z"}], now }).status, "stale");
   assert.equal(evaluateWorkerHeartbeat({ descriptor: email, rows: [], now }).status, "stale");
   assert.equal(evaluateWorkerHeartbeat({ descriptor: email, rows, now: new Date("2026-11-02T10:00:00.000Z") }).status, "stale");
+});
+
+test("controlled Outreach heartbeat distinguishes an idle scheduler tick, stale worker, and a failed poll", async () => {
+  const operationsRepository = new CommsOperationsRepository(new SqliteD1());
+  const context = {
+    config: { emailEnabled: true },
+    emailService: { async send() { assert.fail("heartbeat test must never send"); } },
+    operationsRepository,
+  };
+  let clock = new Date("2026-12-06T10:00:00Z"); // Sunday; dispatch is intentionally idle.
+  let modeChecks = 0;
+  const repository = { async mode() { modeChecks++; throw Object.assign(new Error("database offline"), { code: "MODE_LOOKUP_FAILED" }); } };
+  const worker = new ControlledOutreachDispatchWorker({ context, now: () => clock, repository, book: {}, guest: {} });
+  context.controlledOutreachDispatchWorker = worker;
+  const service = new CommsHubWorkerHeartbeatService({ context, instanceId: "outreach-dispatch-heartbeat-test" });
+  service.instrumentCriticalWorkers();
+  await service.registerCriticalWorkers();
+  const health = async now => (await service.getHealth({ now })).workers.find(row => row.category === "controlled_outreach_dispatch");
+  assert.equal((await health(new Date())).status, "stale");
+  assert.equal((await worker.runOnce()).reason, "outside_authorised_session");
+  assert.equal(modeChecks, 0);
+  const fresh = await health(new Date());
+  assert.equal(fresh.enabled, true);
+  assert.equal(fresh.status, "healthy");
+  assert.ok(fresh.lastSuccessAt);
+  assert.equal((await health(new Date(Date.parse(fresh.lastSuccessAt) + 310_000))).status, "stale");
+  clock = new Date("2026-12-07T10:00:00Z");
+  await assert.rejects(worker.runOnce(), { code: "MODE_LOOKUP_FAILED" });
+  const row = (await operationsRepository.listWorkerHeartbeats()).find(row => row.worker_category === "controlled_outreach_dispatch");
+  assert.equal(row.last_error_code, "MODE_LOOKUP_FAILED");
+  assert.equal(row.last_success_at, fresh.lastSuccessAt);
+  assert.equal(modeChecks, 1);
 });

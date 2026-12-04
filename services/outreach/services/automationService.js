@@ -2,7 +2,7 @@ import { info, warn } from "../../../logger.js";
 import { resilientRequest, getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
 import { ControlledGuestOutbox } from "./controlledGuestOutbox.js";
-import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
+import { controlledAssessmentAdmission } from "./controlledDispatchPolicy.js";
 import { stableId } from "../../comms-hub/domain/ids.js";
 import { businessHoursPolicy, ensureFutureBusinessTime, isWithinBusinessHours } from "../../comms-hub/domain/businessHours.js";
 import { scanOutboundLanguagePolicy } from "../../comms-hub/conversationConductService.js";
@@ -305,9 +305,13 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     const controls = new BookFeatureRepository(this.context.d1, { now: this.now });
     const mode = await controls.mode(this.env);
     const results = [];
-    if (!cfg.enabled || !["assessment","controlled_test"].includes(mode.effective) ||
-        (singleInboxVersion !== null && !isSingleInboxDispatchApproved(mode, singleInboxVersion))) {
+    if (!cfg.enabled || !["assessment","controlled_test"].includes(mode.effective)) {
       return { enabled: false, sent: 0, queued: 0, skipped: leads.length, failed: 0, results };
+    }
+    if (mode.effective === "controlled_test" || singleInboxVersion !== null) {
+      const approval = await controlledAssessmentAdmission(controls, "guest_article", { expectedVersion: singleInboxVersion, mode });
+      if (!approval.allowed) return { enabled: false, sent: 0, queued: 0, skipped: leads.length, failed: 0, reason: approval.reason, results };
+      singleInboxVersion = approval.version;
     }
     const now = this.now();
     if (!isAuthorisedOutreachSession(now) || !isWithinBusinessHours(now, businessHoursPolicy(this.context.config))) {
@@ -355,6 +359,7 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
         }
         const queued = await outbox.queue({ lead: { ...lead, domain }, pitch, keyword, validationExpiresAt, assessmentKey, recipientType: type, singleInboxVersion });
         results.push(queued ? { status: "queued", outboxId: queued.id } : { status: "skipped", reason: "queue_admission_denied" });
+        if (queued) break;
       } catch (error) {
         warn("outreach.automation.assessment.failed", { code: error?.code || "assessment_failed" });
         results.push({ status: "failed", reason: error?.code || "assessment_failed" });

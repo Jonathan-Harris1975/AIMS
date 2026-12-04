@@ -121,7 +121,7 @@ The current service can run email polling, social polling, workflow evaluation, 
 
 Production Koyeb scaling is release-gated. `.github/workflows/koyeb-deployment-watch.yml` requires `KOYEB_TOKEN` and `KOYEB_SERVICE`, queries the actual service definition and runs `npm run koyeb:min-instances:check` before and after the deployment watch. The verifier fails closed when the service cannot be queried/identified, scaling cannot be parsed or any configured scaling scope has a minimum below 1. A scale-to-zero production definition therefore makes the deployment validation fail.
 
-Migration `0022_worker_heartbeat` stores per-instance heartbeat records for critical continuous worker classes: inbound email, social polling, delayed actions, follow-ups, provider monitoring, intake archive, webhook reconciliation, backup, retention, month-end archive and housekeeping. Each enabled worker exposes its poll cadence, last attempt, last success, last failure, freshness age, instance count and a cadence-derived `healthy`, `degraded` or `stale` state. Disabled worker classes are reported as `disabled`. No message body, address, token or provider secret is stored in this heartbeat table.
+Migration `0022_worker_heartbeat` stores per-instance heartbeat records for critical continuous worker classes: inbound email, social polling, delayed actions, controlled Outreach dispatch, follow-ups, provider monitoring, intake archive, webhook reconciliation, backup, retention, month-end archive and housekeeping. Each enabled worker exposes its poll cadence, last attempt, last success, last failure, freshness age, instance count and a cadence-derived `healthy`, `degraded` or `stale` state. Disabled worker classes are reported as `disabled`. No message body, address, token or provider secret is stored in this heartbeat table.
 
 Use authenticated `GET /comms-hub/workers/health` (`read_metrics`) for background-loop monitoring. A stale overall state returns HTTP 503; healthy/degraded states return 200 and retain the detailed worker statuses. `GET /comms-hub/metrics` includes the same current worker-health summary alongside historical communications metrics.
 
@@ -131,7 +131,9 @@ These signals are deliberately separate:
 - `/readyz` proves application/runtime readiness;
 - `/comms-hub/workers/health` proves the durable background loops are continuing to advance.
 
-Email polling still honours business hours for mailbox work. Its timer now enters the worker on every configured cadence even outside the delivery window, allowing a safe `outside_business_hours` cycle to advance the worker heartbeat without fetching mail.
+Email polling still honours business hours for mailbox work. Its timer now enters the worker on every configured cadence even outside the delivery window, allowing a safe `outside_business_hours` cycle to record an attempt without fetching mail or claiming a successful poll.
+
+A completed controlled Outreach tick keeps its loop heartbeat fresh even when no campaign is due; it does not imply that any email was sent. Use the campaign outboxes and provider evidence to distinguish a queued message, acceptance, delivery or reply.
 
 ## Governed housekeeping
 

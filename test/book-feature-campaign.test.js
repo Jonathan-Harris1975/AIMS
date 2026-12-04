@@ -44,6 +44,10 @@ test("mode transitions are versioned and controlled testing requires explicit al
   assert.equal(db.prepare("SELECT count(*) AS count FROM book_feature_audit").get().count, 1);
   await assert.rejects(repository.transitionMode("pilot", "operator", 3, "not accepted"));
   await assert.rejects(repository.transitionMode("assessment", "operator", 2, "stale"));
+  await assert.rejects(repository.configureControlledTest({ recipients: ["test@example.com", "other@example.com"], actor: "operator",
+    reason: "multiple test inboxes", expectedVersion: 3 }), /exactly one/i);
+  await assert.rejects(repository.configureControlledTest({ recipients: ["test@example.com"], perRunCap: 1, dailyCap: 2,
+    actor: "operator", reason: "broader rollout", expectedVersion: 3 }), /caps/i);
   const controlled = await repository.configureControlledTest({ recipients: ["test@example.com"], perRunCap: 1,
     dailyCap: 1, actor: "operator", reason: "controlled inbox delivery test", expectedVersion: 3 });
   assert.equal(controlled.effective, "controlled_test");
@@ -243,7 +247,7 @@ test("controlled-test queue enforces backend allowlist, suppression, reservation
     INSERT INTO book_feature_contacts
     (id,organisation_id,email,normalised_email,role,recipient_type,source_url,validation_provider,validation_result,validated_at,
      validation_expires_at,jurisdiction,lawful_basis,assessment_key,consent_status,eligibility_status,created_at,updated_at)
-    VALUES ('contact','org','test@example.com','test@example.com','Editor','role_address','https://example.com/contact','zerobounce','valid',
+    VALUES ('contact','org','editor@example.com','editor@example.com','Editor','role_address','https://example.com/contact','zerobounce','valid',
     '${now.toISOString()}','2026-12-11T08:00:00.000Z','GB','legitimate_interests_documented','private/assessment.json','not_required','eligible','${now.toISOString()}','${now.toISOString()}');
     INSERT INTO book_feature_pitch_versions
     (id,opportunity_id,version,subject,body_key,content_sha256,prompt_version,model_route,created_at)
@@ -262,6 +266,8 @@ test("controlled-test queue enforces backend allowlist, suppression, reservation
     idempotencyKey: "controlled-1", runKey: "run-1" });
   assert.equal(duplicate.duplicate, true);
   await assert.rejects(repository.queueControlledTest({ opportunityId: "opp", recipient: "test@example.com",
+    idempotencyKey: "controlled-1", runKey: "run-1", expectedConfigurationVersion: 2 }), /not authorised/);
+  await assert.rejects(repository.queueControlledTest({ opportunityId: "opp", recipient: "test@example.com",
     idempotencyKey: "controlled-2", runKey: "run-1" }), /per-run cap/);
   await assert.rejects(repository.transitionMode("suspended", "operator", 2, "stale"), /version changed/);
   assert.equal(db.prepare("SELECT status FROM book_feature_outbox").get().status, "queued");
@@ -270,6 +276,19 @@ test("controlled-test queue enforces backend allowlist, suppression, reservation
   assert.equal(await repository.admitHandoff(lease, "b".repeat(64)), false);
   assert.equal(await repository.admitHandoff(lease, "a".repeat(64)), true);
   assert.equal(await repository.admitHandoff(lease, "a".repeat(64)), false);
+  // Even a legacy queued item on a later day under this approval cannot
+  // receive a second provider handoff merely because its day/run cap is fresh.
+  const originalAt = now.getTime();
+  now.setTime(Date.parse("2026-11-28T00:00:00.000Z"));
+  db.exec(`INSERT INTO book_feature_outbox(id,opportunity_id,contact_id,idempotency_key,status,lease_owner,lease_expires_at,
+    not_before,expires_at,qa_version,created_at,updated_at,subject,body_key,delivery_recipient,run_key,configuration_version,attempt_count)
+    SELECT 'legacy-sibling',opportunity_id,contact_id,'legacy-sibling-key','leased','other-worker','2026-11-28T00:02:00.000Z',
+      not_before,expires_at,qa_version,created_at,updated_at,subject,body_key,delivery_recipient,'new-morning',configuration_version,1
+    FROM book_feature_outbox WHERE idempotency_key='controlled-1'`);
+  assert.equal(await repository.admitHandoff({ id: "legacy-sibling", lease_owner: "other-worker", attempt_count: 1 }, "a".repeat(64)), false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_feature_audit WHERE action='handoff_admitted'").get().n, 1);
+  db.prepare("DELETE FROM book_feature_outbox WHERE id='legacy-sibling'").run();
+  now.setTime(originalAt);
   db.prepare("UPDATE book_feature_outbox SET status='leased',lease_owner='crashed',lease_expires_at=?").run("2026-11-27T07:59:00.000Z");
   assert.equal(await repository.claimOutbox(), null);
   assert.equal(db.prepare("SELECT status FROM book_feature_outbox").get().status, "unknown");
