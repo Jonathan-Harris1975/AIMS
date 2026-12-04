@@ -258,3 +258,38 @@ test("newsletter cutoff uses an injectable clock for deterministic recovery veri
   assert.match(delivery, /typeof deps\.clock === "function" \? deps\.clock : \(\) => Date\.now\(\)/);
   assert.match(delivery, /clock\(\) >= Date\.parse\(buildResult\.metadata\.deliveryCutoffAt\)/);
 });
+
+test("the second Friday backstop grants a fifth status check only to its exact paid weekend PM renders", () => {
+  const key = "BLOTATO_RENDER_RECONCILE_ATTEMPTS";
+  const previous = process.env[key];
+  delete process.env[key];
+  try {
+    const pending = {
+      type: "blotato-weekend-debate-publish", scheduleSlot: "pm", scheduleDate: "2026-12-05",
+      status: "failed", phase: "video-rendering", attempt: 4, videoId: "original-paid-visual",
+      error: { code: "blotato-poll-duration-exceeded", status: 504 },
+    };
+    const early = new Date("2026-12-04T17:44:59Z");
+    const late = new Date("2026-12-04T17:45:00Z");
+    assert.equal(isRetryablePendingRenderFailure({ ...pending, attempt: 3 }, early), true);
+    assert.equal(isRetryablePendingRenderFailure(pending, early), false);
+    assert.equal(isRetryablePendingRenderFailure(pending, late), true);
+    assert.equal(isRetryablePendingRenderFailure({
+      ...pending, type: "blotato-weekend-spotlight-publish", scheduleDate: "2026-12-06",
+    }, late), true);
+    for (const job of [
+      { ...pending, attempt: 5 },
+      { ...pending, scheduleSlot: "am" },
+      { ...pending, scheduleDate: "2026-12-12" },
+      { ...pending, type: "blotato-ai-playbook-publish" },
+      { ...pending, videoId: null },
+      { ...pending, publicationReferences: [{ submissionOutcome: "ambiguous" }] },
+    ]) assert.equal(isRetryablePendingRenderFailure(job, late), false);
+    assert.equal(isRetryablePendingRenderFailure(pending, new Date("2026-12-05T17:45:00Z")), false);
+    process.env[key] = "4";
+    assert.equal(isRetryablePendingRenderFailure(pending, late), false, "explicit attempt limit remains authoritative");
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});

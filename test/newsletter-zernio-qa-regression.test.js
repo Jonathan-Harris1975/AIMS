@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildQaRepairPrompt } from "../services/artwork/utils/artwork.js";
+import { buildInstruction, buildQaRepairPrompt } from "../services/artwork/utils/artwork.js";
+import { buildModelAwareArtworkPrompt } from "../services/artwork/utils/artworkModelPrompt.js";
 import { buildDailyLaneArtworkPrompt } from "../services/zernio/utils/socialScheduler.js";
 import { sourcePayload } from "../services/newsletter/engine/editorialCouncil.js";
 import { operationTaskSucceeded } from "../services/ops/operationWindowState.js";
@@ -28,6 +29,14 @@ test("Zernio Friday/Saturday/Sunday artwork briefs prioritise actual scene evide
   });
   assert.match(friday.slice(0, 320), /Context-token limits and request trimming/);
   assert.match(friday, /never a made-up server repair/);
+  assert.match(friday, /blurred textless state cue/);
+  assert.doesNotMatch(friday, /choosing blank physical task objects/);
+  for (const model of ["meta/muse-image", "black-forest-labs/flux-3-image-klein"]) {
+    const instruction = buildModelAwareArtworkPrompt({ model, mode: "social",
+      creativeDirection: buildInstruction(friday, "social", "2026-12-04") });
+    assert.match(instruction, /blurred textless state cue/);
+    assert.match(instruction, /ABSOLUTE ZERO TYPOGRAPHY/);
+  }
   const saturday = buildDailyLaneArtworkPrompt({
     laneKey: "saturday",
     post: { topic: "Human intervention versus autonomous agent decisions",
@@ -42,7 +51,8 @@ test("Zernio Friday/Saturday/Sunday artwork briefs prioritise actual scene evide
       spotlightPerson: "Marvin Tester", content: "A contribution to optical machine-learning sensing" },
   });
   assert.match(sunday.slice(0, 350), /optical research/);
-  assert.doesNotMatch(sunday.slice(0, 350), /Marvin Tester/);
+  assert.doesNotMatch(sunday, /Marvin Tester/);
+  assert.match(sunday.slice(0, 350), /optical machine-learning sensing/);
   assert.match(sunday, /source-supported technical result or research contribution/);
   assert.match(sunday, /Never render, approximate or imply their face/);
 });

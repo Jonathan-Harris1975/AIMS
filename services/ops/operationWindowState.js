@@ -156,10 +156,14 @@ export function operationWindowPollStatus(receipt, {
 // on a different calendar day, a non-content window, or before the slot opens.
 export function sameDayBackstopAllowance(receipt = {}, nowMs = Date.now()) {
   const windowName = normalise(receipt.window || normalise(receipt.id).split(":")[1]);
+  // Match MAST's operationContentBackstops. A backstop opening before its
+  // AIMS allowance otherwise consumes its scheduler slot on a terminal no-op.
   const slots = windowName === "friday-pm"
-    ? ["18:30", "22:10"]
-    : /^(monday|tuesday|wednesday|thursday|friday)-am$/.test(windowName)
-      ? ["15:45", "21:20"] : [];
+    ? ["17:00", "18:00"]
+    : windowName === "friday-am"
+      ? ["15:45", "17:45"]
+      : /^(monday|tuesday|wednesday|thursday)-am$/.test(windowName)
+        ? ["15:45", "18:00"] : [];
   if (!slots.length || !Number.isFinite(nowMs)) return 0;
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",

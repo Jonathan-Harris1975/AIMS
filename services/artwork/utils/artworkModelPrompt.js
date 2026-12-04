@@ -32,8 +32,8 @@ const MODE_SPECS = {
     format: "square 1:1 social-media editorial image",
     composition: "one uninterrupted photographic scene with one unmistakable focal idea, readable at thumbnail size, and no split-panel, poster, card or infographic layout",
     style: "intelligent modern editorial realism, cinematic lighting, bold controlled colour and natural human or physical context",
-    surfaceRule: "Use text-resistant staging: keep screens dark, blank, turned away or naturally defocused; avoid visible documents, signs, whiteboards, charts, dashboards, \
-floating panels and labelled diagrams. Communicate the idea through physical action, objects, posture, environment and consequence.",
+    surfaceRule: "Use text-resistant staging. For software-led stories only, a small, naturally defocused unbranded monitor or device may show the relevant state " +
+      "change as simple, unlabelled light/colour. Keep the physical consequence and human action central. No signs, dashboards, labelled diagrams or readable screens.",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   quiz: {
@@ -65,7 +65,9 @@ const EDITORIAL_TEXT_GUARD = [
 function finalSceneGuard(mode) {
   return mode === "quiz"
     ? "QUIZ EXCEPTION: only the exact supplied question and answer labels may appear; no extra wording, pseudo-text, logos or watermark. Preserve all four choices."
-    : `${EDITORIAL_SCENE_GUARD} ${EDITORIAL_TEXT_GUARD}`;
+    : `${EDITORIAL_SCENE_GUARD} ${mode === "social"
+      ? "ABSOLUTE ZERO TYPOGRAPHY: no letters, numbers, pseudo-writing, logos, signs, UI copy or watermarks. If an essential software monitor is visible, show only blurred unmarked colours."
+      : EDITORIAL_TEXT_GUARD}`;
 }
 
 function compact(value = "", max = 3000) {

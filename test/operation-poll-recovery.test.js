@@ -214,16 +214,22 @@ test("late content recovery slots each reserve exactly one bounded extra attempt
     attempt: check(failed, "15:45").attempt }, { allowed: true, attempt: 4 });
   const fourthAttempt = { ...failed, attempt: 4, finishedAt: "2026-11-13T15:55:00Z" };
   assert.equal(check(fourthAttempt, "16:30").claimable, false);
-  assert.equal(sameDayBackstopAllowance(fourthAttempt, Date.parse("2026-11-13T21:20:00Z")), 2);
-  assert.equal(check(fourthAttempt, "21:20").attempt, 5);
+  assert.equal(check(fourthAttempt, "17:44").claimable, false);
+  assert.equal(sameDayBackstopAllowance(fourthAttempt, Date.parse("2026-11-13T17:45:00Z")), 2);
+  assert.equal(check(fourthAttempt, "17:45").attempt, 5);
   const fifthAttempt = { ...failed, attempt: 5, finishedAt: "2026-11-13T21:30:00Z" };
   assert.equal(check(fifthAttempt, "22:00").claimable, false);
   assert.equal(sameDayBackstopAllowance(failed, Date.parse("2026-11-14T15:45:00Z")), 0);
 
   const podcast = { ...failed, id: "2026-11-13:friday-pm", window: "friday-pm" };
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T18:29:00Z")), 0);
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T18:30:00Z")), 1);
-  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T22:10:00Z")), 2);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T16:59:00Z")), 0);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T17:00:00Z")), 1);
+  assert.equal(check(podcast, "17:00").attempt, 4);
+  assert.equal(check({ ...podcast, attempt: 4, finishedAt: "2026-11-13T17:10:00Z" }, "18:00").attempt, 5);
+  assert.equal(sameDayBackstopAllowance(podcast, Date.parse("2026-11-13T18:00:00Z")), 2);
+  const monday = { ...failed, id: "2026-07-06:monday-am", window: "monday-am" };
+  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T16:59:00Z")), 1);
+  assert.equal(sameDayBackstopAllowance(monday, Date.parse("2026-07-06T17:00:00Z")), 2);
   assert.equal(sameDayBackstopAllowance({ ...failed, window: "unrecognised" },
     Date.parse("2026-11-13T22:00:00Z")), 0);
   assert.equal(sameDayBackstopAllowance({ ...failed, id: "2026-11-12:thursday-am" },

@@ -1487,13 +1487,16 @@ export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQ
         .replace(/^[\s:;,.\-]+|[\s:;,.\-]+$/g, "")
         .slice(0, 260)
     : "";
+  const sundayPostContext = laneKey === "sunday"
+    ? content.replace(spotlightPerson ? new RegExp(escapeRegExp(spotlightPerson), "gi") : /$^/, "the researcher").slice(0, 420)
+    : "";
   const artworkTopic = laneKey === "sunday"
     ? (sundayContributionContext || "machine-learning research contribution")
     : topic;
 
   const common = [
     `Topic: ${artworkTopic}.`,
-    ...(laneKey === "sunday" ? [] : [`Post context, for visual meaning only and never as visible text: ${content.slice(0, 700)}`]),
+    `Post context, for visual meaning only and never as visible text: ${laneKey === "sunday" ? sundayPostContext : content.slice(0, 700)}`,
     "Create premium square personal-brand editorial artwork with one immediately readable focal idea at phone-thumbnail size.",
     "The visual identity is an independent professional AI author/host publication: intelligent, human, editorial and creator-led, never a corporate campaign, consultancy deck,\
  SaaS advert or enterprise stock image.",
@@ -1503,8 +1506,8 @@ export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQ
 governance or human-oversight cues supported by the post.",
     "Reject travel scenery, lifestyle stock, unrelated machinery, generic offices and decorative technology that does not explain the AI subject.",
     "No visible words, labels, logos, interface copy, pseudo-text or watermarks.",
-    "Use text-resistant staging: prefer environments with no signs or printed material; keep screens dark, blank, turned away or naturally defocused; avoid papers, documents, \
-whiteboards and presentation surfaces unless the lane specifically requires them.",
+    "Use text-resistant staging: no signs, printed material, readable screens or whiteboards. When software itself is the subject, show its real use in context; if needed, " +
+      "let a small unbranded, defocused device show a simple state change without lettering or numbering.",
     "Do not create title areas, callout boxes, annotation lines, legends, labels, cards, charts, dashboards, holographic panels, split screens, diptychs or infographic layouts.",
     "Do not literalise abstract terms such as evaluation, monitoring, oversight, risk, workflow, comparison or autonomy as labelled charts, gauges, dashboards or UI. Translate \
 them into one real physical action, decision or consequence.",
@@ -1534,8 +1537,8 @@ them into one real physical action, decision or consequence.",
     ],
     friday: [
       "FRIDAY — SOURCE-SPECIFIC SYSTEMS DECISION.",
-      "Show the precise constraint in the post. If it concerns prompt trimming, software evaluation or context windows, " +
-        "depict a person choosing blank physical task objects to retain or inspect, never a made-up server repair.",
+      "Show the precise constraint in the post. For a software workflow, put the operator at the actual software decision or its downstream consequence; " +
+        "use a blurred textless state cue for the retained or disabled stage when it helps. No blank prop proxies and never a made-up server repair.",
       "Include actual hardware only if the source genuinely concerns hardware.",
       "Use one clean photographic scene showing a human-scale choice, physical consequence and clear focal subject.",
       "Keep screens facing away, surfaces blank, no pseudo-text, signs, labels, charts or speculative circuitry.",
@@ -1545,14 +1548,15 @@ them into one real physical action, decision or consequence.",
       "Show one continuous real-world scene containing the actual trade-off, never split panels.",
       "One adult visibly enables a source-supported AI-assisted decision while a second pauses the SAME decision.",
       "Their opposing actions must be unambiguous; do not show both cooperating at one keyboard.",
-      "Communicate stakes through posture, objects and human responsibility, with no screens or writing.",
+      "Place the decision in the actual affected setting and show who or what is affected. If a device is essential, show only a defocused unlabelled state cue.",
     ],
     sunday: [
       "SUNDAY — REAL CONTRIBUTION SPOTLIGHT.",
       "Never render, approximate or imply their face or recognisable likeness; do not invent identity or biographical appearance.",
       "Show the concrete source-supported technical result or research contribution, not a generic black box.",
-      "Prefer a clean close-up of the actual physical mechanism without people or text-bearing surfaces.",
-      "No books, papers, notebooks, theses, whiteboards, chalkboards, monitor screens, pseudo-writing, names, equations or labels.",
+      "Show the actual experiment or observable result in a believable context; use anonymous operators only when needed. Avoid a physical proxy for a software contribution.",
+      "No books, papers, notebooks, theses, whiteboards, chalkboards, pseudo-writing, names, equations or labels. " +
+        "An essential software cue may be out of focus and must be textless.",
     ],
   };
 
