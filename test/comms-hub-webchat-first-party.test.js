@@ -239,6 +239,7 @@ test('recoverable chat AI failure schedules a durable retry instead of silently 
       aiWorkflowService: { async analyseConversation() { throw aiFailure; } },
     },
   });
+  state.messages.push({ id: 'message-retry-1', direction: 'inbound', bodyText: 'Useful follow-up.' });
   const service = new CommsHubChatService({ context });
   const result = await service.runOptionalAutomation('conversation-retry', { triggerMessageId: 'message-retry-1' });
   assert.equal(result.retryScheduled, true);
@@ -258,6 +259,7 @@ test('durable chat AI retry rethrows recoverable failures for the delayed-action
       aiWorkflowService: { async analyseConversation() { throw aiFailure; } },
     },
   });
+  state.messages.push({ id: 'message-retry-2', direction: 'inbound', bodyText: 'Useful follow-up.' });
   const service = new CommsHubChatService({ context });
   await assert.rejects(
     () => service.runOptionalAutomation('conversation-retry', {

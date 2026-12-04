@@ -107,7 +107,12 @@ test("clean scanned attachment does not block automated email reply generation",
   c.config.aiEnabled = true;
   c.config.autonomousRepliesEnabled = true;
   c.workflowEngineService.evaluate = async () => ({ ok: true });
-  c.repository.getConversation = async (id) => ({ id, channel: "email", status: "open", metadata: { accountKey: "info" }, messages: [] });
+  const messages = [];
+  c.operationsRepository.persistChannelMessage = async ({ message }) => {
+    messages.push({ id: message.id, direction: "inbound" });
+    return { duplicate: false };
+  };
+  c.repository.getConversation = async (id) => ({ id, channel: "email", status: "open", metadata: { accountKey: "info" }, messages });
   c.operationsRepository.getConversationOperations = async () => ({ operational_status: "open", owner_type: null });
   c.aiWorkflowService = { async analyseConversation() { analysed += 1; return { draft: { id: "draft-clean", requiresApproval: false } }; } };
   c.governanceService = { async attemptAutonomousReply() { sent += 1; return { ok: true }; } };

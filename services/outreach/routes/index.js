@@ -213,7 +213,8 @@ router.post("/keyword", requestDedupe("outreach:keyword"), asyncRoute(async (req
 
 router.post("/batch/next", asyncRoute(async (req, res) => {
   const result = await runNextBatch({ triggerRunKey: getRequestIdempotencyKey(req) || "" });
-  res.json({ ok: true, ...result });
+  res.set("Cache-Control", "no-store");
+  res.json(result);
 }));
 
 router.post("/batch/reset", requestDedupe("outreach:batchReset"), asyncRoute(async (req, res) => {

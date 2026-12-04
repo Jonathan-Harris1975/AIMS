@@ -3,7 +3,7 @@ import { requireApproval } from "./approvalService.js";
 import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
 import { isSocialChannel } from "./domain/channels.js";
-import { assertConversationReplyAllowed } from "./domain/replySafety.js";
+import { assertConversationReplyAllowed, autonomousInboundTurn } from "./domain/replySafety.js";
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
@@ -11,7 +11,7 @@ import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
 function parseArray(value) { try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; } }
 function parseObject(value) { try { const parsed = JSON.parse(value || "{}"); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
 
-export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false }) {
+export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false, inboundMessageId = "" }) {
   const draft = await context.aiRepository.getDraft(draftId);
   if (!draft) throw new CommsHubError(404, "reply_draft_not_found", "Reply draft was not found.");
   if (draft.status === "sent") {
@@ -70,6 +70,16 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     }
   }
 
+  if (autonomous && inboundMessageId) {
+    const turn = autonomousInboundTurn(conversation, inboundMessageId);
+    if (turn.reason) return { skipped: true, reason: turn.reason, draft };
+  }
+  // A retry can build a new AI draft. Deduplicate at provider handoff by
+  // conversation turn, not by whichever draft attempt happened to win.
+  const deliveryKey = autonomous && inboundMessageId
+    ? `auto-inbound-reply:${conversation.id}:${inboundMessageId}`
+    : `ai-draft:${draft.id}`;
+
   const shouldDelayInitialEmail = !scheduledDelivery && conversation.channel === 'email' && context.config?.emailInitialReplyDelayEnabled && !hasOutboundMessages(conversation);
   const shouldDelayFormReply = !scheduledDelivery && conversation.channel === 'form' && context.config?.formReplyDelayEnabled && !hasOutboundMessages(conversation);
   if (shouldDelayInitialEmail || shouldDelayFormReply) {
@@ -87,8 +97,8 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
       conversationId: conversation.id,
       actionType: 'reply_draft',
       dueAt,
-      payload: { draftId: draft.id, autonomous },
-      idempotencyKey: `business-reply-draft:${draft.id}`,
+      payload: { draftId: draft.id, autonomous, ...(inboundMessageId ? { inboundMessageId } : {}) },
+      idempotencyKey: autonomous && inboundMessageId ? `business:${deliveryKey}` : `business-reply-draft:${draft.id}`,
       maxAttempts: 8,
     }, { actor: 'business-reply-scheduler', role: 'admin' });
     return { duplicate: false, scheduled: true, dueAt: delayed?.due_at || dueAt, delayedActionId: delayed?.id || null, draft };
@@ -103,11 +113,11 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
       conversationId: conversation.id,
       action: "reply",
       body: { message: draft.body_text },
-      idempotencyKey: `ai-draft:${draft.id}`,
+      idempotencyKey: deliveryKey,
       context,
     });
   } else if (context.replyDelivery?.send) {
-    delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: `ai-draft:${draft.id}`, scheduledDelivery });
+    delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: deliveryKey, scheduledDelivery });
   } else {
     throw new CommsHubError(501, "reply_delivery_adapter_unavailable", "No delivery adapter is configured for this conversation channel.", {
       failureClass: "permanent",
@@ -137,7 +147,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   if (conversation.channel === "form" && context.operationsRepository?.updateFormProcessing) {
     await context.operationsRepository.updateFormProcessing({ conversationId: conversation.id, status: "replied", replyDraftId: draft.id, replySentAt: sentAt }).catch(() => null);
   }
-  return { duplicate: false, draft: sent, delivery: delivery?.response || delivery, formRequest };
+  return { duplicate: delivery?.duplicate === true, draft: sent, delivery: delivery?.response || delivery, formRequest };
 }
 
 export default sendReplyDraft;

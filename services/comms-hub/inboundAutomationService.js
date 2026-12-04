@@ -1,8 +1,9 @@
 import { safeErrorLog } from "./domain/redaction.js";
 import { log } from "../../logger.js";
-import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
+import { emailThreadIdentityReviewRequired, resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { stableId } from "./domain/ids.js";
 import { ensureSocialPostContext } from "./socialPostContextService.js";
+import { autonomousInboundTurn, conversationReplyState } from "./domain/replySafety.js";
 
 const pending = new Set();
 
@@ -130,13 +131,22 @@ async function notifyEmailApprovalRequired(context, { conversation, conversation
   });
 }
 
-export async function runInboundConversationAutomation({ context, conversationId, actor = "inbound-automation", scheduleFollowUp = true, scheduleContextRetry = true } = {}) {
+export async function runInboundConversationAutomation({
+  context, conversationId, actor = "inbound-automation", scheduleFollowUp = true, scheduleContextRetry = true, triggerMessageId = "",
+} = {}) {
   if (!conversationId || !enabled(context)) return { skipped: true, reason: "automation_disabled" };
-  const conversation = context.repository?.getConversation
-    ? await context.repository.getConversation(conversationId).catch(() => null)
-    : null;
+  const conversation = await context.repository.getConversation(conversationId);
+  if (!conversation) return { skipped: true, reason: "conversation_not_found" };
+  if (emailThreadIdentityReviewRequired(conversation)) {
+    return { skipped: true, reason: "email_thread_identity_review_required" };
+  }
   const automationExclusion = conversation ? await resolveConversationAutomationExclusion(context, conversation) : null;
   if (automationExclusion) return { skipped: true, reason: automationExclusion.reason, accountKey: automationExclusion.accountKey };
+  const operations = await context.operationsRepository?.getConversationOperations?.(conversationId);
+  if (operations?.owner_type === "person") return { skipped: true, reason: "human_assigned" };
+  if (!conversationReplyState({ conversation, operations }).allowed) return { skipped: true, reason: "conversation_reply_blocked" };
+  const turn = autonomousInboundTurn(conversation, triggerMessageId);
+  if (turn.reason) return { skipped: true, reason: turn.reason };
   if (conversation?.provider === "zernio" && conversation?.socialThread) {
     const sourceContext = await ensureSocialPostContext({ context, conversation });
     if (sourceContext.required && !sourceContext.available) {
@@ -144,11 +154,10 @@ export async function runInboundConversationAutomation({ context, conversationId
       return { skipped: true, reason: "social_post_context_unavailable", sourceContext, retryScheduled: Boolean(retry), retry };
     }
   }
-  const operations = context.operationsRepository?.getConversationOperations
-    ? await context.operationsRepository.getConversationOperations(conversationId).catch(() => null)
-    : null;
-  if (operations?.owner_type === "person") return { skipped: true, reason: "human_assigned" };
   const analysis = await context.aiWorkflowService.analyseConversation(conversationId, { operation: "analyse", scheduleFollowUp });
+  const current = await context.repository.getConversation(conversationId);
+  const currentTurn = autonomousInboundTurn(current, turn.messageId);
+  if (currentTurn.reason) return { skipped: true, reason: currentTurn.reason };
   if (!analysis?.draft?.id) return { skipped: true, reason: "no_draft", analysis };
   if (analysis.draft.requiresApproval) {
     await notifyEmailApprovalRequired(context, { conversation, conversationId, draftId: analysis.draft.id });
@@ -156,10 +165,17 @@ export async function runInboundConversationAutomation({ context, conversationId
   }
   try {
     const delivery = await context.governanceService.attemptAutonomousReply(
-      { conversationId, draftId: analysis.draft.id },
+      { conversationId, draftId: analysis.draft.id, inboundMessageId: turn.messageId },
       { actor, role: "admin" },
     );
-    return { skipped: false, sent: true, analysis, delivery };
+    return {
+      skipped: Boolean(delivery?.skipped || delivery?.duplicate),
+      sent: !delivery?.skipped && !delivery?.duplicate && !delivery?.scheduled,
+      scheduled: delivery?.scheduled === true,
+      reason: delivery?.reason || null,
+      analysis,
+      delivery,
+    };
   } catch (error) {
     const expected = new Set([
       "autonomous_policy_not_found",
@@ -181,19 +197,22 @@ export async function runInboundConversationAutomation({ context, conversationId
 
 export function kickInboundConversationAutomation({ context, conversationId, actor = "inbound-automation", scheduleFollowUp = true, triggerMessageId = "", blockedReason = "" } = {}) {
   if (blockedReason) return false;
-  if (!conversationId || !enabled(context) || pending.has(conversationId)) return false;
-  pending.add(conversationId);
+  const pendingKey = `${conversationId}:${triggerMessageId || "latest"}`;
+  if (!conversationId || !enabled(context) || pending.has(pendingKey)) return false;
+  pending.add(pendingKey);
   queueMicrotask(() => {
-    void runInboundConversationAutomation({ context, conversationId, actor, scheduleFollowUp })
+    void runInboundConversationAutomation({ context, conversationId, actor, scheduleFollowUp, triggerMessageId })
       .then((result) => log.info("commsHub.inboundAutomation.complete", {
         conversationId,
         actor,
         sent: Boolean(result?.sent),
+        scheduled: Boolean(result?.scheduled),
         skipped: Boolean(result?.skipped),
         reason: result?.reason || null,
       }))
       .catch(async (error) => {
         log.warn("commsHub.inboundAutomation.failed", { conversationId, actor, error: safeErrorLog(error) });
+        if (error?.deliveryUncertain === true) return;
         try {
           const retry = await scheduleInboundAutomationRetry(context, { conversationId, actor, scheduleFollowUp, triggerMessageId });
           log.warn("commsHub.inboundAutomation.retryScheduled", {
@@ -210,7 +229,7 @@ export function kickInboundConversationAutomation({ context, conversationId, act
           });
         }
       })
-      .finally(() => pending.delete(conversationId));
+      .finally(() => pending.delete(pendingKey));
   });
   return true;
 }

@@ -156,6 +156,7 @@ export async function handleSocialDmHumanContact(event, context) {
   const conversation = context.repository?.getConversation
     ? await context.repository.getConversation(event.conversationId).catch(() => null)
     : null;
+  if (conversation?.messages?.some((message) => message.id === event.messageId && message.direction === "outbound")) return;
   const priorMessages = (conversation?.messages || []).slice(0, -1);
   const priorOffer = priorMessages.some((message) => message?.direction === 'outbound' && /contact me form|available for (?:a )?(?:live )?hand-off/i.test(String(message?.body_text || '')));
   const requested = humanContactRequested(event.bodyText);
@@ -189,7 +190,7 @@ function kickSocialDmHumanContact(event, context) {
 }
 
 async function scheduleSocialDmHumanContact(event, context) {
-  if (!event || event.threadType !== 'dm' || event.direction !== 'inbound' || !event.conversationId || !event.messageId) return null;
+  if (!event || event.kind !== 'message' || event.threadType !== 'dm' || event.direction !== 'inbound' || !event.conversationId || !event.messageId) return null;
   if (!humanContactRequested(event.bodyText)) return null;
   if (!context.operationsRepository?.scheduleDelayedAction) {
     kickSocialDmHumanContact(event, context);
@@ -228,7 +229,7 @@ async function scheduleSocialDmHumanContact(event, context) {
 
 
 async function scheduleSocialConversationAutomation(event, context) {
-  if (!event || event.direction !== 'inbound' || !event.bodyText || !event.conversationId) return false;
+  if (!event || !['message', 'comment'].includes(event.kind) || event.direction !== 'inbound' || !event.bodyText || !event.conversationId) return false;
   if (event.threadType === 'dm' && humanContactRequested(event.bodyText)) return false;
   if (Array.isArray(event.attachments) && event.attachments.length) {
     await context.notificationService?.create?.({
@@ -257,6 +258,7 @@ export async function processZernioWebhook({ envelope, correlationId, context })
   const event = normaliseZernioEvent(envelope, { correlationId, source: "webhook" });
   if (event.kind === "test") return { test: true, duplicate: false, event };
   const persistence = await context.repository.persistZernioEvent(event);
+  if (persistence.outboundEcho) return { test: false, ...persistence, event: { ...event, direction: "outbound" } };
   await scheduleAttachmentIngestion(event, context);
   await scheduleSocialDmHumanContact(event, context);
   await scheduleSocialConversationAutomation(event, context);
@@ -350,6 +352,7 @@ export async function persistPolledConversation({ family, platform, conversation
     });
     const event = normaliseZernioEvent(envelope, { correlationId: newCorrelationId(), source: "poll" });
     const result = await context.repository.persistZernioEvent(event);
+    if (result.outboundEcho) continue;
     await scheduleAttachmentIngestion(event, context);
     await scheduleSocialDmHumanContact(event, context);
     await scheduleSocialConversationAutomation(event, context);
@@ -425,6 +428,7 @@ export async function persistPolledComments({ family, platform, post, comments, 
     });
     const event = normaliseZernioEvent(envelope, { correlationId: newCorrelationId(), source: "poll" });
     const result = await context.repository.persistZernioEvent(event);
+    if (result.outboundEcho) continue;
     await scheduleAttachmentIngestion(event, context);
     await scheduleSocialDmHumanContact(event, context);
     await scheduleSocialConversationAutomation(event, context);

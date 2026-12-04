@@ -80,6 +80,7 @@ test('single-operator assignment prevents inbound autonomous analysis and send',
   let sent = false;
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
+    repository: { async getConversation(id) { return { id, messages: [{ id: 'msg-assigned', direction: 'inbound' }] }; } },
     operationsRepository: { async getConversationOperations() { return { owner_type: 'person', owner_id: 'Jonathan' }; } },
     aiWorkflowService: { async analyseConversation() { analysed = true; return { draft: { id: 'draft', requiresApproval: false } }; } },
     governanceService: { async attemptAutonomousReply() { sent = true; } },

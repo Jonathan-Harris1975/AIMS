@@ -199,3 +199,10 @@ test("signed inbound content cannot be substituted", async () => {
     providerEventId: "event-1", text: "Interested" }, { repository: {},
     now: () => new Date("2026-11-27T08:01:00.000Z") }), /does not match/);
 });
+
+test('controlled campaign classification ignores quoted original pitch and its opt-out footer', () => {
+  assert.equal(classifyBookFeatureInbound('Please send details.\n\nOn Monday, John wrote:\n> Reply to unsubscribe.'), 'positive');
+  assert.equal(classifyBookFeatureInbound('Could you tell me more?\n\n-----Original Message-----\nDo not contact me.'), 'question');
+  assert.equal(classifyBookFeatureInbound('> Please remove me from this list.'), 'malformed');
+  assert.equal(classifyBookFeatureInbound('Do not contact me.\n\n> Thanks so much!'), 'opt_out');
+});

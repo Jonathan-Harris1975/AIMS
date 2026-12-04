@@ -3,7 +3,7 @@ import { sha256Hex, stableId } from './domain/ids.js';
 import { safeErrorLog } from './domain/redaction.js';
 import { scanPromptInjection } from './domain/promptSecurity.js';
 import { assessConversationConduct, conversationInteractionSignals, scanOutboundLanguagePolicy } from './conversationConductService.js';
-import { assertConversationReplyAllowed } from './domain/replySafety.js';
+import { assertConversationReplyAllowed, autonomousInboundTurn, conversationReplyState } from './domain/replySafety.js';
 import { log } from '../../logger.js';
 import { humanContactOffer, humanHandoffStatus, notifyHumanHandoff, proactiveHumanHandoffDecision } from './humanContactService.js';
 
@@ -42,6 +42,10 @@ const EXPECTED_AUTOMATION_SKIP_CODES = new Set([
   'autonomous_reply_policy_rejected',
   'autonomous_replies_disabled',
   'autonomous_reply_human_assigned',
+  'autonomous_reply_requires_approval',
+  'autonomous_reply_response_intelligence_blocked',
+  'autonomous_reply_security_blocked',
+  'autonomous_reply_rate_limited',
 ]);
 
 function recoverableAutomationError(error) {
@@ -403,13 +407,25 @@ export class CommsHubChatService {
         log.info('commsHub.chat.automationSkipped', { conversationId, reason: 'human_assigned' });
         return { skipped: true, reason: 'human_assigned' };
       }
+      const conversation = await this.context.repository.getConversation(conversationId);
+      if (!conversation) return { skipped: true, reason: 'conversation_not_found' };
+      if (!conversationReplyState({ conversation, operations }).allowed) return { skipped: true, reason: 'conversation_reply_blocked' };
+      const turn = autonomousInboundTurn(conversation, triggerMessageId);
+      if (turn.reason) return { skipped: true, reason: turn.reason };
       const analysis = await this.context.aiWorkflowService.analyseConversation(conversationId, { operation: 'analyse', scheduleFollowUp: false });
-      const humanRouting = await this.applyProactiveHumanRouting(conversationId, analysis, { triggerMessageId });
+      const current = await this.context.repository.getConversation(conversationId);
+      const currentTurn = autonomousInboundTurn(current, turn.messageId);
+      if (currentTurn.reason) return { skipped: true, reason: currentTurn.reason };
+      const humanRouting = await this.applyProactiveHumanRouting(conversationId, analysis, { triggerMessageId: turn.messageId });
       if (humanRouting.routed) return { skipped: true, reason: `human_routing:${humanRouting.mode}`, humanRouting, analysis };
       if (!this.context.config.autonomousRepliesEnabled || !analysis?.draft?.id || analysis.draft.requiresApproval) {
         return { skipped: true, reason: analysis?.draft?.requiresApproval ? 'approval_required' : 'autonomous_reply_unavailable' };
       }
-      await this.context.governanceService.attemptAutonomousReply({ conversationId, draftId: analysis.draft.id }, { actor: 'coginpal-automation', role: 'admin' });
+      const delivery = await this.context.governanceService.attemptAutonomousReply(
+        { conversationId, draftId: analysis.draft.id, inboundMessageId: turn.messageId }, { actor: 'coginpal-automation', role: 'admin' },
+      );
+      if (delivery?.skipped || delivery?.duplicate) return { skipped: true, reason: delivery.reason || 'already_processed', draftId: analysis.draft.id };
+      if (delivery?.scheduled) return { sent: false, scheduled: true, draftId: analysis.draft.id };
       log.info('commsHub.chat.automationSent', { conversationId, draftId: analysis.draft.id });
       return { sent: true, draftId: analysis.draft.id };
     } catch (error) {

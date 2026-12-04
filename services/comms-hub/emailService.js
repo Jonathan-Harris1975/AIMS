@@ -5,7 +5,7 @@ import { scanOutboundLanguagePolicy } from './conversationConductService.js';
 import { assertConversationReplyAllowed } from './domain/replySafety.js';
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages } from './domain/businessHours.js';
 import { scheduleInboundConversationAutomation } from "./inboundAutomationService.js";
-import { isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
+import { emailThreadIdentityReviewRequired, isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
 
 function address(value) { return String(value || '').trim().toLowerCase(); }
 
@@ -42,6 +42,26 @@ function resolveEmailAccount(context, accountKey = 'info') {
 
 function emailClientFor(context, account) {
   return context.oneComMailAccounts?.[account.key] || context.oneComMail;
+}
+
+async function persistOutboundFailure(repository, { error, idempotencyKey, providerAccepted, providerMessageId }) {
+  const failure = providerAccepted
+    ? new CommsHubError(503, 'email_success_persistence_failed', 'SMTP accepted the message but its delivery receipt could not be saved.', {
+        cause: error, failureClass: 'uncertain', publicMessage: 'Email delivery requires reconciliation; it was not retried.',
+      })
+    : error;
+  if (providerAccepted) failure.deliveryUncertain = true;
+  try {
+    await repository.failChannelOutboundAction({
+      idempotencyKey, failureClass: failure.failureClass || 'temporary', error: failure.message,
+      providerMessageId, reconciliationRequired: Boolean(failure.deliveryUncertain),
+    });
+  } catch (persistError) {
+    // The already-persisted processing claim still prevents replay if D1
+    // itself is unavailable; do not drop the uncertainty signal to the caller.
+    if (!failure.deliveryUncertain) throw persistError;
+  }
+  return failure;
 }
 
 function validateReplyBody(context, bodyText, bodyHtml) {
@@ -122,12 +142,21 @@ export class CommsHubEmailService {
     const effectiveManagedAddress = address(managedAddress) || account.address;
     const effectiveMailboxRole = String(mailboxRole || account.mailboxRole || 'customer_facing');
     const evaluateWorkflow = automationEnabled === null ? account.workflowEvaluationEnabled === true : automationEnabled === true;
-    const threadKey = emailThreadKey(parsed);
-    const existing = await this.context.operationsRepository.findEmailThread({ accountKey: account.key, mailbox, providerThreadKey: threadKey, internetMessageId:
-       parsed.inReplyTo || parsed.messageId });
-    const existingConversation = existing?.conversation_id ? await this.context.repository.getConversation(existing.conversation_id) : null;
+    const incomingThreadKey = emailThreadKey(parsed);
+    const matched = await this.context.operationsRepository.findEmailThread({ accountKey: account.key, mailbox, providerThreadKey: incomingThreadKey,
+      internetMessageId: parsed.inReplyTo || parsed.messageId });
+    const matchedConversation = matched?.conversation_id ? await this.context.repository.getConversation(matched.conversation_id) : null;
+    const expectedSender = address(matchedConversation?.contact?.primary_email);
+    const identityMismatch = Boolean(matched?.conversation_id && (!expectedSender || expectedSender !== sender));
+    // Message-ID and References are sender-controlled. They may locate a thread,
+    // but cannot replace its verified contact or give a new sender its history.
+    const threadKey = identityMismatch
+      ? stableId('etr', 'isolated-participant', account.key, mailbox, incomingThreadKey, sender)
+      : matched?.provider_thread_key || incomingThreadKey;
+    const existingConversation = identityMismatch ? null : matchedConversation;
+    const threadIdentityReviewRequired = identityMismatch || emailThreadIdentityReviewRequired(existingConversation);
     const contactId = existingConversation?.contact_id || stableId('con', 'email', sender);
-    const conversationId = existing?.conversation_id || stableId('cnv', 'email', account.key, threadKey);
+    const conversationId = existingConversation?.id || stableId('cnv', 'email', account.key, threadKey);
     const messageId = stableId('msg', 'email', parsed.messageId);
     const now = new Date().toISOString();
     const outreachWorkflow = String(existingConversation?.workflow || '');
@@ -139,7 +168,8 @@ export class CommsHubEmailService {
       conversation: { id: conversationId, channel: 'email', provider: 'one.com', workflow: outreachReply ? outreachWorkflow : 'email_inbox', status: 'open', contactId,
          subject: parsed.subject, sourceReference: parsed.messageId, metadata: outreachReply ? { ...(existingConversation?.metadata || {}), accountKey: account.key, mailbox,
             threadKey, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true, outreachReply: true } : {
-               accountKey: account.key, mailbox, threadKey, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true } },
+               accountKey: account.key, mailbox, threadKey, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true,
+               ...(threadIdentityReviewRequired ? { threadIdentityReviewRequired: true } : {}) } },
       message: { id: messageId, direction: 'inbound', sender, recipients: [...parsed.to, ...parsed.cc].map((item) => item.address), subject: parsed.subject, bodyText:
          parsed.text, bodyHtml: parsed.html, providerMessageId: parsed.messageId, receivedAt: parsed.receivedAt, metadata: { uid, rawSha256: parsed.rawSha256, inReplyTo:
             parsed.inReplyTo, references: parsed.references, managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true } },
@@ -148,7 +178,9 @@ export class CommsHubEmailService {
     });
     await this.context.operationsRepository.ensureConversationOperations(conversationId, 'email-adapter', now);
     await this.context.operationsRepository.upsertEmailThread({ id: stableId('eth', account.key, mailbox, threadKey), conversationId, accountKey: account.key, mailbox,
-       providerThreadKey: threadKey, internetMessageId: parsed.messageId, references: [...parsed.references, parsed.messageId], lastUid: uid, createdAt: now, metadata: { subject: parsed.subject } });
+       providerThreadKey: threadKey, internetMessageId: parsed.messageId,
+       references: threadIdentityReviewRequired ? [parsed.messageId] : [...parsed.references, parsed.messageId],
+       lastUid: uid, createdAt: now, metadata: { subject: parsed.subject } });
     await this.context.operationsRepository.addContactAlias({ id: stableId('als', 'email', sender), contactId, type: 'email', value: sender, provider: 'one.com', confidence: 1,
        verified: true, createdAt: now, metadata: {} });
     const attachmentResults = [];
@@ -187,7 +219,13 @@ export class CommsHubEmailService {
       updatedAt: now,
     });
     const attachmentReviewRequired = attachmentResults.some((item) => item.status !== 'stored');
-    if (outreachReply) {
+    if (threadIdentityReviewRequired) {
+      await this.context.notificationService?.create({
+        actor: 'admin', conversationId, type: 'system', title: 'Email thread identity needs review',
+        bodyText: 'An incoming reply did not match the established thread contact. It was stored separately and automation was blocked.',
+        severity: 'warning', emailRequested: false, idempotencySeed: `email-thread-identity:${conversationId}`,
+      });
+    } else if (outreachReply) {
       if (outreachWorkflow === 'outreach_guest_article_test') {
         const { ControlledGuestOutbox } = await import('../outreach/services/controlledGuestOutbox.js');
         await new ControlledGuestOutbox(this.context.d1).inbound({ providerMessageId: parsed.inReplyTo,
@@ -229,7 +267,8 @@ export class CommsHubEmailService {
       }
     }
     return { duplicate: persistence.duplicate, conversationId, messageId, workflow: outreachReply ? outreachWorkflow : 'email_inbox', accountKey: account.key,
-       managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true, attachments: attachmentResults };
+       managedAddress: effectiveManagedAddress, mailboxRole: effectiveMailboxRole, manualOnly: account.manualOnly === true,
+       ...(threadIdentityReviewRequired ? { threadIdentityReviewRequired: true } : {}), attachments: attachmentResults };
   }
 
   async send({ conversationId, bodyText, bodyHtml = null, subject = '', recipients = [], cc = [], attachments = [], attachmentIds = [], idempotencyKey, scheduledDelivery =
@@ -238,6 +277,11 @@ export class CommsHubEmailService {
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const conversation = await this.context.repository.getConversation(conversationId);
     if (!conversation || conversation.channel !== 'email') throw new CommsHubError(404, 'email_conversation_not_found', 'Email conversation was not found.');
+    if (emailThreadIdentityReviewRequired(conversation) && !manualReply) {
+      throw new CommsHubError(409, 'email_thread_identity_review_required', 'This thread requires a deliberate operator reply.', {
+        failureClass: 'permanent', publicMessage: 'Confirm the contact before replying to this isolated email thread.',
+      });
+    }
     if (String(conversation.workflow || '').startsWith('outreach_') && typeof beforeProviderHandoff !== 'function') {
       throw new CommsHubError(409, 'outreach_handoff_required', 'Outreach delivery requires authorised controlled dispatch.');
     }
@@ -286,6 +330,8 @@ export class CommsHubEmailService {
       if (claim.duplicate) return { duplicate: true, providerMessageId: claim.existing.provider_message_id };
       throw new CommsHubError(409, 'email_send_in_progress', 'Email send is already in progress.');
     }
+    let providerAccepted = false;
+    let providerMessageId = null;
     try {
       const references = JSON.parse(thread?.references_json || '[]');
       if (beforeProviderHandoff && !await beforeProviderHandoff()) {
@@ -293,6 +339,8 @@ export class CommsHubEmailService {
       }
       const sent = await mailClient.sendMessage({ to, cc: safeCc, subject: request.subject, bodyText, bodyHtml, inReplyTo: thread?.internet_message_id || '', references,
          attachments: allAttachments });
+      providerAccepted = true;
+      providerMessageId = sent?.messageId || null;
       const at = new Date().toISOString();
       await this.context.operationsRepository.recordOutboundMessage({ id: stableId('msg', 'email-out', sent.messageId), conversationId, sender: account.address, recipients: [
         ...to, ...safeCc], subject: request.subject, bodyText, bodyHtml, providerMessageId: sent.messageId, receivedAt: at, metadata: { inReplyTo: thread?.internet_message_id || null, references } });
@@ -302,9 +350,7 @@ export class CommsHubEmailService {
       await this.context.operationsRepository.completeChannelOutboundAction({ idempotencyKey, providerMessageId: sent.messageId, response: sent, at });
       return { duplicate: false, providerMessageId: sent.messageId };
     } catch (error) {
-      await this.context.operationsRepository.failChannelOutboundAction({ idempotencyKey, failureClass: error.failureClass || 'temporary', error: error.message,
-         reconciliationRequired: Boolean(error.deliveryUncertain) });
-      throw error;
+      throw await persistOutboundFailure(this.context.operationsRepository, { error, idempotencyKey, providerAccepted, providerMessageId });
     }
   }
 
@@ -336,6 +382,8 @@ export class CommsHubEmailService {
       if (claim.duplicate) return { duplicate: true, providerMessageId: claim.existing.provider_message_id };
       throw new CommsHubError(409, 'form_reply_in_progress', 'Processed form reply is already in progress.');
     }
+    let providerAccepted = false;
+    let providerMessageId = null;
     try {
       const sent = await this.context.oneComMail.sendMessage({
         to: [recipient],
@@ -343,6 +391,8 @@ export class CommsHubEmailService {
         bodyText,
         bodyHtml,
       });
+      providerAccepted = true;
+      providerMessageId = sent?.messageId || null;
       const at = new Date().toISOString();
       await this.context.operationsRepository.recordOutboundMessage({
         id: stableId('msg', 'form-email-out', sent.messageId),
@@ -359,10 +409,7 @@ export class CommsHubEmailService {
       await this.context.operationsRepository.completeChannelOutboundAction({ idempotencyKey, providerMessageId: sent.messageId, response: sent, at });
       return { duplicate: false, providerMessageId: sent.messageId };
     } catch (error) {
-      await this.context.operationsRepository.failChannelOutboundAction({
-        idempotencyKey, failureClass: error.failureClass || 'temporary', error: error.message, reconciliationRequired: Boolean(error.deliveryUncertain),
-      });
-      throw error;
+      throw await persistOutboundFailure(this.context.operationsRepository, { error, idempotencyKey, providerAccepted, providerMessageId });
     }
   }
 

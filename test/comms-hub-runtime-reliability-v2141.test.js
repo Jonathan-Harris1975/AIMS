@@ -27,6 +27,10 @@ test("social polling passes the full runtime context into inbound automation", a
       },
     },
     repository: {
+      async getConversation(id) {
+        return { id, channel: "social_dm", status: "open",
+          messages: persisted.filter((x) => x.conversationId === id).map((x) => ({ id: x.messageId, direction: x.direction })) };
+      },
       async persistZernioEvent(event) {
         persisted.push(event);
         return { duplicate: false };

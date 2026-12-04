@@ -163,7 +163,7 @@ export class CommsHubRepository {
                 provider_message_id, received_at, created_at, metadata_json
            FROM comms_hub_messages
           WHERE conversation_id = ?
-          ORDER BY received_at ASC`,
+          ORDER BY received_at ASC, created_at ASC, rowid ASC`,
         [conversationId]
       ),
       this.d1.query(
@@ -314,7 +314,46 @@ export class CommsHubRepository {
   }
 
 
+  async recordConfirmedSocialReply({ conversationId, id, providerMessageId, subject, bodyText, at }) {
+    const result = await this.d1.batch([
+      {
+        sql: `INSERT INTO comms_hub_messages
+          (id, conversation_id, direction, sender, recipients_json, subject, body_text, body_html,
+           provider_message_id, received_at, created_at, metadata_json)
+          VALUES (?, ?, 'outbound', NULL, '[]', ?, ?, NULL, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET direction = 'outbound',
+            body_text = CASE WHEN comms_hub_messages.direction = 'outbound' AND comms_hub_messages.body_text <> ''
+                             THEN comms_hub_messages.body_text ELSE excluded.body_text END,
+            metadata_json = json_set(comms_hub_messages.metadata_json, '$.verifiedProviderReceipt', json('true'),
+              '$.deliveryStatus', CASE WHEN json_extract(comms_hub_messages.metadata_json, '$.deliveryStatus') IN ('sent','delivered','read','failed')
+                       THEN json_extract(comms_hub_messages.metadata_json, '$.deliveryStatus') ELSE 'submitted' END)
+          WHERE comms_hub_messages.conversation_id = excluded.conversation_id
+            AND comms_hub_messages.provider_message_id = excluded.provider_message_id
+          RETURNING id`,
+        params: [id, conversationId, subject, bodyText, providerMessageId, at, at, json({ deliveryStatus: "submitted", verifiedProviderReceipt: true })],
+      },
+      {
+        sql: `UPDATE comms_hub_conversations
+                SET last_message_at = max(last_message_at, ?), updated_at = max(updated_at, ?)
+              WHERE id = ?
+                AND EXISTS (SELECT 1 FROM comms_hub_messages WHERE id = ? AND conversation_id = ? AND provider_message_id = ?)`,
+        params: [at, at, conversationId, id, conversationId, providerMessageId],
+      },
+    ]);
+    if (!rows(result[0]).length) throw new CommsHubError(409, "social_reply_identity_conflict", "The platform receipt conflicts with a different transcript identity.", {
+      failureClass: "uncertain", publicMessage: "A social reply needs reconciliation; the transcript was not changed.",
+    });
+  }
+
   async persistZernioEvent(event) {
+    if (["message", "comment"].includes(event.kind) && event.direction === "inbound" && event.messageId && event.providerMessageId) {
+      const known = await this.d1.query(
+        `SELECT id FROM comms_hub_messages WHERE id = ? AND provider_message_id = ?
+          AND direction = 'outbound' AND json_extract(metadata_json, '$.verifiedProviderReceipt') = 1`,
+        [event.messageId, event.providerMessageId],
+      );
+      if (rows(known).length) return { duplicate: true, outboundEcho: true };
+    }
     const eventPayload = json({
       kind: event.kind,
       eventType: event.eventType,
@@ -417,18 +456,25 @@ export class CommsHubRepository {
       },
     ];
 
-    if (["message", "comment", "message_mutation"].includes(event.kind)) {
+    const hasTranscriptMessage = ["message", "comment", "message_mutation"].includes(event.kind);
+    const transcriptResultIndex = statements.length;
+    if (hasTranscriptMessage) {
       statements.push({
         sql: `INSERT INTO comms_hub_messages
           (id, conversation_id, direction, sender, recipients_json, subject, body_text, body_html,
            provider_message_id, received_at, created_at, metadata_json)
           VALUES (?, ?, ?, ?, '[]', ?, ?, NULL, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
-            direction = excluded.direction,
+            direction = CASE WHEN json_extract(comms_hub_messages.metadata_json, '$.verifiedProviderReceipt') = 1
+                             THEN 'outbound' ELSE excluded.direction END,
             sender = COALESCE(NULLIF(excluded.sender, ''), comms_hub_messages.sender),
             subject = excluded.subject,
             body_text = CASE WHEN excluded.body_text <> '' THEN excluded.body_text ELSE comms_hub_messages.body_text END,
-            metadata_json = excluded.metadata_json`,
+            metadata_json = CASE WHEN json_extract(comms_hub_messages.metadata_json, '$.verifiedProviderReceipt') = 1
+                                 THEN json_set(excluded.metadata_json, '$.verifiedProviderReceipt', json('true'))
+                                 ELSE excluded.metadata_json END
+          WHERE comms_hub_messages.conversation_id = excluded.conversation_id
+          RETURNING direction`,
         params: [event.messageId, event.conversationId, event.direction,
           event.identity?.displayName || event.identity?.username || event.identity?.participantId || null,
           event.subject, event.bodyText, event.providerMessageId, event.occurredAt,
@@ -504,7 +550,9 @@ export class CommsHubRepository {
 
     const results = await this.d1.batch(statements);
     const duplicate = !rows(results.at(-1)).length;
-    if (!duplicate && event.direction === "inbound" && event.conversationId) {
+    const savedDirection = hasTranscriptMessage ? rows(results[transcriptResultIndex])[0]?.direction : null;
+    if (event.direction === "inbound" && savedDirection === "outbound") return { duplicate: true, outboundEcho: true };
+    if (!duplicate && ["message", "comment"].includes(event.kind) && event.direction === "inbound" && event.conversationId) {
       await this.d1.query(
         `UPDATE comms_hub_conversation_operations
             SET operational_status = 'open', snoozed_until = NULL, resolved_at = NULL,
