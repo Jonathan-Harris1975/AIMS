@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fetchLatestPodcastEpisode, fetchPodcastPromoEpisode } from "../services/zernio/utils/podcastRssFeed.js";
 import { buildPodcastPromoPrompt } from "../services/zernio/utils/prompts.js";
-import { normalisePodcastPromoOutput } from "../services/zernio/utils/socialScheduler.js";
+import { normalisePodcastPromoOutput, buildBoundedPodcastPromoCaption } from "../services/zernio/utils/socialScheduler.js";
 
 test("podcast RSS helper selects latest episode metadata", async () => {
   const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Turing's Torch</title>
@@ -126,4 +126,19 @@ test("verified upcoming Friday metadata uses the previous week's transcript only
   assert.match(prompt.user, /Upcoming Friday: Model Pricing/);
   assert.match(prompt.user, /Previous Week: Permissions/);
   assert.match(prompt.user, /STYLE CONTEXT ONLY/i);
+});
+
+test("podcast caption fits the complete provider payload without losing verified identity or destination", () => {
+  const episode = { title: "Verified Friday Episode", mode: "preview", description: "A complete sentence about AI deployment. " + "Long show notes ".repeat(300) };
+  const destination = { label: "Listen", url: "https://example.com/podcast/verified" };
+  const tags = ["#AI", "#Podcast", "#Technology"];
+  const caption = buildBoundedPodcastPromoCaption(episode, destination, tags, 200);
+  assert.ok(caption.length <= 200);
+  assert.match(caption, /Coming Friday/);
+  assert.ok(caption.includes(episode.title));
+  assert.ok(caption.includes(destination.url));
+  assert.ok(caption.includes("#Technology"));
+  assert.ok(caption.includes("A complete sentence about AI deployment."));
+  assert.doesNotMatch(caption, /Long show notes/);
+  assert.throws(() => buildBoundedPodcastPromoCaption(episode, destination, tags, 20), /publication ceiling/);
 });
