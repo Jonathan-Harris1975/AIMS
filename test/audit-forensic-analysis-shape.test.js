@@ -373,3 +373,80 @@ test('forensic checkpoints are bound to the exact evidence and output contract',
   assert.notEqual(forensicCheckpointDigest(payload),forensicCheckpointDigest({...payload,generatedAt:'changed'}));
   assert.notEqual(forensicCheckpointDigest(payload),forensicCheckpointDigest({...payload,allRoutes:[]}));
 });
+
+test("website SEO audit retries only the truncated page annex and preserves the full local URL ledger", async () => {
+  const { buildUserPrompt, collectForensicSections, FINAL_SECTIONS, validateAndNormaliseAnalysisShape } = __seoAeoGeoAnalysisTestHooks;
+  const estate = {
+    ...payload,
+    allRoutes: Array.from({ length: 227 }, (_, index) => ({
+      ...payload.allRoutes[0], url: `https://jonathan-harris.online/page-${index}/`,
+    })),
+  };
+  const prompt = buildUserPrompt(estate, [{ source: "allRoutes", offset: 24000, status: "reviewed" }]);
+  assert.match(prompt, /"totalDiscoveredUrls": 227/);
+  assert.match(prompt, /fragment starting or ending mid-record is not itself missing crawl evidence/);
+  const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };
+  const calls = [];
+  const checkpoints = [];
+  const report = await collectForensicSections({ payload: estate, userPrompt: prompt, section: "regression",
+    onSection: async draft => checkpoints.push(draft),
+    resilientRequest: async (_route, options) => {
+      calls.push(options.section);
+      if (options.section === "regression-priority-page-annex") {
+        throw Object.assign(new Error("truncated at 9000 completion tokens"), { code: "AI_TRUNCATED_COMPLETION" });
+      }
+      if (options.section.endsWith("retry-truncated")) assert.match(options.messages[0].content, /20 words/);
+      const [, keys] = FINAL_SECTIONS.find(([name]) => options.section.startsWith(`regression-${name}`));
+      return JSON.stringify(Object.fromEntries(keys.map(key => [key, source[key]])));
+    } });
+  assert.equal(calls.length, FINAL_SECTIONS.length + 1);
+  assert.equal(calls.filter(name => name.includes("page-type-findings")).length, 1);
+  assert.equal(checkpoints.length, FINAL_SECTIONS.length);
+  assert.deepEqual(validateAndNormaliseAnalysisShape(report, estate).fullUrlCoverageAppendix.map(row => row.url),
+    estate.allRoutes.map(row => row.url));
+});
+
+test("a partial judgement is retried once without turning genuinely missing evidence into success", async () => {
+  const { collectForensicSections, FINAL_SECTIONS } = __seoAeoGeoAnalysisTestHooks;
+  const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };
+  for (const recoverable of [true, false]) {
+    const calls = [];
+    const checkpoints = [];
+    const collect = collectForensicSections({ payload, userPrompt: "source evidence", section: "regression",
+      onSection: async draft => checkpoints.push(draft),
+      resilientRequest: async (_route, options) => {
+        calls.push(options.section);
+        const [name, keys] = FINAL_SECTIONS.find(([name]) => options.section.startsWith(`regression-${name}`));
+        const value = Object.fromEntries(keys.map(key => [key, source[key]]));
+        if (name === "judgement" && (calls.length === 1 || !recoverable)) {
+          value.auditCompletionState = "Partial - Evidence fragments truncated or incomplete";
+        }
+        if (calls.length === 2) {
+          assert.equal(options.section, "regression-judgement-retry-incomplete");
+          assert.match(options.messages[0].content, /Do not hide a real gap/);
+        }
+        return JSON.stringify(value);
+      } });
+    if (recoverable) {
+      assert.equal((await collect).auditCompletionState, "Complete");
+      assert.equal(calls.length, FINAL_SECTIONS.length + 1);
+    } else {
+      await assert.rejects(collect, { code: "AUDIT_INCOMPLETE_EVIDENCE" });
+      assert.equal(calls.length, 2);
+      assert.equal(checkpoints.length, 0);
+    }
+  }
+});
+
+test("permanent provider failures are not retried and a second truncation cannot pass", async () => {
+  const { collectForensicSections } = __seoAeoGeoAnalysisTestHooks;
+  for (const [code, expectedCalls] of [["AI_TRUNCATED_COMPLETION", 2], ["AI_UNAUTHORIZED", 1]]) {
+    let calls = 0;
+    await assert.rejects(collectForensicSections({ payload, userPrompt: "evidence", section: "regression",
+      resilientRequest: async () => {
+        calls++;
+        throw Object.assign(new Error("provider failure"), { code });
+      } }), error => error.code === code && error.forensicProviderFailure);
+    assert.equal(calls, expectedCalls);
+  }
+});
