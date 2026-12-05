@@ -107,7 +107,11 @@ export function makeMonthlyAuditAdapters(kind, req) {
       for (const sessionId of await listMonthlyAuditReportKeys(website ? "website" : CONTENT, month)) {
         // A retained complete report must be resumed even if its old job was
         // pruned before this feature deployed. Never re-spend on its sources.
-        if (await readCompleteMonthlyReport(kind, sessionId, month)) return { sessionId };
+        try {
+          if (await readCompleteMonthlyReport(kind, sessionId, month)) return { sessionId, status: "completed", result: {}, ramsDispatch: null };
+        } catch (error) {
+          continue;
+        }
       }
       return candidates[0] || null;
     },

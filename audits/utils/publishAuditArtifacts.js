@@ -361,8 +361,13 @@ export async function headAuditArtifact(key) {
   const { bucket } = assertAuditR2Config();
   const safeKey = normaliseAuditKey(key);
   if (!safeKey) throw new Error("Invalid audit artefact object key");
-  const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: safeKey }));
-  return { bytes: result.ContentLength, url: buildPrivateReference(safeKey) };
+  try {
+    const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: safeKey }));
+    return { bytes: result.ContentLength, url: buildPrivateReference(safeKey) };
+  } catch (error) {
+    if (error?.$metadata?.httpStatusCode === 404 || ["NoSuchKey", "NotFound"].includes(error?.name || error?.code)) return null;
+    throw error;
+  }
 }
 
 

@@ -30,7 +30,7 @@ export function monthlyAuditTrigger(kind, { key, auditMonth, recovery = false, n
   const match = /^(\d{4}-\d{2}-\d{2}):((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(key.slice(prefix.length));
   if (!match || match[1] !== local.date || (recovery && auditMonth !== local.month)) return null;
   const offset = (Date.parse(`${local.date}T12:00:00Z`) - scheduledFriday(local.month, p.occurrence)) / DAY;
-  if (recovery ? !RECOVERY_DAYS.has(offset) || match[2] !== "21:30" || local.time < "21:30" || local.time > "23:30" : offset !== 0) return null;
+  if (recovery ? (!RECOVERY_DAYS.has(offset) || match[2] !== "21:30" || local.time < "21:30" || local.time > "23:30") : (offset !== 0)) return null;
   return { kind, month: local.month, recovery, slot: local.date, now };
 }
 
@@ -80,6 +80,7 @@ function checkedState(state, kind, month) {
 // The ETag guard is persisted BEFORE a paid runner or resumed handoff is called.
 export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJob, start, recoverPublished }) {
   const { kind, month, recovery, slot, now } = trigger;
+  if (!policy[kind]) throw new Error(`Unknown monthly audit kind: ${kind}`);
   for (let contention = 0; contention < 6; contention += 1) {
     const record = await store.read(kind, month);
     const state = checkedState(record?.state, kind, month);
@@ -106,8 +107,9 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     if (!state.actions.some(action => action.slot === slot)) {
       const operation = await recoverPublished.inspect(sessionId, month, job);
       if (operation) {
+        const recoveryResult = await recoverPublished.run(operation, sessionId, month, job);
         if (!await write({ ...state, actions: [...state.actions, { sessionId, slot, operation }] })) continue;
-        return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
+        return receipt(kind, sessionId, recoveryResult, { recovery: operation });
       }
     }
     if (state.actions.some(action => action.slot === slot) || (job && !["failed", "completed"].includes(job.status))) {
@@ -116,13 +118,15 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     // Only one full re-run per month, and only after verified terminal failure
     // or a durable admission that never produced a job before its grace elapsed.
     // No elapsed timeout may overwrite a live/running job.
-    if (state.attempts.length >= 2 || job?.ramsDispatch?.runId || job?.result?.ramsDispatch?.runId) {
+    const evidenceForDispatch = kind === "website" ? job : job?.result;
+    if (state.attempts.length >= 2 || evidenceForDispatch?.ramsDispatch?.runId) {
       return receipt(kind, sessionId, job || { status: "failed" }, { recoveryExhausted: true });
     }
-    const next = `${policy[kind].sessionPrefix}-${month}-2`;
+    const next = `sessionPrefix--2`;
+    const startedJob = await start(next, month);
     if (!await write({ ...state, attempts: [...state.attempts, { sessionId: next, createdAt: now.toISOString() }],
       actions: [...state.actions, { sessionId: next, slot, operation: "full-retry" }] })) continue;
-    return receipt(kind, next, await start(next, month), { started: true, recovery: "full-retry" });
+    return receipt(kind, next, startedJob, { started: true, recovery: "full-retry" });
   }
   throw new Error("Monthly audit admission contended; no unclaimed work will be started");
 }
