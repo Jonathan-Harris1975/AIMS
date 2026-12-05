@@ -196,6 +196,7 @@ function buildSeoEvidence(payload) {
 
 function buildUserPrompt(payload, evidenceReviews = null) {
   const compact = buildSeoEvidence(payload);
+  const { totalDiscoveredUrls, totalAnalysedUrls, totalExcludedUrls, totalFailedUrls } = buildCoverageAssurance(payload, []);
 
   return [
     "FORENSIC SEO + AEO + GEO AUDIT - FULL ESTATE EVIDENCE PACKAGE",
@@ -207,12 +208,19 @@ function buildUserPrompt(payload, evidenceReviews = null) {
     "The allRoutes and coverage arrays are the URL ledger for this run unless a payload field explicitly says otherwise.",
     "The skillsBaseline block is repository-local governance and evidence-readiness metadata only; do not treat a listed capability as proof that a crawl, screenshot or monitoring run succeeded \
 unless matching artefacts are present.",
+    "Adjacent evidence fragments are parts of a single reviewed source. A fragment starting or ending mid-record is not itself missing crawl evidence.",
+    "Use authoritativeCoverage for crawl totals. Excluded and delegated routes are not failed routes. " +
+      "Report genuine missing evidence or unavailable source reviews as limitations; never infer a crawl gap from fragment boundaries alone.",
     "Return one compact JSON object only, following the mandatory contract.",
     "Do not echo the complete route ledger; use [] for fullUrlCoverageAppendix unless a row adds unique judgement beyond allRoutes.",
     "",
     JSON.stringify(evidenceReviews === null ? compact : {
       website: compact.website, sessionId: compact.sessionId, generatedAt: compact.generatedAt,
       websiteAuditPolicy: compact.websiteAuditPolicy, workflowRequirements: compact.workflowRequirements,
+      authoritativeCoverage: {
+        totalDiscoveredUrls, totalAnalysedUrls, totalExcludedUrls, totalFailedUrls,
+        families: compact.coverageFamilies,
+      },
       evidenceReviews,
     }, null, 2),
   ].join("\n");
@@ -1939,7 +1947,8 @@ const FINAL_SECTIONS = [
   ["findings", ["findingsByAuditLens", "rankedIssueLedger"]],
   ["remediation", ["deterministicRemediationLedger", "codeMarkupContentRemediationAppendix"]],
   ["programme", ["topFivePriorities", "quickWins", "majorRisks", "finalVerdictAndImplementationOrder", "limitations", "verificationItems"]],
-  ["page-annexes", ["pageTypeFindings", "priorityPageAnnex"]],
+  ["page-type-findings", ["pageTypeFindings"]],
+  ["priority-page-annex", ["priorityPageAnnex"]],
   ["template-annexes", ["templateComponentGeneratorAnnex", "bestPracticeGapMatrix"]],
 ];
 
@@ -1948,30 +1957,63 @@ const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT (overrides the full
   "coverageAssurance, sourceReconciliation or fullUrlCoverageAppendix: the local builder preserves those from original evidence. " +
   "Keep each narrative field under 40 words; use compact JSON. Preserve exact evidence, source targets and verification steps.";
 
+const SECTION_RETRY = {
+  truncated: "The previous response exceeded the output limit. Return only the requested keys, no duplicated rows or evidence excerpts, " +
+    "and at most 20 words per narrative field. Preserve distinct findings, exact evidence anchors and verification steps.",
+  incomplete: "Reassess completion using authoritativeCoverage, not fragment boundaries or deliberate exclusions. " +
+    "Return auditCompletionState exactly Complete if the supplied evidence supports completion. " +
+    "If evidence is genuinely missing, keep an incomplete status and name the missing in-scope evidence in scopeInputsMethod. Do not hide a real gap.",
+};
+
+async function requestForensicSection({ resilientRequest, payload, section, name, keys, userPrompt, rankedIssueLedger }) {
+  let retryReason;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let raw;
+    try {
+      raw = await callAuditForensic({
+        resilientRequest, payload, section: `${section}-${name}${retryReason ? `-retry-${retryReason}` : ""}`,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT + SECTION_OUTPUT_CONTRACT.replace("{keys}", keys.join(", ")) +
+            (retryReason ? "\n" + SECTION_RETRY[retryReason] : "") },
+          { role: "user", content: userPrompt },
+          ...(rankedIssueLedger ? [{ role: "user", content:
+            "Use these final ranked issues for consistent references: " + JSON.stringify(rankedIssueLedger) }] : []),
+        ],
+      });
+    } catch (error) {
+      if (attempt === 0 && error?.code === "AI_TRUNCATED_COMPLETION") {
+        retryReason = "truncated";
+        continue;
+      }
+      error.forensicProviderFailure = true;
+      error.message = `Forensic section ${name}: ${error.message}`;
+      throw error;
+    }
+    rejectRawPromptEcho(raw);
+    const data = extractJson(raw);
+    if (!isPlainObject(data)) throw new Error(`Forensic ${name} section is not a JSON object`);
+    const missing = keys.filter(key => !(key in data));
+    if (missing.length) throw new Error(`Forensic ${name} section missing keys: ${missing.join(", ")}`);
+    if (name === "judgement" && String(data.auditCompletionState ?? "").trim().toLowerCase() !== "complete") {
+      if (attempt === 0) {
+        retryReason = "incomplete";
+        continue;
+      }
+      throw Object.assign(new Error(`Forensic judgement remained incomplete: ${compactString(data.auditCompletionState).slice(0, 160) || "missing completion state"}`),
+        { code: "AUDIT_INCOMPLETE_EVIDENCE" });
+    }
+    return data;
+  }
+}
+
 async function collectForensicSections({ resilientRequest, payload, userPrompt, section, previous = {}, onSection = async () => {} }) {
   const combined = { ...previous };
   for (const [name, keys] of FINAL_SECTIONS) {
     if (keys.every(key => key in combined)) continue;
-    const raw = await callAuditForensic({
-      resilientRequest, payload, section: `${section}-${name}`,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT + SECTION_OUTPUT_CONTRACT.replace("{keys}", keys.join(", ")) },
-        { role: "user", content: userPrompt },
-        ...(combined.rankedIssueLedger ? [{ role: "user", content:
-          "Use these final ranked issues for consistent references: " + JSON.stringify(combined.rankedIssueLedger) }] : []),
-      ],
-    }).catch(error => {
-      error.forensicProviderFailure = true;
-      error.forensicPartial = { ...combined };
-      error.message = `Forensic section ${name}: ${error.message}`;
-      throw error;
-    });
     try {
-      rejectRawPromptEcho(raw);
-      const data = extractJson(raw);
-      if (!isPlainObject(data)) throw new Error(`Forensic ${name} section is not a JSON object`);
-      const missing = keys.filter(key => !(key in data));
-      if (missing.length) throw new Error(`Forensic ${name} section missing keys: ${missing.join(", ")}`);
+      const data = await requestForensicSection({
+        resilientRequest, payload, section, name, keys, userPrompt, rankedIssueLedger: combined.rankedIssueLedger,
+      });
       for (const key of keys) combined[key] = data[key];
       try { await onSection({ ...combined }); }
       catch (error) { error.forensicCheckpointFailure = true; throw error; }
@@ -2004,7 +2046,10 @@ export function forensicCheckpointDigest(payload, evidence = buildSeoEvidence(pa
   // baseline observation timestamp changes on every call and is not an input.
   const stableEvidence = { ...evidence, skillsBaseline: { ...(evidence.skillsBaseline || {}) } };
   delete stableEvidence.skillsBaseline.generatedAt;
-  return createHash("sha256").update(JSON.stringify({payload, evidence:stableEvidence, system:SYSTEM_PROMPT, contract:SECTION_OUTPUT_CONTRACT, sections:FINAL_SECTIONS})).digest("hex");
+  return createHash("sha256").update(JSON.stringify({
+    payload, evidence: stableEvidence, system: SYSTEM_PROMPT, contract: SECTION_OUTPUT_CONTRACT,
+    retry: SECTION_RETRY, sections: FINAL_SECTIONS,
+  })).digest("hex");
 }
 
 export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint = async () => {} } = {}) {
@@ -2032,7 +2077,7 @@ export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint =
     return validateAndNormaliseAnalysisShape(draft, payload);
   } catch (err) {
     const firstError = err;
-    if (err?.forensicProviderFailure || err?.forensicCheckpointFailure) throw err;
+    if (err?.forensicProviderFailure || err?.forensicCheckpointFailure || err?.code === "AUDIT_INCOMPLETE_EVIDENCE") throw err;
     if (err?.code === "AUDIT_AI_PROMPT_ECHO") {
       return buildDeterministicFallback(payload, firstError, new Error("Repair skipped because the provider echoed the prompt/request."));
     }
@@ -2047,7 +2092,7 @@ export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint =
       });
       return validateAndNormaliseAnalysisShape(repaired, payload);
     } catch (repairError) {
-      if (repairError?.forensicProviderFailure || repairError?.forensicCheckpointFailure) throw repairError;
+      if (repairError?.forensicProviderFailure || repairError?.forensicCheckpointFailure || repairError?.code === "AUDIT_INCOMPLETE_EVIDENCE") throw repairError;
       return buildDeterministicFallback(payload, firstError, repairError);
     }
   }

@@ -131,7 +131,7 @@ test("/analysis returns validated forensic JSON through the shared AI route", as
     assert.equal(statusBody.analysis.auditCompletionState, "Complete");
     assert.equal(statusBody.analysis.rankedIssueLedger[0].issueId, "JH-SEO-001");
     assert.equal(statusBody.analysis.aiAnalysisStatus, "valid");
-    assert.equal(paidCalls.length, 6);
+    assert.equal(paidCalls.length, 7);
     assert.ok(paidCalls.every(body => body.reasoning?.effort === "none" && body.reasoning?.exclude === true));
     assert.match(paidCalls[0].messages[0].content, /SECTION OUTPUT CONTRACT/);
     const {getPublicJob}=await import('../services/shared/utils/jobStore.js');
@@ -214,7 +214,7 @@ test('failed SEO analysis resumes saved sections without repeating free reviews 
   globalThis.fetch=async(_url,options)=>{
     const body=JSON.parse(options.body);
     if(body.model.endsWith(':free'))free++;else paid++;
-    return {ok:true,json:async()=>({choices:[{finish_reason:!body.model.endsWith(':free')&&paid===3?'length':'stop',message:{
+    return {ok:true,json:async()=>({choices:[{finish_reason:!body.model.endsWith(':free')&&[3,4].includes(paid)?'length':'stop',message:{
       content:JSON.stringify(body.model.endsWith(':free')?{summary:'Evidence reviewed',findings:[],limitations:[]}:validForensicJson())}}]})};
   };
   try {
@@ -232,13 +232,15 @@ test('failed SEO analysis resumes saved sections without repeating free reviews 
       throw new Error('Analysis did not reach a terminal state');
     };
     await post().expect(202);
-    assert.equal((await poll()).status,'failed');
+    const failed = await poll();
+    assert.equal(failed.status,'failed');
+    assert.equal(failed.error.code,'AI_TRUNCATED_COMPLETION');
     const reviews=free;
-    assert.equal(paid,3);
+    assert.equal(paid,4);
     await post().expect(202);
     assert.equal((await poll()).status,'completed');
     assert.equal(free,reviews);
-    assert.equal(paid,7);
+    assert.equal(paid,9);
   } finally {
     globalThis.fetch=oldFetch;
     for(const key of Object.keys(process.env))if(!(key in oldEnv))delete process.env[key];
