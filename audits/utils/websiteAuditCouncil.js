@@ -737,7 +737,10 @@ sound security-header posture.", status: "Not Scored - Security Evidence Not Sup
 function councilHasRequiredSubstance(councilValue) {
   const council = obj(councilValue);
   const verdict = obj(council.councilVerdict);
-  const scoredRows = Object.values(obj(council.scorecard)).filter((row) => Number.isFinite(Number(row?.score))).length;
+  const scoredRows = Object.entries(obj(council.scorecard)).filter(([key, row]) => {
+    const value = row?.score;
+    return key !== "councilConfidence" && (typeof value === "number" || (typeof value === "string" && value.trim())) && Number.isFinite(Number(value));
+  }).length;
   const decisionRows = arr(council.topActions).length
     + arr(council.unifiedFindings).length
     + arr(council.masterIssueLedger).length
@@ -747,6 +750,35 @@ function councilHasRequiredSubstance(councilValue) {
     && Object.keys(verdict).length > 0
     && scoredRows > 0
     && decisionRows > 0;
+}
+
+function hasFullCouncilRecord(record) {
+  const seats = arr(record?.seats);
+  if (seats.length !== WEBSITE_AUDIT_COUNCIL_MEMBERS.length) return false;
+  const bySeat = new Map(seats.map((seat) => [Number(seat?.seat), seat]));
+  const uniqueNotes = new Set(seats.map((seat) => text(seat?.reviewNote).toLowerCase()));
+  if (uniqueNotes.size !== seats.length) return false;
+  return WEBSITE_AUDIT_COUNCIL_MEMBERS.every((member) => {
+    const seat = bySeat.get(member.seat);
+    const note = text(seat?.reviewNote);
+    return text(seat?.role) === member.role && note.length >= 20
+      && !/no separate note|no individual AI judgement|seat represented/i.test(note);
+  }) && arr(record?.majorVotes).some((vote) => text(vote?.decision) && text(vote?.outcome));
+}
+
+function retryTruncatedCouncilSection(request) {
+  return async (route, options) => {
+    try {
+      return await request(route, options);
+    } catch (error) {
+      if (error?.code !== "AI_TRUNCATED_COMPLETION") throw error;
+      const messages = options.messages.map((message) => message.role === "system"
+        ? { ...message, content: message.content + "\nThe first response exceeded the output limit. " +
+          "Retry with only the requested JSON keys, no duplicate evidence, and at most 20 words per narrative field. Keep every required specialist seat." }
+        : message);
+      return request(route, { ...options, section: `${options.section}-retry-truncated`, messages });
+    }
+  };
 }
 
 function deterministicFinding(item, stageKey, index) {
@@ -777,9 +809,11 @@ function deterministicFinding(item, stageKey, index) {
 function deterministicFallback(stageReports, errorMessage) {
   const compact = compactWebsiteAuditInputs(stageReports);
   const health = evaluateWebsiteAuditStageHealth(stageReports);
-  const mobileScorable = compact.mobileUx.status === "completed" && Number.isFinite(Number(compact.mobileUx.mobileQualityScore));
+  const mobileScorable = compact.mobileUx.status === "completed" && compact.mobileUx.mobileQualityScore !== null
+    && compact.mobileUx.mobileQualityScore !== undefined && Number.isFinite(Number(compact.mobileUx.mobileQualityScore));
   const numericScore = (value) => {
     if (value && typeof value === "object") value = value.score ?? value.value;
+    if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
     let score = Number(value);
     if (!Number.isFinite(score)) return null;
     // SEO/AEO/GEO source reports use a 0-100 scale; the unified council scorecard uses 1-10.
@@ -816,7 +850,8 @@ function deterministicFallback(stageReports, errorMessage) {
   }));
   const completed = health.ok;
   const fallback = {
-    synthesisState: completed ? "Complete" : "Incomplete",
+    synthesisState: "Incomplete",
+    synthesisMode: "deterministic-fallback",
     executiveSummary: completed
       ? `All three source audits completed their evidence contracts. The AI council response was unavailable or structurally unusable, so AIMS produced this deterministic \
 synthesis directly from the retained source ledgers without inventing evidence. ${text(errorMessage)}`.trim()
@@ -884,31 +919,39 @@ synthesis directly from the retained source ledgers without inventing evidence. 
     },
     definitionOfDone: completed
       ? ["Each accepted remediation is implemented, deployed, and verified by its originating source audit.",
-         "The next unified audit completes all source stages and either returns a substantive council synthesis or repeats this deterministic fallback without losing evidence."]
+         "Retry the Council synthesis after correcting the reported failure; deterministic fallback is not a complete Council report."]
       : health.failures.map((stage) => `${stage.label} completes with a valid report.json and its full machine-readable evidence contract.`),
   };
   fallback.targetAssessment = buildTargetAssessment(fallback.scorecard);
   return enforceCouncilInvariants(fallback, stageReports);
 }
 
-export async function runWebsiteAuditCouncil(stageReports) {
+export async function runWebsiteAuditCouncil(stageReports, {
+  loadAi = () => import("../../services/shared/utils/ai-service.js"),
+} = {}) {
   const health = evaluateWebsiteAuditStageHealth(stageReports);
   if (health.failures.length === health.stages.length) {
     return retainAuditSourceFindings(deterministicFallback(stageReports,
       "All required source audit stages were incomplete; AI council synthesis was skipped to avoid spending tokens on an evidence-empty report."), stageReports);
   }
   try {
-    const { resilientRequest, getProviderDiagnosticsForRoute } = await import("../../services/shared/utils/ai-service.js");
+    const { resilientRequest, getProviderDiagnosticsForRoute } = await loadAi();
     const diagnostics = getProviderDiagnosticsForRoute("auditFinalReport");
     const configured = arr(diagnostics.configuredProviders).filter((provider) => provider.configured);
     if (!configured.length) throw new Error("No configured auditFinalReport provider");
     const payload = compactWebsiteAuditInputs(stageReports);
     const reviews = await reviewAuditEvidence(payload, resilientRequest);
-    const combined = await synthesiseAuditSections(resilientRequest, {
+    const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
-        ["verdict", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict", "councilRecord"]],
+        ["verdict", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict"]],
+        ["council-record", ["councilRecord"],
+          "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
+          "Include substantive vote decisions and outcomes. Exact numbered roles: " +
+          JSON.stringify(WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({ seat, role })))],
         ["remediation", ["masterIssueLedger", "topActions", "blockers", "definitionOfDone"]],
-        ["programme", ["quickWins", "conflicts", "funnelMap", "keywordOpportunities", "implementationProgramme", "measurementPlan", "gapMatrix"]],
+        ["programme", ["quickWins", "conflicts", "implementationProgramme"]],
+        ["journeys", ["funnelMap", "keywordOpportunities"]],
+        ["measurement", ["measurementPlan", "gapMatrix"]],
       ], parse: parseJsonResponse,
       options: {
       section: "website-audit-expert-council",
@@ -923,13 +966,16 @@ export async function runWebsiteAuditCouncil(stageReports) {
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
     });
+    if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord)) {
+      return retainAuditSourceFindings(deterministicFallback(stageReports,
+        "The AI council did not return a complete synthesis with 24 substantive seat records and a vote."), stageReports);
+    }
     combined.unifiedFindings = arr(combined.masterIssueLedger).map(row => ({...row}));
-    const normalised = normaliseCouncil(combined, stageReports);
-    if (!councilHasRequiredSubstance(normalised)) {
+    if (!councilHasRequiredSubstance(combined)) {
       return retainAuditSourceFindings(deterministicFallback(stageReports,
         "The AI council returned structurally valid JSON without the required verdict, scored evidence and remediation substance."), stageReports);
     }
-    return retainAuditSourceFindings(normalised, stageReports);
+    return retainAuditSourceFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
   } catch (err) {
     return retainAuditSourceFindings(deterministicFallback(stageReports, err?.message || String(err)), stageReports);
   }
@@ -1039,7 +1085,8 @@ coverage td,.coverage th{font-size:6.7pt;padding:1.3mm}.status{font-weight:700}.
         "Failed or incomplete source stages are preserved as blockers and may not be mistaken for a completed website assessment." :
            "Three audit lenses, one implementation order, one retained report set in PDF, HTML and JSON."}</p><div class="meta"><p><strong>Session:</strong> ${esc(
              sessionId)}</p><p><strong>Generated:</strong> ${esc(generatedAt)}</p><p><strong>Council:</strong> ${WEBSITE_AUDIT_COUNCIL_MEMBERS.length} specialist seats</p><p>\
-<strong>Synthesis state:</strong> ${esc(council.synthesisState)}</p>${sourceState.map(([name,status])=>`<p><strong>${esc(name)}:</strong> ${esc(status)}</p>`).join("")}</div></section>
+<strong>Synthesis state:</strong> ${esc(council.synthesisState)}</p><p><strong>Synthesis mode:</strong> ${esc(
+  council.synthesisMode || "not recorded")}</p>${sourceState.map(([name,status])=>`<p><strong>${esc(name)}:</strong> ${esc(status)}</p>`).join("")}</div></section>
 
   <section><h2>1. Executive Scorecard</h2>${scorecardHtml(council.scorecard)}<div class="callout"><strong>Target:</strong> ${esc(council.targetAssessment?.target ??
      8.5)}/10 minimum. <strong>Below target:</strong> ${esc((council.targetAssessment?.belowTarget || []).join(", ") || "None")} &nbsp; <strong>Unscored:</strong> ${esc((
@@ -1102,7 +1149,7 @@ final deliberation. Notes below are decision summaries, not private reasoning.</
     i)=>typeof i==="string"?i:i.note||i.dissent||i.position)}<h3>Rejected assumptions</h3>${listHtml(
       council.councilRecord?.rejectedAssumptions)}<h3>Unresolved verification items</h3>${listHtml(council.councilRecord?.unresolvedVerificationItems)}</section>
   <section><h2>15. Definition of Done</h2>${listHtml(council.definitionOfDone)}<p class="footer-note">Retention contract: ${incomplete ?
-     "source-stage evidence is retained for diagnosis and rerun; RAMS dispatch and temporary cleanup are prohibited until every required source stage completes." :
+     "source-stage evidence is retained for diagnosis and rerun; RAMS dispatch and temporary cleanup require all source stages and the full Council synthesis to complete." :
         "the final PDF, HTML and JSON representations are retained after successful RAMS handoff; temporary evidence may then be removed."}</p></section>
   </body></html>`;
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { nthWeekdayGuard } from '../audits/utils/monthlyAuditWindow.js';
+import { mastContentAuditSessionId, nthWeekdayGuard } from '../audits/utils/monthlyAuditWindow.js';
 
 function allowed(date, occurrence, force = false) {
   const res = { status(code) { this.code = code; return this; }, json(value) { this.body = value; } };
@@ -30,4 +30,16 @@ test('both monthly routes enforce Friday at their intended occurrence', () => {
   const route = readFileSync(new URL('../audits/routes/monthly.js', import.meta.url), 'utf8');
   assert.match(route, /router.post\("\/website"[\s\S]*?weekday: "Fri",\s*occurrence: 1/);
   assert.match(route, /router.post\("\/aims"[\s\S]*?weekday: "Fri",\s*occurrence: 2/);
+});
+
+test('the scheduled Content Master session is stable across retries and clock changes', () => {
+  const date = '2026-12-11';
+  const expected = 'content-master-mast-2026-12-11';
+  assert.equal(mastContentAuditSessionId(`aims-audit-pipeline:Europe/London:${date}:19:30`), expected);
+  assert.equal(mastContentAuditSessionId(`aims-audit-pipeline:Europe/London:${date}:20:30`), expected);
+  assert.equal(mastContentAuditSessionId('aims-audit-pipeline:Europe/London:2026-12-04:19:30'), null);
+  assert.equal(mastContentAuditSessionId('aims-audit-pipeline:Europe/London:2026-12-12:19:30'), null);
+  assert.equal(mastContentAuditSessionId('aims-audit-pipeline:Europe/London:2026-02-30:19:30'), null);
+  assert.equal(mastContentAuditSessionId('website-audit-pipeline:Europe/London:2026-12-11:19:30'), null);
+  assert.equal(mastContentAuditSessionId('operator-recovery-id'), null);
 });

@@ -5,6 +5,9 @@ import fs from "node:fs";
 import { __digitalGrowthAnalysisTestHooks } from "../audits/utils/digitalGrowthAnalysis.js";
 import {
   __websiteAuditCouncilTestHooks,
+  buildWebsiteAuditHtml,
+  runWebsiteAuditCouncil,
+  WEBSITE_AUDIT_COUNCIL_MEMBERS,
   evaluateWebsiteAuditStageHealth,
   enforceCouncilInvariants,
 } from "../audits/utils/websiteAuditCouncil.js";
@@ -307,7 +310,8 @@ test("deterministic fallback converts SEO scores from 0-100 into the unified 1-1
     },
     mobileUx: completedStages.mobileUx,
   }, "council unavailable");
-  assert.equal(result.synthesisState, "Complete");
+  assert.equal(result.synthesisState, "Incomplete");
+  assert.equal(result.synthesisMode, "deterministic-fallback");
   assert.equal(result.scorecard.technicalSeo.score, 7.2);
   assert.equal(result.scorecard.aeo.score, 6.4);
   assert.equal(result.scorecard.geo.score, 8.1);
@@ -359,5 +363,86 @@ test("raw AI responses are retained with an explicit truncation signal", () => {
   } finally {
     if (old === undefined) delete process.env.DIGITAL_GROWTH_RAW_RESPONSE_MAX_CHARS;
     else process.env.DIGITAL_GROWTH_RAW_RESPONSE_MAX_CHARS = old;
+  }
+});
+
+function websiteCouncilAi({ errorCode, failures = 0, tweak = () => {} } = {}) {
+  const calls = [];
+  const response = {
+    synthesisState: "Complete",
+    executiveSummary: "All three evidence stages were reconciled into a release-aware website audit and prioritised action programme.",
+    scorecard: { technicalSeo: { score: 7, basis: "Observed URL evidence" } },
+    councilVerdict: { overallDiagnosis: "The website has evidence-backed improvement priorities." },
+    councilRecord: {
+      seats: WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({
+        seat, role, reviewNote: `Evidence ${seat}: confirmed audit finding with a concrete verification method.`,
+      })),
+      majorVotes: [{ decision: "Prioritise fix SEO-1", outcome: "Adopted" }],
+    },
+    masterIssueLedger: [{ findingId: "COUNCIL-1", title: "Audit finding", sourceFindingIds: ["SEO-1"] }],
+    topActions: [], blockers: [], definitionOfDone: [], quickWins: [], conflicts: [], funnelMap: [],
+    keywordOpportunities: [], implementationProgramme: {}, measurementPlan: [], gapMatrix: [],
+  };
+  tweak(response);
+  return {
+    calls,
+    loadAi: async () => ({
+      getProviderDiagnosticsForRoute: () => ({ configuredProviders: [{ configured: true }] }),
+      resilientRequest: async (route, options) => {
+        if (route === "auditEvidenceReview") {
+          return { content: JSON.stringify({ summary: "Source evidence", findings: [], limitations: [] }) };
+        }
+        calls.push(options);
+        if (options.section.includes("council-record") && failures-- > 0) {
+          throw Object.assign(new Error("Council provider rejected the response"), { code: errorCode });
+        }
+        return JSON.stringify(response);
+      },
+    }),
+  };
+}
+
+test("website Council retries only the truncated record once and renders all validated seats", async () => {
+  const { calls, loadAi } = websiteCouncilAi({ errorCode: "AI_TRUNCATED_COMPLETION", failures: 1 });
+  const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
+  assert.equal(council.synthesisState, "Complete");
+  assert.equal(council.synthesisMode, "ai-council");
+  assert.equal(council.councilRecord.seats.length, 24);
+  assert.equal(calls.filter(({ section }) => section.endsWith("-verdict")).length, 1);
+  assert.equal(calls.filter(({ section }) => section.includes("-council-record")).length, 2);
+  const retry = calls.find(({ section }) => section.endsWith("-retry-truncated"));
+  assert.match(retry.messages[0].content, /at most 20 words/);
+  assert.equal(retry.maxRetries, 0);
+  const html = buildWebsiteAuditHtml({ websiteUrl: "https://example.test", sessionId: "test", council, stageReports: completedStages });
+  assert.match(html, /Synthesis state:<\/strong> Complete/);
+  assert.match(html, /Evidence 24: confirmed audit finding/);
+});
+
+test("website Council retains diagnostic evidence but never passes exhausted truncation or non-truncation errors", async () => {
+  for (const [errorCode, attempts] of [["AI_TRUNCATED_COMPLETION", 2], ["AI_PROVIDER_RATE_LIMIT", 1]]) {
+    const { calls, loadAi } = websiteCouncilAi({ errorCode, failures: 3 });
+    const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
+    assert.equal(council.synthesisState, "Incomplete");
+    assert.equal(council.synthesisMode, "deterministic-fallback");
+    assert.equal(calls.filter(({ section }) => section.includes("-council-record")).length, attempts);
+    assert.equal(council.councilRecord.seats.length, 24);
+    assert.equal(council.councilRecord.majorVotes.length, 0);
+    assert.ok(council.councilRecord.unresolvedVerificationItems.some(item => item.includes("fallback used")));
+  }
+});
+
+test("website Council cannot become complete on placeholder seats, duplicate seats, missing votes or null scores", async () => {
+  for (const tweak of [
+    (report) => report.councilRecord.seats.pop(),
+    (report) => { report.councilRecord.seats[1].seat = 1; },
+    (report) => { report.councilRecord.seats[0].reviewNote = "Seat represented in the council synthesis; no separate note was returned."; },
+    (report) => { report.councilRecord.majorVotes = []; },
+    (report) => { report.scorecard.technicalSeo.score = null; },
+    (report) => { report.synthesisState = "Incomplete"; },
+  ]) {
+    const { loadAi } = websiteCouncilAi({ tweak });
+    const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
+    assert.equal(council.synthesisState, "Incomplete");
+    assert.equal(council.synthesisMode, "deterministic-fallback");
   }
 });
