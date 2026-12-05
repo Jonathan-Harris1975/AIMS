@@ -1,3 +1,4 @@
+import datetime as dt
 import importlib.util
 import pathlib
 import unittest
@@ -113,6 +114,49 @@ class AuditWorkerTests(unittest.TestCase):
         for path in ['../x','/etc/passwd','.github/workflows/ci.yml','package-lock.json','a\\b']:
             self.assertTrue(worker.protected(path))
         self.assertFalse(worker.protected('services/rss/prompt.js'))
+
+
+class RetiredWriterTests(unittest.TestCase):
+    def setUp(self):
+        self.lease = {'repository': REPO, 'kind': 'pr', 'status': 'active', 'fingerprint': 'pr:204',
+                      'sourcePr': 204, 'branch': 'renovate/python-3.x'}
+        self.closed = {'number': 204, 'merged': False, 'state': 'closed',
+                       'closed_at': (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)).isoformat(),
+                       'head': {'ref': self.lease['branch'], 'sha': 'a' * 40, 'repo': {'full_name': REPO}}}
+        self.opened = {'number': 218, 'state': 'open', 'head': {'ref': 'renovate/soupsieve-4.x'}}
+
+    def test_closed_old_pr_releases_without_claiming_or_forging_deployment(self):
+        with (patch.object(worker, 'gh', side_effect=[self.closed, {'total_count': 0}, [self.opened], self.closed]),
+              patch.object(worker, 's3', return_value=({}, 'new')) as store):
+            self.assertTrue(worker.release_verified_pr(REPO, self.lease, 'old'))
+        args, kwargs = store.call_args
+        self.assertEqual(args[0], 'PUT')
+        self.assertEqual(args[3]['status'], 'released')
+        self.assertEqual(args[3]['releaseReason'], 'verified-closed-unmerged')
+        self.assertNotIn('mergeSha', args[3])
+        self.assertEqual(kwargs['condition'], {'if-match': 'old'})
+
+    def test_open_branch_legacy_child_incomplete_list_or_reopen_refuse_release(self):
+        for opened, source in (
+            ([dict(self.opened, head={'ref': self.lease['branch']})], self.closed),
+            ([dict(self.opened, user={'login': 'kilo-code-bot[bot]'}, body=f'Fixes https://github.com/{REPO}/pull/204.')], self.closed),
+            ([self.opened] * 100, self.closed),
+            ([self.opened], dict(self.closed, state='open')),
+        ):
+            with (patch.object(worker, 'gh', side_effect=[opened, source]),
+                  patch.object(worker, 's3') as store):
+                self.assertFalse(worker.release_abandoned_pr(REPO, self.lease, 'old', self.closed))
+                store.assert_not_called()
+
+    def test_recent_closure_and_compare_and_swap_conflict_remain_blocked(self):
+        recent = dict(self.closed, closed_at=dt.datetime.now(dt.timezone.utc).isoformat())
+        with patch.object(worker, 'gh') as read, patch.object(worker, 's3') as store:
+            self.assertFalse(worker.release_abandoned_pr(REPO, self.lease, 'old', recent))
+            read.assert_not_called()
+            store.assert_not_called()
+        with (patch.object(worker, 'gh', side_effect=[[self.opened], self.closed]),
+              patch.object(worker, 's3', return_value=(False, 'other'))):
+            self.assertFalse(worker.release_abandoned_pr(REPO, self.lease, 'old', self.closed))
 
 
 if __name__ == '__main__':
