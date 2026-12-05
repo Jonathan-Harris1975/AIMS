@@ -1,0 +1,76 @@
+// Compact allowlisted data for the existing Council calls, never arbitrary
+// source/provider text or full media. No extra inference requests are made.
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const bounded = (value, total) => count(value) !== null && total !== null && value <= total ? value : null;
+const iso = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) ? value : null;
+const date = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+
+export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = {} } = {}) {
+  const { video = {}, artwork = {} } = visualQuality;
+  const videoCount = ["observed", "no-evidence"].includes(video.status) ? count(video.completedRenders) : null;
+  const frames = bounded(video.renderedFrameEvidence, videoCount);
+  const discovery = podcastGrowth.discovery || {};
+  const measure = Array.isArray(discovery.observations) && ["partial", "complete"].includes(discovery.status)
+    ? discovery.observations.length : null;
+  return {
+    schemaVersion: "content-master-media-evidence/v1",
+    video: {
+      source: "AIMS retained finished-render job QA",
+      collectedAt: iso(visualQuality.generatedAt),
+      window: "rolling 31-day completed-job sample",
+      completedRenders: videoCount,
+      renderedFrameReviews: frames,
+      audioReviewed: bounded(video.audioEvidence, videoCount),
+      timestampedCaptionReviews: bounded(video.captionEvidence, videoCount),
+      publishedAssetVerification: "not-observed",
+    },
+    artwork: {
+      source: "AIMS retained generation and QA records",
+      collectedAt: iso(visualQuality.generatedAt),
+      records: count(artwork.records),
+      qaAccepted: bounded(artwork.qaAccepted, count(artwork.records)),
+      liveCampaignPerformance: "not-observed",
+    },
+    podcast: {
+      source: "retained public search API discovery samples",
+      snapshotDate: date(discovery.snapshotDate),
+      searchSamples: count(measure),
+      chartRankings: "not-observed",
+      fullEpisodeAudioQuality: "not-observed",
+      audienceAndBookSaleAttribution: "not-observed",
+    },
+  };
+}
+
+export function applyMonthlyMediaEvidenceLimits(council, evidence) {
+  if (!evidence || !council) return council;
+  council.mediaEvidence = evidence;
+  const limitations = [
+    "Podcast transcript excerpts do not verify full-episode audio, delivery, listening figures or chart positions.",
+    "Discovery samples and generation records do not prove book-sale attribution or live-platform performance.",
+  ];
+  const video = evidence.video;
+  const existing = council.scorecard?.blotatoShorts;
+  if (existing && !video.renderedFrameReviews) {
+    council.scorecard.blotatoShorts = {
+      score: null, status: "Not verified",
+      basis: "No retained rendered-frame QA evidence was observed. Text or analytics do not verify finished videos.",
+    };
+  } else if (existing && existing.score !== null) {
+    // Replace unconstrained score prose with a deterministic evidence boundary.
+    // The Council's other observations may still name uncertainty, but the
+    // aggregate score must never look like a complete published-video audit.
+    council.scorecard.blotatoShorts = {
+      score: existing.score, status: "Sample-only",
+      basis: `Limited to ${video.renderedFrameReviews} retained rendered-frame QA review(s). Published-platform playbacks were not independently verified.`,
+    };
+  }
+  if (!video.audioReviewed) limitations.push("Rendered-video audio quality was not verified.");
+  if (!video.timestampedCaptionReviews) limitations.push("Rendered-video caption timing was not verified.");
+  if (council.councilRecord) {
+    council.councilRecord.unresolvedVerificationItems = [...new Set([
+      ...(council.councilRecord.unresolvedVerificationItems || []), ...limitations,
+    ])];
+  }
+  return council;
+}

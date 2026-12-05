@@ -41,10 +41,13 @@ export function isVerifiedMonthlyCompletion(kind, job) {
   const dispatch = evidence?.ramsDispatch;
   const pipeline = website ? "website" : "content";
   const completion = dispatch?.completion;
-  if (!dispatch?.runId || dispatch.status !== "completed" || completion?.runId !== dispatch.runId ||
+  const expectedKey = website ? evidence?.finalReportKeys?.json : dispatch?.auditJsonKey;
+  if (!expectedKey || completion?.auditJsonKey !== expectedKey || !dispatch?.runId || dispatch.status !== "completed" || completion?.runId !== dispatch.runId ||
       completion.pipeline !== pipeline || completion.status !== "completed" || !Array.isArray(completion.batches) ||
       !Array.isArray(completion.manualReview) || completion.manualReview.length ||
+      (!completion.batches.length && completion.completionBasis !== "no actionable findings") ||
       completion.batches.some(batch => batch?.status !== "verified" || !/^[a-f0-9]{40}$/.test(batch.mergeSha || "") ||
+        !/^[a-f0-9]{40}$/.test(batch.verification?.deployedSha || "") ||
         !batch.verification?.regressionTestPath || !batch.verification?.productionCheck)) return false;
   if (String(evidence.synthesisState).toLowerCase() !== "complete") return false;
   return website
@@ -107,9 +110,8 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     if (!state.actions.some(action => action.slot === slot)) {
       const operation = await recoverPublished.inspect(sessionId, month, job);
       if (operation) {
-        const recoveryResult = await recoverPublished.run(operation, sessionId, month, job);
         if (!await write({ ...state, actions: [...state.actions, { sessionId, slot, operation }] })) continue;
-        return receipt(kind, sessionId, recoveryResult, { recovery: operation });
+        return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
       }
     }
     if (state.actions.some(action => action.slot === slot) || (job && !["failed", "completed"].includes(job.status))) {
@@ -122,11 +124,10 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     if (state.attempts.length >= 2 || evidenceForDispatch?.ramsDispatch?.runId) {
       return receipt(kind, sessionId, job || { status: "failed" }, { recoveryExhausted: true });
     }
-    const next = `sessionPrefix--2`;
-    const startedJob = await start(next, month);
+    const next = `${policy[kind].sessionPrefix}-${month}-2`;
     if (!await write({ ...state, attempts: [...state.attempts, { sessionId: next, createdAt: now.toISOString() }],
       actions: [...state.actions, { sessionId: next, slot, operation: "full-retry" }] })) continue;
-    return receipt(kind, next, startedJob, { started: true, recovery: "full-retry" });
+    return receipt(kind, next, await start(next, month), { started: true, recovery: "full-retry" });
   }
   throw new Error("Monthly audit admission contended; no unclaimed work will be started");
 }

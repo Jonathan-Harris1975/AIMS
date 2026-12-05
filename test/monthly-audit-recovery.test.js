@@ -72,6 +72,7 @@ test("one full retry only after terminal failure; later slots cannot replay eith
   const t = trigger("aims", "2026-12-14", true);
   const second = await Promise.all([coordinateMonthlyAudit(t, f.deps), coordinateMonthlyAudit(t, f.deps)]);
   assert.notEqual(second[0].sessionId, first.sessionId);
+  assert.equal(second[0].sessionId, "content-master-monthly-2026-12-2");
   assert.ok(second.every(x => x.sessionId === second[0].sessionId));
   f.jobs.set(second[0].sessionId, { status: "failed" });
   const stopped = await coordinateMonthlyAudit(trigger("aims", "2026-12-19", true), f.deps);
@@ -110,10 +111,11 @@ test("retained monthly terminal evidence outlives ordinary job status TTL", () =
 
 test("a completed label is not proof; verify actual output and same-run RAMS deployment or no-work", () => {
   const base = { status: "completed", synthesisState: "Complete", sourceStageHealth: { ok: true },
-    finalReportPdfUrl: "pdf", finalReportHtmlUrl: "html", finalReportJsonUrl: "json" };
+    finalReportPdfUrl: "pdf", finalReportHtmlUrl: "html", finalReportJsonUrl: "json", finalReportKeys: { json: "exact.json" } };
   assert.equal(isVerifiedMonthlyCompletion("website", base), false);
   const complete = { ...base, ramsDispatch: { status: "completed", runId: "run-123",
-    completion: { status: "completed", runId: "run-123", pipeline: "website", batches: [], manualReview: [] } } };
+    completion: { status: "completed", runId: "run-123", pipeline: "website", batches: [], manualReview: [],
+      auditJsonKey: "exact.json", completionBasis: "no actionable findings" } } };
   assert.equal(isVerifiedMonthlyCompletion("website", complete), true);
   assert.equal(isVerifiedMonthlyCompletion("website", { ...complete, synthesisState: "Incomplete" }), false);
   assert.equal(isVerifiedMonthlyCompletion("website", { ...complete, ramsDispatch: { ...complete.ramsDispatch, runId: "another" } }), false);
