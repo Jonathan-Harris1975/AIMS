@@ -159,3 +159,31 @@ test("Content Master adoption accepts dotted and longer pre-existing safe sessio
   assert.equal(r.status, "running");
   assert.equal(f.started.length, 0);
 });
+
+test("uncertain archived report evidence blocks fresh paid source admission", async () => {
+  const f = fixtures();
+  f.deps.findLegacy = async () => { throw new Error("Saved monthly audit report identity mismatch"); };
+  await assert.rejects(coordinateMonthlyAudit(trigger("website", "2026-12-05", true), f.deps), /report identity mismatch/);
+  assert.equal(f.started.length, 0);
+  assert.equal(await f.deps.store.read(), null);
+});
+
+test("an ambiguous recovery response consumes its slot without replaying work", async () => {
+  const f = fixtures();
+  const id = "AUD-WEBSITE-recovery-uncertain";
+  f.setLegacy({ sessionId: id, status: "failed", exactReport: true, ramsDispatch: { runId: "original-run" } });
+  const run = f.deps.recoverPublished.run;
+  f.deps.recoverPublished.run = async (...args) => {
+    assert.equal((await f.deps.store.read()).state.actions[0].sessionId, id);
+    await run(...args);
+    throw new Error("handoff response lost");
+  };
+  const t = trigger("website", "2026-12-05", true);
+  await assert.rejects(coordinateMonthlyAudit(t, f.deps), /handoff response lost/);
+  assert.equal((await coordinateMonthlyAudit(t, f.deps)).reused, true);
+  f.deps.recoverPublished.run = run;
+  const next = await coordinateMonthlyAudit(trigger("website", "2026-12-07", true), f.deps);
+  assert.equal(next.sessionId, id);
+  assert.deepEqual(f.resumed.map(row => row[2]), ["original-run", "original-run"]);
+  assert.equal(f.started.length, 0);
+});

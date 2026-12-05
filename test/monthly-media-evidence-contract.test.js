@@ -67,3 +67,10 @@ test("one period and generic analytics cannot score trends, specific conversions
   assert.match(out.coreWebVitalsPerformance.basis, /CLS 0/);
   assert.equal(applyWebsiteMeasurementLimits(out, compactWebsiteMeasurement(null)).coreWebVitalsPerformance.score, null);
 });
+
+test("absent or malformed website field evidence cannot crash or appear scored", () => {
+  for (const evidence of [undefined, {}, { sources: { fieldCoreWebVitals: { status: "available" } } }]) {
+    const out = applyWebsiteMeasurementLimits({ coreWebVitalsPerformance: { score: 10 } }, evidence);
+    assert.equal(out.coreWebVitalsPerformance.score, null);
+  }
+});
