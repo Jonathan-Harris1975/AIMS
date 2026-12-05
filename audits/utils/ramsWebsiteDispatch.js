@@ -128,9 +128,9 @@ export async function dispatchWebsiteAuditToRams({ sessionId, auditJsonKey }) {
     try {
       const payload = await postOnce({ config, sessionId, auditJsonKey: finalKey });
       info("audit.website.rams.dispatched", { sessionId, auditJsonKey: finalKey, attempt, runId: payload.runId || null });
-      if (!payload.runId) throw new Error("RAMS website rebuild dispatch omitted runId");
+      if (!/^[A-Za-z0-9._:-]{1,128}$/.test(payload.runId || "")) throw new Error("RAMS website rebuild dispatch omitted a valid runId");
       if (!config.waitForCompletion) {
-        return { ...payload, ok: true, status: "awaiting-remediation", enabled: true, attempt };
+        return { ...payload, pipeline: "website", auditJsonKey: finalKey, ok: true, status: "awaiting-remediation", enabled: true, attempt };
       }
       const completion = await waitForRamsRunCompletion({
         config,
@@ -138,7 +138,8 @@ export async function dispatchWebsiteAuditToRams({ sessionId, auditJsonKey }) {
         sessionId,
         auditJsonKey: finalKey,
       });
-      return { ok: true, enabled: true, attempt, accepted: true, ...payload, completion, status: completion.status === "completed" ? "completed" : "awaiting-remediation" };
+      return { ...payload, ok: true, enabled: true, attempt, accepted: true, pipeline: "website", auditJsonKey: finalKey,
+        completion, status: completion.status === "completed" ? "completed" : "awaiting-remediation" };
     } catch (err) {
       lastError = err;
       const retryable = isRetryableDispatchError(err);

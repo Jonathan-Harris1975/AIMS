@@ -6,7 +6,8 @@ export function retainJob(job, now = Date.now(), ttlMs = 86400000) {
        ['awaiting-remediation','remediation-blocked'].includes(job.phase))) return true;
   const updated = Date.parse(job.updatedAt || '');
   const visualEvidence = /^blotato-[a-z-]+-publish$/.test(String(job.type || '')) && job.status === 'completed' && job.result?.renderedVideoQa;
-  const retentionMs = visualEvidence ? Math.max(ttlMs, 35 * 86400000) : ttlMs;
+  const monthlyAudit = String(job.type || "").startsWith("audit:") && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(job.auditMonth || "");
+  const retentionMs = monthlyAudit ? Math.max(ttlMs, 40 * 86400000) : visualEvidence ? Math.max(ttlMs, 35 * 86400000) : ttlMs;
   return Number.isFinite(updated) && now - updated <= retentionMs;
 }
 

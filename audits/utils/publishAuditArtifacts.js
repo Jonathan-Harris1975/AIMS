@@ -1,6 +1,7 @@
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -353,3 +354,43 @@ export default {
   getAuditPublicBaseUrl,
   getAuditPublishConfig,
 };
+
+
+// Verify an exact retained artefact exists without reading the report body.
+export async function headAuditArtifact(key) {
+  const { bucket } = assertAuditR2Config();
+  const safeKey = normaliseAuditKey(key);
+  if (!safeKey) throw new Error("Invalid audit artefact object key");
+  const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: safeKey }));
+  return { bytes: result.ContentLength, url: buildPrivateReference(safeKey) };
+}
+
+
+// Used once when adopting a pre-ledger monthly audit that outlived job-status TTL.
+export async function listMonthlyAuditReportKeys(family, month) {
+  if (!["website", "content-master"].includes(family) || !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) {
+    throw new Error("Invalid monthly audit report prefix");
+  }
+  const { bucket } = assertAuditR2Config();
+  const client = getClient();
+  const prefix = `audits/${family}/${month}/`;
+  const rows = [];
+  let cursor;
+  for (let page = 0; page < 3; page += 1) {
+    const listed = await client.send(new ListObjectsV2Command({
+      Bucket: bucket, Prefix: prefix, MaxKeys: 100,
+      ...(cursor ? { ContinuationToken: cursor } : {}),
+    }));
+    const base = family === "website" ? "website-audit.json" : "content-audit.json";
+    for (const row of listed.Contents || []) {
+      const [sessionId, leaf, ...rest] = String(row.Key || "").slice(prefix.length).split("/");
+      if (leaf === base && !rest.length && /^[A-Za-z0-9_-]{1,80}$/.test(sessionId || "")) {
+        rows.push({ sessionId, modified: row.LastModified?.getTime() || 0 });
+      }
+    }
+    if (!listed.IsTruncated) return rows.sort((a, b) => b.modified - a.modified).map(row => row.sessionId);
+    if (!listed.NextContinuationToken || listed.NextContinuationToken === cursor) break;
+    cursor = listed.NextContinuationToken;
+  }
+  throw new Error("Monthly audit archive search exceeded its evidence bound; refusing to assume no prior report");
+}

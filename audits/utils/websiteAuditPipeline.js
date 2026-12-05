@@ -390,9 +390,12 @@ export async function startWebsiteAuditPipeline(body = {}) {
 
   const websiteUrl = String(body.websiteUrl || DEFAULT_WEBSITE_URL).trim().replace(/\/+$/, "");
   const tempPrefix = websitePipelineTempPrefix(sessionId);
-  const finalReportKeys = websitePipelineFinalKeys(sessionId);
+  const finalReportKeys = body.auditMonth
+    ? websitePipelineFinalKeys(sessionId, new Date(`${body.auditMonth}-15T12:00:00Z`))
+    : websitePipelineFinalKeys(sessionId);
   queueJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, {
     auditType: WEBSITE_PIPELINE_AUDIT_TYPE,
+    auditMonth: body.auditMonth || undefined,
     websiteUrl,
     requestedBy: body.requestedBy || "MAST",
     notes: body.notes || "",
@@ -407,6 +410,7 @@ export async function startWebsiteAuditPipeline(body = {}) {
   });
   startJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, {
     auditType: WEBSITE_PIPELINE_AUDIT_TYPE,
+    auditMonth: body.auditMonth || undefined,
     websiteUrl,
     requestedBy: body.requestedBy || "MAST",
     notes: body.notes || "",
@@ -419,7 +423,7 @@ export async function startWebsiteAuditPipeline(body = {}) {
     websiteAuditPolicy: compactWebsiteAuditPolicy(),
     stages: {},
   });
-  await flushJobStoreWrites({ throwOnError: false });
+  await flushJobStoreWrites({ throwOnError: Boolean(body.auditMonth) });
 
   const first = WEBSITE_PIPELINE_STAGES[0];
   const result = await dispatchStage(sessionId, first, await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, sessionId));

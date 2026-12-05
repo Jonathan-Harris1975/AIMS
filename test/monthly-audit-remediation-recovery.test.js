@@ -119,3 +119,32 @@ test('scheduled Content Master retries return the same pollable running or faile
   assert.equal(failed.started, false);
   assert.equal(runs, 1);
 });
+
+test('retained monthly recovery requires exact complete evidence and nonempty PDF, HTML and JSON', async () => {
+  const { readCompleteMonthlyReport } = await import('../audits/utils/monthlyAuditRecoveryAdapters.js');
+  for (const [kind, family, name] of [['website','website','website-audit'],['aims','content-master','content-audit']]) {
+    const session = 'audit-exact-session';
+    const prefix = `audits/${family}/2026-12/${session}/${name}`;
+    const exact = {
+      sessionId: session, websiteUrl: 'https://jonathan-harris.online', schemaVersion: `${name}-report/v2`, reportStatus: 'complete',
+      reportSet: Object.fromEntries(['pdf','html','json'].map(ext => [ext,{key:`${prefix}.${ext}`}])),
+      council: { synthesisState: 'Complete', synthesisMode: 'ai-council' },
+      sourceStageHealth: { ok: true }, sourceRefresh: { freshnessLocked: true }, operational: { ramsDispatchPermitted: true },
+    };
+    const found = await readCompleteMonthlyReport(kind,session,'2026-12',{
+      read: async ({key}) => { assert.equal(key,`${prefix}.json`); return exact; },
+      head: async key => ({url:`r2://audit-tests/${key}`, bytes: 42}),
+    });
+    assert.deepEqual(found.keys,Object.fromEntries(['pdf','html','json'].map(ext => [ext,`${prefix}.${ext}`])));
+    assert.equal(await readCompleteMonthlyReport(kind,session,'2026-12',{
+      read: async () => ({...exact,council:{synthesisState:'Incomplete'}}),
+      head: async () => { throw new Error('Fallback reports must not reach handoff'); },
+    }), null);
+    await assert.rejects(readCompleteMonthlyReport(kind,session,'2026-12',{
+      read: async () => ({...exact,sessionId:'other-session'}),
+    }), /identity mismatch/);
+    await assert.rejects(readCompleteMonthlyReport(kind,session,'2026-12',{
+      read: async () => exact,head: async () => ({bytes:0,url:'r2://audit-tests/empty'}),
+    }), /report set is empty/);
+  }
+});

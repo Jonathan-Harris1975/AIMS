@@ -74,9 +74,10 @@ function assertFreshSources(sources, refreshed) {
   return expectedSessions;
 }
 
-export async function runContentMasterAudit({ sessionId = `content-master-${Date.now()}` } = {}) {
+export async function runContentMasterAudit({ sessionId = `content-master-${Date.now()}`, auditMonth } = {}) {
   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("Content master sessionId must be a safe single path segment");
-  const reportPrefix = `audits/${AUDIT_TYPE}/${new Date().toISOString().slice(0, 7)}/${sessionId}`;
+  if (auditMonth && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(auditMonth)) throw new Error("Invalid content audit month");
+  const reportPrefix = `audits/${AUDIT_TYPE}/${auditMonth || new Date().toISOString().slice(0, 7)}/${sessionId}`;
   const generatedAt = new Date().toISOString();
 
   // A monthly master review is a transaction, not a reader of arbitrary
