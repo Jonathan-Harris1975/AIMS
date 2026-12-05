@@ -379,7 +379,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `POLLY_VOICE_ID` | Yes | services/blotato/utils/localCreditFallbackVideo.js:20<br>services/blotato/utils/localCreditFallbackVideo.js:229<br>services/tts/utils/ttsProcessor.js:24 |
 | `PORT` | Yes | routes/podcast-pipeline.js:14<br>scripts/collectCommsWorkerHealth.js:7<br>scripts/deploySmoke.js:3<br>scripts/startupCheck.js:74<br>server.js:491<br>services/ops/index.js:518 |
 | `QA_ALERT_WEBHOOK_URL` | Yes | config/thresholds.js:100 |
-| `R2_ACCESS_KEY_ID` | Yes | audits/utils/publishAuditArtifacts.js:62<br>scripts/startupCheck.js:77 |
+| `R2_ACCESS_KEY_ID` | Yes | audits/utils/publishAuditArtifacts.js:63<br>scripts/startupCheck.js:77 |
 | `R2_BUCKET_ART` | Yes | services/artwork/utils/io.js:15 |
 | `R2_BUCKET_CHUNKS` | Yes | services/tts/utils/io.js:20 |
 | `R2_BUCKET_COMMS_HUB_PRIVATE` | Yes | services/comms-hub/routes/index.js:127 |
@@ -389,7 +389,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_BUCKET_RAW` | Yes | services/tts/utils/io.js:20 |
 | `R2_BUCKET_RAW_TEXT` | Yes | services/tts/utils/orchestrator.js:22 |
 | `R2_BUCKET_RSS_FEEDS` | Yes | scripts/bootstrap.js:120<br>services/rss-feed-creator/startup/rss-init.js:7<br>services/rss-feed-creator/utils/rss-bootstrap.js:44<br>services/rss-feed-creator/utils/rss-bootstrap.js:45<br>services/rss-feed-creator/utils/rss-bootstrap.js:98<br>services/rss-feed-creator/utils/rss-bootstrap.js:99 |
-| `R2_ENDPOINT` | Yes | audits/utils/publishAuditArtifacts.js:60<br>scripts/startupCheck.js:76 |
+| `R2_ENDPOINT` | Yes | audits/utils/publishAuditArtifacts.js:61<br>scripts/startupCheck.js:76 |
 | `R2_PUBLIC_BASE_URL_ART` | Yes | scripts/backfill-transcript-html.js:86<br>services/artwork/generateArtwork.js:38<br>services/artwork/routes/generateArtwork.js:37<br>services/artwork/utils/io.js:7<br>services/tts/utils/podcastProcessor.js:148 |
 | `R2_PUBLIC_BASE_URL_META` | Yes | verifyPodcastEpisode.js:11 |
 | `R2_PUBLIC_BASE_URL_PODCAST` | Yes | scripts/backfill-transcript-html.js:85<br>services/tts/utils/io.js:12<br>services/tts/utils/orchestrator.js:17 |
@@ -397,12 +397,12 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_PUBLIC_BASE_URL_RSS_FEEDS` | No | audits/utils/onBrandEvidence.js:455 |
 | `R2_PUBLIC_BASE_URL_TRANSCRIPT` | Yes | scripts/backfill-transcript-html.js:78<br>scripts/backfill-transcript-html.js:83<br>scripts/backfill-transcript-html.js:134<br>services/script/utils/generateTranscriptHtml.js:248<br>services/script/utils/orchestrator.js:408<br>services/tts/utils/podcastProcessor.js:149<br>+1 more |
 | `R2_PUBLIC_BASE_URL_TRANSCRIPT_HTML` | Yes | scripts/backfill-transcript-html.js:81<br>scripts/backfill-transcript-html.js:132<br>services/script/utils/orchestrator.js:406<br>services/tts/utils/podcastProcessor.js:153 |
-| `R2_REGION` | Yes | audits/utils/publishAuditArtifacts.js:59 |
+| `R2_REGION` | Yes | audits/utils/publishAuditArtifacts.js:60 |
 | `R2_REQUEST_TIMEOUT_MS` | No | services/shared/utils/r2-client.js:117 |
 | `R2_RETRY_ATTEMPTS` | No | services/shared/utils/r2-client.js:118 |
 | `R2_RETRY_BASE_MS` | Yes | services/shared/utils/r2-client.js:119 |
 | `R2_RETRY_MAX_MS` | Yes | services/shared/utils/r2-client.js:120 |
-| `R2_SECRET_ACCESS_KEY` | Yes | audits/utils/publishAuditArtifacts.js:63<br>scripts/startupCheck.js:77 |
+| `R2_SECRET_ACCESS_KEY` | Yes | audits/utils/publishAuditArtifacts.js:64<br>scripts/startupCheck.js:77 |
 | `R2_UPLOAD_RETRIES` | Yes | services/shared/utils/r2-client.js:118 |
 | `RAMS_API_KEY` | Yes | audits/utils/ramsContentDispatch.js:5<br>audits/utils/ramsWebsiteDispatch.js:25 |
 | `RAMS_BASE_URL` | Yes | audits/utils/ramsContentDispatch.js:4<br>audits/utils/ramsWebsiteDispatch.js:24 |
