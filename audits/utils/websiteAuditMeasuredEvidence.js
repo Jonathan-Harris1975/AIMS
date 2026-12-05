@@ -58,7 +58,8 @@ export function applyWebsiteMeasurementLimits(scorecard, evidence) {
   scorecard.podcastClickThrough = unscored("No podcast-specific click-through event measurement is supplied.");
   scorecard.llmDiscoverability = unscored("Generative citations are not measured. AEO and GEO describe citation readiness, not observed citations.");
   const field = evidence?.sources?.fieldCoreWebVitals || { status: "missing" };
-  if (field.status !== "available") {
+  if (field.status !== "available" || !evidence?.period?.month ||
+      !["lcpMsP75", "inpMsP75", "clsP75"].every(key => Number.isFinite(field?.metrics?.[key]))) {
     scorecard.coreWebVitalsPerformance = unscored("Complete field Core Web Vitals p75 measurements are not supplied. Lab tests cannot substitute.");
   } else if (scorecard.coreWebVitalsPerformance?.score != null) {
     const { lcpMsP75, inpMsP75, clsP75 } = field.metrics;
