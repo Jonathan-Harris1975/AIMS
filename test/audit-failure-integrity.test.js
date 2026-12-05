@@ -446,3 +446,22 @@ test("website Council cannot become complete on placeholder seats, duplicate sea
     assert.equal(council.synthesisMode, "deterministic-fallback");
   }
 });
+
+test("website Council gives each paid section only its own output shape and keeps omitted source findings", async () => {
+  const { calls, loadAi } = websiteCouncilAi();
+  const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
+  assert.equal(council.synthesisMode, "ai-council");
+  assert.equal(council.councilRecord.seats.length, 24);
+  assert.ok(council.councilRecord.majorVotes.length);
+  assert.equal(calls.length, 8);
+  for (const call of calls) {
+    const prompt = call.messages[0].content;
+    const json = prompt.split("Required JSON shape for this section only:\n")[1]?.split("\n")[0];
+    const declared = prompt.match(/SECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ([^.]+)\./)[1].split(", ");
+    assert.deepEqual(Object.keys(JSON.parse(json)), declared);
+  }
+  const remediation = calls.find(({ section }) => section.endsWith("-remediation"));
+  assert.match(remediation.messages[0].content, /at most 8 prioritised root-cause rows/);
+  assert.ok(council.masterIssueLedger.some(row => row.findingId === "COUNCIL-1"));
+  assert.ok(council.masterIssueLedger.some(row => row.findingId !== "COUNCIL-1"));
+});

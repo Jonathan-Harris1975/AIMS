@@ -162,6 +162,18 @@ partial_fix|internal_link_fix|viewport_fix|",
   "definitionOfDone":[]
 }`;
 
+const [COUNCIL_RULES, COUNCIL_SCHEMA_TEXT] = SYSTEM_PROMPT.split("\nRequired JSON shape:\n");
+const COUNCIL_OUTPUT_SHAPE = JSON.parse(COUNCIL_SCHEMA_TEXT);
+
+function websiteCouncilSectionPrompt(keys) {
+  const shape = Object.fromEntries(keys.map(key => [key, COUNCIL_OUTPUT_SHAPE[key]]));
+  return COUNCIL_RULES + "\nRequired JSON shape for this section only:\n" + JSON.stringify(shape) + "\n" + [
+    "Do not duplicate unifiedFindings: they are assembled locally from masterIssueLedger with the same finding IDs.",
+    "Use the measured evidence envelope for performance claims. These are operator-supplied samples, not independent provider observations.",
+    "Do not infer growth from one period, newsletter or podcast-specific events from generic totals, or citation counts from readiness.",
+  ].join("\n");
+}
+
 function arr(value) { return Array.isArray(value) ? value : []; }
 function obj(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
 function text(value) { return String(value ?? "").trim(); }
@@ -942,15 +954,21 @@ export async function runWebsiteAuditCouncil(stageReports, {
     const reviews = await reviewAuditEvidence(payload, resilientRequest);
     const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
-        ["verdict", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict"]],
+        ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
+        ["scorecard", ["scorecard"], "Score every named lens or explicitly mark it unscored. One short evidence-based reason per lens."],
         ["council-record", ["councilRecord"],
           "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
           "Include substantive vote decisions and outcomes. Exact numbered roles: " +
           JSON.stringify(WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({ seat, role })))],
-        ["remediation", ["masterIssueLedger", "topActions", "blockers", "definitionOfDone"]],
-        ["programme", ["quickWins", "conflicts", "implementationProgramme"]],
-        ["journeys", ["funnelMap", "keywordOpportunities"]],
-        ["measurement", ["measurementPlan", "gapMatrix"]],
+        ["remediation", ["masterIssueLedger"],
+          "Return at most 8 prioritised root-cause rows with short evidence anchors. Keep exact observed IDs and exact paths. " +
+          "Do not copy the full raw finding list: the application retains uncovered source findings separately."],
+        ["action-plan", ["topActions", "blockers", "definitionOfDone"],
+          "Give at most 6 top actions, 4 blockers and 4 definition-of-done checks. Cite source IDs; do not repeat the ledger."],
+        ["programme", ["quickWins", "conflicts", "implementationProgramme"],
+          "At most 3 quick wins, 3 conflicts and 2 short implementation rows per time window."],
+        ["journeys", ["funnelMap", "keywordOpportunities"], "At most 5 rows per list, prioritised."],
+        ["measurement", ["measurementPlan", "gapMatrix"], "At most 6 rows per list, prioritised."],
       ], parse: parseJsonResponse,
       options: {
       section: "website-audit-expert-council",
@@ -960,11 +978,7 @@ export async function runWebsiteAuditCouncil(stageReports, {
       timeoutMs: Number(process.env.WEBSITE_AUDIT_COUNCIL_TIMEOUT_MS || 300000),
       maxRetries: Number(process.env.WEBSITE_AUDIT_COUNCIL_MAX_RETRIES || 0),
       },
-      system: SYSTEM_PROMPT + [
-        "\nDo not duplicate unifiedFindings: they are assembled locally from masterIssueLedger with the same finding IDs.",
-        "Use the original measured evidence envelope for claims about performance. These are operator-supplied aggregate samples, not independent provider observations.",
-        "Do not infer growth from a single period, newsletter or podcast-specific events from generic totals, or citation counts from readiness.",
-      ].join("\n"),
+      system: websiteCouncilSectionPrompt,
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
@@ -980,7 +994,8 @@ export async function runWebsiteAuditCouncil(stageReports, {
     }
     return retainAuditSourceFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
   } catch (err) {
-    return retainAuditSourceFindings(deterministicFallback(stageReports, err?.message || String(err)), stageReports);
+    return retainAuditSourceFindings(deterministicFallback(stageReports,
+      [err?.auditSection && `Council section: ${err.auditSection}.`, err?.message || String(err)].filter(Boolean).join(" ")), stageReports);
   }
 }
 
