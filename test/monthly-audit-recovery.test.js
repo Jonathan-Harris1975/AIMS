@@ -168,22 +168,33 @@ test("uncertain archived report evidence blocks fresh paid source admission", as
   assert.equal(await f.deps.store.read(), null);
 });
 
-test("an ambiguous recovery response consumes its slot without replaying work", async () => {
+test("a failed recovery run rolls back its action so the slot can be retried", async () => {
   const f = fixtures();
   const id = "AUD-WEBSITE-recovery-uncertain";
   f.setLegacy({ sessionId: id, status: "failed", exactReport: true, ramsDispatch: { runId: "original-run" } });
+  let runCalls = 0;
   const run = f.deps.recoverPublished.run;
   f.deps.recoverPublished.run = async (...args) => {
+    runCalls += 1;
     assert.equal((await f.deps.store.read()).state.actions[0].sessionId, id);
     await run(...args);
     throw new Error("handoff response lost");
   };
   const t = trigger("website", "2026-12-05", true);
+  // First call: action written, run throws, action rolled back
   await assert.rejects(coordinateMonthlyAudit(t, f.deps), /handoff response lost/);
-  assert.equal((await coordinateMonthlyAudit(t, f.deps)).reused, true);
+  // Second call (same slot): action was rolled back, so recovery is retried (run called again)
+  await assert.rejects(coordinateMonthlyAudit(t, f.deps), /handoff response lost/);
+  assert.equal(runCalls, 2, "run should be called twice because the first action was rolled back");
+  // Verify the action was rolled back (no actions in ledger for this slot)
+  const state = (await f.deps.store.read()).state;
+  const slotActions = state.actions.filter(a => a.slot === "2026-12-05");
+  assert.equal(slotActions.length, 0, "action should be rolled back after run() failure");
   f.deps.recoverPublished.run = run;
+  // Next slot should proceed normally (not stuck on stale action)
   const next = await coordinateMonthlyAudit(trigger("website", "2026-12-07", true), f.deps);
   assert.equal(next.sessionId, id);
-  assert.deepEqual(f.resumed.map(row => row[2]), ["original-run", "original-run"]);
+  // Three run calls total: 2 failed retries on first slot, 1 success on next slot
+  assert.deepEqual(f.resumed.map(row => row[2]), ["original-run", "original-run", "original-run"]);
   assert.equal(f.started.length, 0);
 });
