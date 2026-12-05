@@ -151,6 +151,57 @@ def checks_green(repository, sha, names):
     return set(latest) == names and all(r.get('status') == 'completed' and r.get('conclusion') == 'success' for r in latest.values())
 
 
+def release_abandoned_pr(repository, lease, etag, source):
+    """Release a retired PR's writer without treating retirement as a deploy."""
+    head = source.get('head') or {}
+    source_number = lease.get('sourcePr')
+    branch = lease.get('branch')
+    closed_at = source.get('closed_at')
+    if (
+        not etag or not branch or source.get('number') != source_number
+        or source.get('state') != 'closed' or source.get('merged') is not False
+        or head.get('ref') != branch or (head.get('repo') or {}).get('full_name') != repository
+        or not isinstance(closed_at, str)
+    ):
+        return False
+    try:
+        retired_at = dt.datetime.fromisoformat(closed_at.replace('Z', '+00:00'))
+        if retired_at.tzinfo is None or dt.datetime.now(dt.timezone.utc) - retired_at < dt.timedelta(hours=24):
+            return False
+    except ValueError:
+        return False
+
+    # A live PR on the old branch, or a linked legacy Kilo child, still
+    # represents possible mutation. Do not infer absence from partial lists.
+    opened = gh('GET', f'/repos/{repository}/pulls?state=open&per_page=100')
+    if not isinstance(opened, list) or len(opened) >= 100:
+        return False
+    source_url = f'https://github.com/{repository}/pull/{source_number}'
+    kilo_login = os.environ.get('KILO_REPAIR_PR_LOGIN') or 'kilo-code-bot[bot]'
+    for pr in opened:
+        if not isinstance(pr, dict) or pr.get('state') != 'open':
+            return False
+        if (pr.get('head') or {}).get('ref') == branch or pr.get('number') == source_number:
+            return False
+        if (pr.get('user') or {}).get('login') in {kilo_login, 'kilo-code-bot', 'kilo-code-bot[bot]'} and re.search(
+            re.escape(source_url) + r'(?![0-9A-Za-z_/#?=-])', pr.get('body') or '',
+        ):
+            return False
+    fresh = gh('GET', f'/repos/{repository}/pulls/{source_number}')
+    fresh_head = fresh.get('head') or {}
+    if (
+        fresh.get('number') != source_number or fresh.get('state') != 'closed'
+        or fresh.get('merged') is not False or fresh.get('closed_at') != closed_at
+        or fresh_head.get('ref') != branch or fresh_head.get('sha') != head.get('sha')
+        or (fresh_head.get('repo') or {}).get('full_name') != repository
+    ):
+        return False
+    value = {**lease, 'status': 'released', 'releaseReason': 'verified-closed-unmerged',
+             'sourceClosedAt': closed_at}
+    result, _ = s3('PUT', 'hive-repositories', lease_key(repository), value, condition={'if-match': etag})
+    return result is not False
+
+
 def release_verified_pr(repository, lease, etag):
     if lease.get('kind') != 'pr' or not isinstance(lease.get('sourcePr'), int):
         return False
@@ -170,6 +221,8 @@ def release_verified_pr(repository, lease, etag):
                 return False
             if pr.get('merged') and source_url in (pr.get('body') or ''):
                 candidates.append(pr)
+    if not candidates:
+        return release_abandoned_pr(repository, lease, etag, source)
     if len(candidates) != 1:
         return False
     pr = candidates[0]
@@ -213,7 +266,9 @@ def guard_pr_repair(repository, pr):
     branch = pr.get('head', {}).get('ref', '')
     current, _ = s3('GET', 'hive-repositories', lease_key(repository))
     if current and current.get('status') == 'active' and current.get('kind') == 'audit':
-        return branch == current.get('branch')
+        if branch == current.get('branch'):
+            return True
+        # acquire_writer can hand off only after a verified audit terminal receipt.
     if current and current.get('status') == 'active' and current.get('kind') == 'pr':
         if current.get('sourcePr') == pr['number']:
             return True

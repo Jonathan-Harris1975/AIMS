@@ -477,7 +477,7 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
         from audit_remediation_worker import guard_pr_repair
         if not guard_pr_repair(REPO, pr):
             print("A different durable repository writer owns mutation; repair remains queued.")
-            raise RuntimeError("Repository writer busy; repair remains queued for the next reconciliation")
+            return 'writer-busy'
 
     payload = {
         "repository": REPO,
