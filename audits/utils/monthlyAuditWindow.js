@@ -17,3 +17,14 @@ export function nthWeekdayGuard(req, res, { weekday, occurrence, error, hint }, 
   return true;
 }
 
+
+// MAST appends the configured local time to its idempotency key. Treat a
+// second-Friday date as one audit even if the scheduler's clock setting moves.
+export function mastContentAuditSessionId(runKey) {
+  const match = /^aims-audit-pipeline:Europe\/London:(\d{4}-\d{2}-\d{2}):(?:[01]\d|2[0-3]):[0-5]\d$/.exec(String(runKey || ""));
+  if (!match) return null;
+  const siteDate = new Date(`${match[1]}T12:00:00Z`);
+  if (!Number.isFinite(siteDate.getTime()) || siteDate.toISOString().slice(0, 10) !== match[1]
+      || siteDate.getUTCDay() !== 5 || siteDate.getUTCDate() < 8 || siteDate.getUTCDate() > 14) return null;
+  return `content-master-mast-${match[1]}`;
+}

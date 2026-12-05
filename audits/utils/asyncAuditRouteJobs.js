@@ -90,7 +90,7 @@ async function executeAuditJob({ auditType, sessionId, payload, runner, metadata
   }
 }
 
-export async function startAsyncAuditRouteJob({ auditType, payload = {}, runner, req = null, metadata = {} }) {
+export async function startAsyncAuditRouteJob({ auditType, payload = {}, runner, req = null, metadata = {}, reuseExistingSession = false }) {
   if (typeof runner !== "function") throw new Error("Async audit route runner must be a function");
 
   const sessionId = asyncAuditSessionId(auditType, payload);
@@ -99,7 +99,9 @@ export async function startAsyncAuditRouteJob({ auditType, payload = {}, runner,
   const statusUrl = statusUrlFor(req, auditType, sessionId);
 
   const existing = await getAsyncAuditRouteJobFresh(auditType, sessionId, req);
-  if (auditType === "content-master" && existing?.result?.reportJsonUrl) {
+  // The scheduled route's stable session is its durable idempotency key. Return
+  // the pollable job even after failure; a lost HTTP 202 must not rerun models.
+  if (existing && (reuseExistingSession || (auditType === "content-master" && existing.result?.reportJsonUrl))) {
     return { ...existing, started: false, duplicateJob: true, accepted: true };
   }
   const { started, job } = beginJob(jobType, sessionId, {

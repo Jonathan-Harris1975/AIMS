@@ -90,3 +90,32 @@ test('concurrent recovery polls share one stage-dispatch handoff',async()=>{
   assert.deepEqual(await Promise.all([first,second]),['accepted','accepted']);
   assert.equal(calls,1);
 });
+
+test('scheduled Content Master retries return the same pollable running or failed job without rerunning work', async () => {
+  const sessionId = 'content-master-mast-2026-12-11';
+  const type = content.asyncAuditJobType('content-master');
+  let runs = 0, release, enter;
+  const finished = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { enter = resolve; });
+  const request = {
+    auditType: 'content-master', payload: { sessionId }, reuseExistingSession: true,
+    runner: async () => { runs++; enter(); await finished; return { ok: false, error: 'synthetic source failure' }; },
+  };
+  const first = await content.startAsyncAuditRouteJob(request);
+  assert.equal(first.started, true);
+  await entered;
+  const duplicate = await content.startAsyncAuditRouteJob(request);
+  assert.equal(duplicate.duplicateJob, true);
+  assert.equal(duplicate.sessionId, sessionId);
+  assert.equal(duplicate.statusUrl, '/audits/content-master/jobs/' + sessionId);
+  assert.equal(duplicate.status, 'running');
+  release();
+  for (let i = 0; i < 10 && store.getPublicJob(type, sessionId)?.status !== 'failed'; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  const failed = await content.startAsyncAuditRouteJob(request);
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.sessionId, sessionId);
+  assert.equal(failed.started, false);
+  assert.equal(runs, 1);
+});
