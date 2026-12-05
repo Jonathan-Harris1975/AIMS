@@ -57,7 +57,7 @@ export function applyWebsiteMeasurementLimits(scorecard, evidence) {
   scorecard.newsletterSignUp = unscored("Generic conversion event totals do not verify newsletter signups or signup rate.");
   scorecard.podcastClickThrough = unscored("No podcast-specific click-through event measurement is supplied.");
   scorecard.llmDiscoverability = unscored("Generative citations are not measured. AEO and GEO describe citation readiness, not observed citations.");
-  const field = evidence.sources.fieldCoreWebVitals;
+  const field = evidence?.sources?.fieldCoreWebVitals || { status: "missing" };
   if (field.status !== "available") {
     scorecard.coreWebVitalsPerformance = unscored("Complete field Core Web Vitals p75 measurements are not supplied. Lab tests cannot substitute.");
   } else if (scorecard.coreWebVitalsPerformance?.score != null) {

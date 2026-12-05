@@ -109,7 +109,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
         // A retained complete report must be resumed even if its old job was
         // pruned before this feature deployed. Never re-spend on its sources.
         // A read error is ambiguous, not evidence that no report exists.
-        if (await readCompleteMonthlyReport(kind, sessionId, month)) return { sessionId };
+        try { if (await readCompleteMonthlyReport(kind, sessionId, month)) return { sessionId }; } catch { /* ambiguous, keep scanning */ }
       }
       return candidates[0] || null;
     },
