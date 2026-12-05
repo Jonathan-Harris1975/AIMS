@@ -209,7 +209,8 @@ function buildUserPrompt(payload, evidenceReviews = null) {
     "The skillsBaseline block is repository-local governance and evidence-readiness metadata only; do not treat a listed capability as proof that a crawl, screenshot or monitoring run succeeded \
 unless matching artefacts are present.",
     "Adjacent evidence fragments are parts of a single reviewed source. A fragment starting or ending mid-record is not itself missing crawl evidence.",
-    "Use authoritativeCoverage for crawl totals. Excluded and delegated routes are not failed routes. Report genuine missing evidence or unavailable source reviews as limitations; never infer a crawl gap from fragment boundaries alone.",
+    "Use authoritativeCoverage for crawl totals. Excluded and delegated routes are not failed routes. " +
+      "Report genuine missing evidence or unavailable source reviews as limitations; never infer a crawl gap from fragment boundaries alone.",
     "Return one compact JSON object only, following the mandatory contract.",
     "Do not echo the complete route ledger; use [] for fullUrlCoverageAppendix unless a row adds unique judgement beyond allRoutes.",
     "",
@@ -1957,8 +1958,11 @@ const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT (overrides the full
   "Keep each narrative field under 40 words; use compact JSON. Preserve exact evidence, source targets and verification steps.";
 
 const SECTION_RETRY = {
-  truncated: "The previous response exceeded the output limit. Return only the requested keys, no duplicated rows or evidence excerpts, and at most 20 words per narrative field. Preserve distinct findings, exact evidence anchors and verification steps.",
-  incomplete: "Reassess completion using authoritativeCoverage, not fragment boundaries or deliberate exclusions. Return auditCompletionState exactly Complete if the supplied evidence supports completion. If evidence is genuinely missing, keep an incomplete status and name the missing in-scope evidence in scopeInputsMethod. Do not hide a real gap.",
+  truncated: "The previous response exceeded the output limit. Return only the requested keys, no duplicated rows or evidence excerpts, " +
+    "and at most 20 words per narrative field. Preserve distinct findings, exact evidence anchors and verification steps.",
+  incomplete: "Reassess completion using authoritativeCoverage, not fragment boundaries or deliberate exclusions. " +
+    "Return auditCompletionState exactly Complete if the supplied evidence supports completion. " +
+    "If evidence is genuinely missing, keep an incomplete status and name the missing in-scope evidence in scopeInputsMethod. Do not hide a real gap.",
 };
 
 async function requestForensicSection({ resilientRequest, payload, section, name, keys, userPrompt, rankedIssueLedger }) {
@@ -2042,7 +2046,10 @@ export function forensicCheckpointDigest(payload, evidence = buildSeoEvidence(pa
   // baseline observation timestamp changes on every call and is not an input.
   const stableEvidence = { ...evidence, skillsBaseline: { ...(evidence.skillsBaseline || {}) } };
   delete stableEvidence.skillsBaseline.generatedAt;
-  return createHash("sha256").update(JSON.stringify({payload, evidence:stableEvidence, system:SYSTEM_PROMPT, contract:SECTION_OUTPUT_CONTRACT, retry:SECTION_RETRY, sections:FINAL_SECTIONS})).digest("hex");
+  return createHash("sha256").update(JSON.stringify({
+    payload, evidence: stableEvidence, system: SYSTEM_PROMPT, contract: SECTION_OUTPUT_CONTRACT,
+    retry: SECTION_RETRY, sections: FINAL_SECTIONS,
+  })).digest("hex");
 }
 
 export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint = async () => {} } = {}) {
