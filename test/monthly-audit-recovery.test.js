@@ -132,3 +132,30 @@ test("an archived manual report is resumed in its first recovery slot without a 
   assert.equal(r.recovery, "resume-remediation");
   assert.equal(f.started.length, 0);
 });
+
+test("configured hold on retained report never becomes a second paid source attempt", async () => {
+  const f = fixtures();
+  const id = "AUD-WEBSITE-retained";
+  f.setLegacy({ sessionId: id, status: "failed", phase: "remediation-disabled", exactReport: true });
+  f.deps.recoverPublished.inspect = async () => "hold-remediation-disabled";
+  const held = await coordinateMonthlyAudit(trigger("website", "2026-12-05", true), f.deps);
+  assert.equal(held.recoveryHeld, "hold-remediation-disabled");
+  assert.equal(held.sessionId, id);
+  assert.equal(f.started.length, 0);
+  // If the existing configuration later becomes ready, the same verified
+  // report can resume in place without consuming another source attempt.
+  f.deps.recoverPublished.inspect = async () => "resume-remediation";
+  const r = await coordinateMonthlyAudit(trigger("website", "2026-12-07", true), f.deps);
+  assert.equal(r.sessionId, id);
+  assert.deepEqual(f.resumed.map(x => x.slice(0, 2)), [[id, "resume-remediation"]]);
+});
+
+test("Content Master adoption accepts dotted and longer pre-existing safe session IDs", async () => {
+  const f = fixtures();
+  const id = "operator.audit.2026-12." + "x".repeat(100);
+  f.setLegacy({ sessionId: id, status: "running" });
+  const r = await coordinateMonthlyAudit(trigger("aims", "2026-12-12", true), f.deps);
+  assert.equal(r.sessionId, id);
+  assert.equal(r.status, "running");
+  assert.equal(f.started.length, 0);
+});

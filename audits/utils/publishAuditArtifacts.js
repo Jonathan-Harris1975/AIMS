@@ -1,3 +1,4 @@
+import { safeMonthlyAuditSession } from "./monthlyAuditRecovery.js";
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
@@ -363,7 +364,7 @@ export async function headAuditArtifact(key) {
   if (!safeKey) throw new Error("Invalid audit artefact object key");
   try {
     const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: safeKey }));
-    return { bytes: result.ContentLength, url: buildPrivateReference(safeKey) };
+    return { bytes: Number(result.ContentLength) || 0, url: buildPrivateReference(safeKey) };
   } catch (error) {
     if (error?.$metadata?.httpStatusCode === 404 || ["NoSuchKey", "NotFound"].includes(error?.name || error?.code)) return null;
     throw error;
@@ -389,7 +390,7 @@ export async function listMonthlyAuditReportKeys(family, month) {
     const base = family === "website" ? "website-audit.json" : "content-audit.json";
     for (const row of listed.Contents || []) {
       const [sessionId, leaf, ...rest] = String(row.Key || "").slice(prefix.length).split("/");
-      if (leaf === base && !rest.length && /^[A-Za-z0-9_-]{1,80}$/.test(sessionId || "")) {
+      if (leaf === base && !rest.length && safeMonthlyAuditSession(family === "website" ? "website" : "aims", sessionId)) {
         rows.push({ sessionId, modified: row.LastModified?.getTime() || 0 });
       }
     }

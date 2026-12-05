@@ -28,8 +28,18 @@ async function respondToScheduled(kind, req, res, recovery = false) {
     res.status(409).json({ ok: false, error: "monthly-audit-window-or-slot-mismatch" });
     return true;
   }
-  const result = await coordinateMonthlyAudit(trigger, makeMonthlyAuditAdapters(kind, req));
-  res.status(202).json(result);
+  try {
+    const result = await coordinateMonthlyAudit(trigger, makeMonthlyAuditAdapters(kind, req));
+    res.status(202).json(result);
+  } catch (error) {
+    if (error?.code === "MONTHLY_AUDIT_LEDGER_CONTENTION") {
+      res.status(409).json({ ok: false, error: "monthly-audit-admission-contention" });
+    } else if (error?.code === "INVALID_MONTHLY_AUDIT_LEDGER") {
+      res.status(503).json({ ok: false, error: "monthly-audit-ledger-unavailable" });
+    } else {
+      throw error;
+    }
+  }
   return true;
 }
 

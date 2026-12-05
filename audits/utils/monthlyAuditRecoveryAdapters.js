@@ -1,3 +1,4 @@
+import { getRamsWebsiteDispatchConfig } from "./ramsWebsiteDispatch.js";
 import {
   getObjectAsTextWithMetadata, uploadPrivateText,
 } from "../../services/shared/utils/r2-client.js";
@@ -8,10 +9,10 @@ import { asyncAuditJobType, getAsyncAuditRouteJobFresh, startAsyncAuditRouteJob 
 import { runContentMasterAudit } from "./contentMasterPipeline.js";
 import { isVerifiedMonthlyCompletion, londonAuditDate } from "./monthlyAuditRecovery.js";
 import { headAuditArtifact, listMonthlyAuditReportKeys, readAuditJson } from "./publishAuditArtifacts.js";
-import { dispatchContentAuditToRams } from "./ramsContentDispatch.js";
+import { dispatchContentAuditToRams, getRamsContentDispatchConfig } from "./ramsContentDispatch.js";
 import {
   getWebsiteAuditPipelineJobFresh, retryWebsiteAuditFinalisation, retryWebsiteAuditRamsDispatch,
-  startWebsiteAuditPipeline, WEBSITE_PIPELINE_JOB_TYPE,
+  startWebsiteAuditPipeline, WEBSITE_PIPELINE_JOB_TYPE, WEBSITE_PIPELINE_STAGES,
 } from "./websiteAuditPipeline.js";
 
 const CONTENT = "content-master";
@@ -117,8 +118,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
       if (raw && ["queued", "running"].includes(raw.status)) {
         // A stale finaliser with a published, complete report should resume
         // the handoff, not queue Council synthesis again from the GET path.
-        if (recovery && website && raw.finalising && isStaleExecution(raw) &&
-            await readCompleteMonthlyReport(kind, sessionId, raw.auditMonth || londonAuditDate(new Date(raw.createdAt)).month)) return raw;
+        if (recovery && website && raw.finalising) return raw;
         return website ? getWebsiteAuditPipelineJobFresh(sessionId) : getAsyncAuditRouteJobFresh(CONTENT, sessionId, req);
       }
       return raw;
@@ -132,12 +132,19 @@ export function makeMonthlyAuditAdapters(kind, req) {
     },
     recoverPublished: {
       async inspect(sessionId, month, job) {
-        if (job?.phase === "remediation-disabled" || job?.result?.ramsDispatch?.status === "disabled" ||
-            (job && !["failed", "completed"].includes(job.status) && (job.phase === "awaiting-remediation" ||
-              job.result?.remediationPending || !isStaleExecution(job)))) return null;
+        if (job && !["failed", "completed"].includes(job.status) && (job.phase === "awaiting-remediation" ||
+          job.result?.remediationPending || !isStaleExecution(job))) return null;
         const saved = await readCompleteMonthlyReport(kind, sessionId, month);
-        if (saved) return "resume-remediation";
-        if (website && job?.sourceStageHealth?.ok && !job.ramsDispatch?.runId && Number(job.finalisationAttempt || 0) < 2) {
+        const dispatch = website ? job?.ramsDispatch : job?.result?.ramsDispatch;
+        const disabled = job?.phase === "remediation-disabled" || dispatch?.status === "disabled";
+        if (saved) {
+          const config = website ? getRamsWebsiteDispatchConfig() : getRamsContentDispatchConfig();
+          return dispatch?.runId || config.enabled ? "resume-remediation" : "hold-remediation-disabled";
+        }
+        if (disabled) return "hold-retained-report-unverified";
+        const sourceComplete = job?.sourceStageHealth?.ok || (job?.finalising &&
+          WEBSITE_PIPELINE_STAGES.every(stage => job.stages?.[stage.key]?.status === "completed"));
+        if (website && sourceComplete && !dispatch?.runId && Number(job.finalisationAttempt || 0) < 2) {
           return "resume-finalisation";
         }
         return null;
@@ -147,7 +154,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
         const saved = await readCompleteMonthlyReport(kind, sessionId, month);
         if (!saved) throw new Error("No complete retained report is available for monthly recovery");
         if (website) {
-          const rawDispatch = job?.ramsDispatch;
+          const rawDispatch = job?.ramsDispatch?.status === "disabled" ? null : job?.ramsDispatch;
           const legacyKeyMatches = job?.finalReportKeys?.json === saved.keys.json &&
             job?.finalReportJsonUrl === saved.json.url;
           const dispatch = legacyKeyMatches && rawDispatch?.runId ? {

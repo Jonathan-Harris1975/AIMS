@@ -5,7 +5,11 @@ const policy = Object.freeze({
 const DAY = 86400000;
 const LOST_ADMISSION_WAIT = 6 * 60 * 60 * 1000;
 const RECOVERY_DAYS = new Set([1, 3, 8, 13]);
-const safeSession = /^[A-Za-z0-9_-]{1,80}$/;
+export function safeMonthlyAuditSession(kind, value) {
+  if (typeof value !== "string") return false;
+  if (kind === "website") return /^[A-Za-z0-9_-]{1,80}$/.test(value);
+  return kind === "aims" && /^[A-Za-z0-9._-]+$/.test(value) && value !== "." && !value.includes("..");
+}
 
 export function londonAuditDate(now = new Date()) {
   const pieces = new Intl.DateTimeFormat("en-GB", {
@@ -70,11 +74,11 @@ function receipt(kind, sessionId, job, extra = {}) {
 function checkedState(state, kind, month) {
   if (!state) return { kind, month, attempts: [], actions: [] };
   if (state.kind !== kind || state.month !== month || !Array.isArray(state.attempts) ||
-      state.attempts.length > 2 || state.attempts.some(a => !safeSession.test(a?.sessionId || "") ||
+      state.attempts.length > 2 || state.attempts.some(a => !safeMonthlyAuditSession(kind, a?.sessionId) ||
       !Number.isFinite(Date.parse(a.createdAt))) ||
       !Array.isArray(state.actions) || state.actions.length > RECOVERY_DAYS.size ||
-      state.actions.some(a => !safeSession.test(a?.sessionId || "") || !/^\d{4}-\d{2}-\d{2}$/.test(a.slot || ""))) {
-    throw new Error("Monthly audit recovery ledger is invalid; refusing to launch work");
+      state.actions.some(a => !safeMonthlyAuditSession(kind, a?.sessionId) || !/^\d{4}-\d{2}-\d{2}$/.test(a.slot || ""))) {
+    throw Object.assign(new Error("Monthly audit recovery ledger is invalid; refusing to launch work"), { code: "INVALID_MONTHLY_AUDIT_LEDGER" });
   }
   return state;
 }
@@ -92,7 +96,7 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     if (!attempt) {
       const legacy = await findLegacy(month);
       const sessionId = legacy?.sessionId || `${policy[kind].sessionPrefix}-${month}-1`;
-      if (!safeSession.test(sessionId)) throw new Error("Invalid monthly audit session identity");
+      if (!safeMonthlyAuditSession(kind, sessionId)) throw new Error("Invalid monthly audit session identity");
       const attempts = [{ sessionId, createdAt: now.toISOString(), adopted: Boolean(legacy) }];
       if (!await write({ ...state, attempts })) continue;
       if (legacy) continue;
@@ -109,6 +113,9 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
     // even after a missing job snapshot; it is never grounds for a source replay.
     if (!state.actions.some(action => action.slot === slot)) {
       const operation = await recoverPublished.inspect(sessionId, month, job);
+      if (operation?.startsWith("hold-")) {
+        return receipt(kind, sessionId, job || { status: "failed" }, { recoveryHeld: operation });
+      }
       if (operation) {
         if (!await write({ ...state, actions: [...state.actions, { sessionId, slot, operation }] })) continue;
         return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
@@ -129,5 +136,5 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
       actions: [...state.actions, { sessionId: next, slot, operation: "full-retry" }] })) continue;
     return receipt(kind, next, await start(next, month), { started: true, recovery: "full-retry" });
   }
-  throw new Error("Monthly audit admission contended; no unclaimed work will be started");
+  throw Object.assign(new Error("Monthly audit admission contended; no unclaimed work will be started"), { code: "MONTHLY_AUDIT_LEDGER_CONTENTION" });
 }

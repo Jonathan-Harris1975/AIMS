@@ -148,3 +148,21 @@ test('retained monthly recovery requires exact complete evidence and nonempty PD
     }), /report set is empty/);
   }
 });
+
+test("monthly recovery observes a stale Website Council job without status-triggered synthesis", async t => {
+  const { makeMonthlyAuditAdapters } = await import('../audits/utils/monthlyAuditRecoveryAdapters.js');
+  const sessionId = 'AUD-WEBSITE-stale-managed';
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now - 31 * 60 * 1000);
+  store.beginJob(website.WEBSITE_PIPELINE_JOB_TYPE,sessionId,{
+    auditMonth:'2026-12',phase:'council-and-final-report',finalising:true,finalisationAttempt:1,
+    finalisingAt:new Date(now - 31 * 60 * 1000).toISOString(),
+    stages:{digitalGrowth:{status:'completed'},seoAeoGeo:{status:'completed'},mobileUx:{status:'completed'}},
+  });
+  t.mock.restoreAll();
+  const job = await makeMonthlyAuditAdapters('website',null).getJob(sessionId,{recovery:true});
+  assert.equal(job.phase,'council-and-final-report');
+  assert.equal(job.finalisationAttempt,1);
+  const polled = await website.getWebsiteAuditPipelineJobFresh(sessionId);
+  assert.equal(polled.phase,'council-and-final-report','normal poll must not bypass the month recovery ledger either');
+});
