@@ -118,19 +118,7 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
       }
       if (operation) {
         if (!await write({ ...state, actions: [...state.actions, { sessionId, slot, operation }] })) continue;
-        try {
-          return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
-        } catch (error) {
-          // Roll back the action on run() failure so the slot can be retried.
-          // Read fresh state and remove the action we just added.
-          const freshRecord = await store.read(kind, month);
-          const freshState = checkedState(freshRecord?.state, kind, month);
-          const rolledBack = freshState.actions.filter(a => !(a.sessionId === sessionId && a.slot === slot && a.operation === operation));
-          if (rolledBack.length !== freshState.actions.length) {
-            await store.compareAndSet(kind, month, freshRecord?.etag, { ...freshState, actions: rolledBack });
-          }
-          throw error;
-        }
+        return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
       }
     }
     if (state.actions.some(action => action.slot === slot) || (job && !["failed", "completed"].includes(job.status))) {
