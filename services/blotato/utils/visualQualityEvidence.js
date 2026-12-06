@@ -15,6 +15,9 @@ export function summariseVideoEvidence(jobs = [], { now = new Date(), days = 31 
     status: rows.length ? "observed" : "no-evidence",
     completedRenders: rows.length,
     qaPassed: qa.filter((item) => item.pass === true).length,
+    renderedFrameEvidence: qa.filter((item) => item.technical?.pass === true &&
+      item.skipped !== true && typeof item.hookPerformance === "number" && Number.isFinite(item.hookPerformance) &&
+      typeof item.visualProgression === "number" && Number.isFinite(item.visualProgression)).length,
     audioEvidence: qa.filter((item) => item.audioQa?.available === true).length,
     captionEvidence: qa.filter((item) => item.audioQa?.captionObservations?.length >= 3).length,
     averageScore: scores.length ? Math.round(scores.reduce((sum, value) => sum + value, 0) / scores.length) : null,

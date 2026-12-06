@@ -64,11 +64,12 @@ export async function synthesiseAuditSections(request, { sections, system, user,
   for (const [name, keys, instructions = ''] of sections) {
     if (keys.every(key => Object.hasOwn(combined, key))) continue;
     try {
+    const sectionSystem = typeof system === 'function' ? system(keys) : system;
     const raw = await request('auditFinalReport', {
       ...options, section: `${options.section || 'monthly-final'}-${name}`, maxRetries: 0,
       reasoning: { effort: 'none', exclude: true }, response_format: {type:'json_object'},
       messages: [
-        {role:'system',content:system + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
+        {role:'system',content:sectionSystem + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
           '. Other report sections are produced separately. Keep narrative fields below 40 words and prioritisation tables to 8 aggregated rows. ' +
           'Preserve all required specialist seats. Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
         {role:'user',content:user},

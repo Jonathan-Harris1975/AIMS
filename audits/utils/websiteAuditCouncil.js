@@ -1,3 +1,4 @@
+import { applyWebsiteMeasurementLimits, compactWebsiteMeasurement } from "./websiteAuditMeasuredEvidence.js";
 import { reviewAuditEvidence, synthesiseAuditSections, retainAuditSourceFindings } from "./stagedAuditReview.js";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -161,6 +162,18 @@ partial_fix|internal_link_fix|viewport_fix|",
   "definitionOfDone":[]
 }`;
 
+const [COUNCIL_RULES, COUNCIL_SCHEMA_TEXT] = SYSTEM_PROMPT.split("\nRequired JSON shape:\n");
+const COUNCIL_OUTPUT_SHAPE = JSON.parse(COUNCIL_SCHEMA_TEXT);
+
+function websiteCouncilSectionPrompt(keys) {
+  const shape = Object.fromEntries(keys.map(key => [key, COUNCIL_OUTPUT_SHAPE[key]]));
+  return COUNCIL_RULES + "\nRequired JSON shape for this section only:\n" + JSON.stringify(shape) + "\n" + [
+    "Do not duplicate unifiedFindings: they are assembled locally from masterIssueLedger with the same finding IDs.",
+    "Use the measured evidence envelope for performance claims. These are operator-supplied samples, not independent provider observations.",
+    "Do not infer growth from one period, newsletter or podcast-specific events from generic totals, or citation counts from readiness.",
+  ].join("\n");
+}
+
 function arr(value) { return Array.isArray(value) ? value : []; }
 function obj(value) { return value && typeof value === "object" && !Array.isArray(value) ? value : {}; }
 function text(value) { return String(value ?? "").trim(); }
@@ -270,6 +283,7 @@ function compactDigital(report = {}) {
     liveReleaseSha: source.liveReleaseSha || evidence.liveReleaseSha || null,
     liveSourceParity: source.liveSourceParity || evidence.liveSourceParity || "unverified",
     searchConsoleEvidence: source.searchConsoleEvidence || evidence.searchConsoleEvidence || null,
+    measuredEvidence: compactWebsiteMeasurement(source.measuredEvidence || evidence.measuredEvidence),
     accessibilityEvidence: source.accessibilityEvidence || evidence.accessibilityEvidence || null,
     visualDesignEvidence: source.visualDesignEvidence || evidence.visualDesignEvidence || null,
     performanceEvidence: source.performanceEvidence || evidence.performanceEvidence || null,
@@ -678,11 +692,7 @@ repository findings must remain separate.", status: "Scored - Mismatched" };
 not be blended.", status: "Not Scored - Release SHA Not Verified" };
   }
 
-  const hasPerformanceEvidence = Boolean(input.mobileUx.performanceEvidence || input.digitalGrowth.performanceEvidence || input.seoAeoGeo.performanceEvidence);
-  if (!hasPerformanceEvidence) {
-    scorecard.coreWebVitalsPerformance = { score: null, basis: "No field Core Web Vitals evidence was supplied. Lighthouse/lab diagnostics alone are not field proof.", status:
-       "Not Scored - Field Evidence Not Supplied" };
-  }
+  applyWebsiteMeasurementLimits(scorecard, input.digitalGrowth.measuredEvidence);
 
   const hasSecurityEvidence = Boolean(input.mobileUx.securityEvidence || input.digitalGrowth.securityEvidence || input.seoAeoGeo.securityEvidence);
   if (!hasSecurityEvidence) {
@@ -922,6 +932,7 @@ synthesis directly from the retained source ledgers without inventing evidence. 
          "Retry the Council synthesis after correcting the reported failure; deterministic fallback is not a complete Council report."]
       : health.failures.map((stage) => `${stage.label} completes with a valid report.json and its full machine-readable evidence contract.`),
   };
+  applyWebsiteMeasurementLimits(fallback.scorecard, compact.digitalGrowth.measuredEvidence);
   fallback.targetAssessment = buildTargetAssessment(fallback.scorecard);
   return enforceCouncilInvariants(fallback, stageReports);
 }
@@ -943,15 +954,21 @@ export async function runWebsiteAuditCouncil(stageReports, {
     const reviews = await reviewAuditEvidence(payload, resilientRequest);
     const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
-        ["verdict", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict"]],
+        ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
+        ["scorecard", ["scorecard"], "Score every named lens or explicitly mark it unscored. One short evidence-based reason per lens."],
         ["council-record", ["councilRecord"],
           "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
           "Include substantive vote decisions and outcomes. Exact numbered roles: " +
           JSON.stringify(WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({ seat, role })))],
-        ["remediation", ["masterIssueLedger", "topActions", "blockers", "definitionOfDone"]],
-        ["programme", ["quickWins", "conflicts", "implementationProgramme"]],
-        ["journeys", ["funnelMap", "keywordOpportunities"]],
-        ["measurement", ["measurementPlan", "gapMatrix"]],
+        ["remediation", ["masterIssueLedger"],
+          "Return at most 8 prioritised root-cause rows with short evidence anchors. Keep exact observed IDs and exact paths. " +
+          "Do not copy the full raw finding list: the application retains uncovered source findings separately."],
+        ["action-plan", ["topActions", "blockers", "definitionOfDone"],
+          "Give at most 6 top actions, 4 blockers and 4 definition-of-done checks. Cite source IDs; do not repeat the ledger."],
+        ["programme", ["quickWins", "conflicts", "implementationProgramme"],
+          "At most 3 quick wins, 3 conflicts and 2 short implementation rows per time window."],
+        ["journeys", ["funnelMap", "keywordOpportunities"], "At most 5 rows per list, prioritised."],
+        ["measurement", ["measurementPlan", "gapMatrix"], "At most 6 rows per list, prioritised."],
       ], parse: parseJsonResponse,
       options: {
       section: "website-audit-expert-council",
@@ -961,9 +978,9 @@ export async function runWebsiteAuditCouncil(stageReports, {
       timeoutMs: Number(process.env.WEBSITE_AUDIT_COUNCIL_TIMEOUT_MS || 300000),
       maxRetries: Number(process.env.WEBSITE_AUDIT_COUNCIL_MAX_RETRIES || 0),
       },
-      system: SYSTEM_PROMPT + "\nDo not duplicate unifiedFindings: they are assembled locally from masterIssueLedger with the same finding IDs.",
+      system: websiteCouncilSectionPrompt,
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
-        `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\n` +
+        `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
     });
     if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord)) {
@@ -977,7 +994,8 @@ export async function runWebsiteAuditCouncil(stageReports, {
     }
     return retainAuditSourceFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
   } catch (err) {
-    return retainAuditSourceFindings(deterministicFallback(stageReports, err?.message || String(err)), stageReports);
+    return retainAuditSourceFindings(deterministicFallback(stageReports,
+      [err?.auditSection && `Council section: ${err.auditSection}.`, err?.message || String(err)].filter(Boolean).join(" ")), stageReports);
   }
 }
 
@@ -1006,6 +1024,13 @@ function scorecardHtml(scorecard = {}) {
     return [`<strong>${esc(label)}</strong>`, row.score === null || row.score === undefined ? "Not scored" : `${esc(row.score)}/10`, esc(row.status || ""), esc(row.basis || "")];
   });
   return table(["Area", "Score", "Status", "Evidence basis"], rows);
+}
+
+function renderMeasuredEvidence(evidence) {
+  return `<h4>Measured evidence coverage</h4><p>${esc(evidence.period?.month || "No verified reporting period")}. ${esc(evidence.provenance)}.</p>${
+    table(["Source", "Status", "Observed metrics"], Object.entries(evidence.sources).map(([name, row]) => [
+      esc(name), esc(row.status), esc(Object.entries(row.metrics || {}).map(([key, value]) => `${key}: ${value}`).join("; ") || "Unobserved"),
+    ]))}<p>Generative citations were not measured. Technical diagnostics describe citation readiness only.</p>`;
 }
 
 function actionRows(actions = []) {
@@ -1116,7 +1141,8 @@ coverage td,.coverage th{font-size:6.7pt;padding:1.3mm}.status{font-weight:700}.
     council.topActions))}<h3>Quick Wins</h3>${listHtml(council.quickWins, (item)=>typeof item === "string" ? item : item.exactChange || item.action ||
        item.title)}<h3>Release / Evidence Blockers</h3>${listHtml(council.blockers, (item)=>typeof item === "string" ? item : item.title || item.blocker || item.description)}</section>
   <section class="pagebreak"><h2>4. Source Audit Evidence Summary</h2><h3>Digital Growth & Monetisation</h3><p><strong>Status:</strong> ${esc(
-    sourceEvidence.digitalGrowth.status)}</p><p>${esc(sourceEvidence.digitalGrowth.overallVerdict || "")}</p>${table(["ID","Severity","Confidence","Finding","Location",
+    sourceEvidence.digitalGrowth.status)}</p><p>${esc(sourceEvidence.digitalGrowth.overallVerdict || "")}</p>${renderMeasuredEvidence(sourceEvidence.digitalGrowth.measuredEvidence)}${
+    table(["ID","Severity","Confidence","Finding","Location",
       "Exact change","Effort","Owner"], findingRows(sourceEvidence.digitalGrowth.findings.slice(0,30)))}<h3>Website SEO / AEO / GEO</h3><p><strong>Status:</strong> ${esc(
         sourceEvidence.seoAeoGeo.status)}</p>${table(["ID","Severity","Confidence","Finding","Affected","Exact remediation","Effort","Owner"], findingRows(
           sourceEvidence.seoAeoGeo.rankedIssueLedger.slice(0,40)))}<h3>Rendered Mobile UX Hard-Gate</h3><p><strong>Status:</strong> ${esc(

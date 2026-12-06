@@ -356,6 +356,7 @@ export async function startWebsiteAuditPipeline(body = {}) {
   // cannot possibly succeed. RAMS availability is handled by MAST wake-up, but
   // the URL and shared bearer secret must already be configured in AIMS.
   assertRamsWebsiteDispatchConfigured();
+  if (body.auditMonth && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(body.auditMonth)) throw new Error("Invalid website audit month");
   const forceNewRun = body.forceNewRun === true
     || ["1", "true", "yes", "on"].includes(String(body.forceNewRun || body.force || "").trim().toLowerCase());
   const explicitSessionId = body.sessionId
@@ -390,9 +391,12 @@ export async function startWebsiteAuditPipeline(body = {}) {
 
   const websiteUrl = String(body.websiteUrl || DEFAULT_WEBSITE_URL).trim().replace(/\/+$/, "");
   const tempPrefix = websitePipelineTempPrefix(sessionId);
-  const finalReportKeys = websitePipelineFinalKeys(sessionId);
+  const finalReportKeys = body.auditMonth
+    ? websitePipelineFinalKeys(sessionId, new Date(`${body.auditMonth}-15T12:00:00Z`))
+    : websitePipelineFinalKeys(sessionId);
   queueJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, {
     auditType: WEBSITE_PIPELINE_AUDIT_TYPE,
+    auditMonth: body.auditMonth || undefined,
     websiteUrl,
     requestedBy: body.requestedBy || "MAST",
     notes: body.notes || "",
@@ -407,6 +411,7 @@ export async function startWebsiteAuditPipeline(body = {}) {
   });
   startJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, {
     auditType: WEBSITE_PIPELINE_AUDIT_TYPE,
+    auditMonth: body.auditMonth || undefined,
     websiteUrl,
     requestedBy: body.requestedBy || "MAST",
     notes: body.notes || "",
@@ -419,7 +424,13 @@ export async function startWebsiteAuditPipeline(body = {}) {
     websiteAuditPolicy: compactWebsiteAuditPolicy(),
     stages: {},
   });
-  await flushJobStoreWrites({ throwOnError: false });
+  try {
+    await flushJobStoreWrites({ throwOnError: true });
+  } catch (error) {
+    failJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, error, { phase: "admission-failed", currentStage: null });
+    await flushJobStoreWrites({ throwOnError: false });
+    throw error;
+  }
 
   const first = WEBSITE_PIPELINE_STAGES[0];
   const result = await dispatchStage(sessionId, first, await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, sessionId));
@@ -1238,7 +1249,7 @@ export async function getWebsiteAuditPipelineJobFresh(sessionId) {
   const stageStatuses = WEBSITE_PIPELINE_STAGES.map((stage) => String(job.stages?.[stage.key]?.status || "").toLowerCase());
   const stagesTerminal = stageStatuses.every((status) => ["completed", "failed"].includes(status));
 
-  if (stale && stagesTerminal) {
+  if (stale && stagesTerminal && !job.auditMonth) {
     const recovered = await scheduleFinalisation(sessionId, { reason: "stale-finalisation-recovery" });
     return recovered.job;
   }

@@ -3,9 +3,10 @@ import { buildContentMasterHtml, loadContentMasterSources, renderContentMasterPd
 import { runOnBrandAudit } from "./onBrandAudit.js";
 import { runZernioSocialPerformanceReport } from "./zernioSocialPerformance.js";
 import { runNewsletterAudit } from "./newsletterAudit.js";
-import { collectMonthlyGrowthEvidence, renderMonthlyGrowthAppendix } from "../../services/podcast-growth/monthlyEvidence.js";
+import { collectMonthlyGrowthEvidence, normaliseMonthlyGrowthEvidence, renderMonthlyGrowthAppendix } from "../../services/podcast-growth/monthlyEvidence.js";
 import { dispatchContentAuditToRams } from "./ramsContentDispatch.js";
 import { info } from "../../logger.js";
+import { buildMonthlyMediaEvidence } from "./contentMasterMediaEvidence.js";
 import { collectVisualQualityEvidence, renderVisualQualityAppendix } from "../../services/blotato/utils/visualQualityEvidence.js";
 
 const AUDIT_TYPE = "content-master";
@@ -74,9 +75,10 @@ function assertFreshSources(sources, refreshed) {
   return expectedSessions;
 }
 
-export async function runContentMasterAudit({ sessionId = `content-master-${Date.now()}` } = {}) {
+export async function runContentMasterAudit({ sessionId = `content-master-${Date.now()}`, auditMonth } = {}) {
   if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("Content master sessionId must be a safe single path segment");
-  const reportPrefix = `audits/${AUDIT_TYPE}/${new Date().toISOString().slice(0, 7)}/${sessionId}`;
+  if (auditMonth && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(auditMonth)) throw new Error("Invalid content audit month");
+  const reportPrefix = `audits/${AUDIT_TYPE}/${auditMonth || new Date().toISOString().slice(0, 7)}/${sessionId}`;
   const generatedAt = new Date().toISOString();
 
   // A monthly master review is a transaction, not a reader of arbitrary
@@ -86,12 +88,15 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
   const sources = await loadContentMasterSources();
   const sourceSessions = assertFreshSources(sources, refreshed);
 
-  const council = await runContentMasterCouncil(sources);
-  // Supplemental read-only evidence: never participates in the hard source-freshness
-  // or editorial-quality gate and never initiates provider or KDP write operations.
-  const podcastGrowth = await collectMonthlyGrowthEvidence();
+  // Collect actual read-only media QA before synthesis; source outages do not
+  // break the required audit inputs and never trigger new provider or KDP work.
+  const [podcastGrowth, visualQuality] = await Promise.all([
+    collectMonthlyGrowthEvidence().catch(() => normaliseMonthlyGrowthEvidence()),
+    collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
+  ]);
+  const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality });
+  const council = await runContentMasterCouncil(sources, null, mediaEvidence);
   const sourceHtml = buildContentMasterHtml({ sessionId, generatedAt, council });
-  const visualQuality = await collectVisualQualityEvidence();
   const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality);
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
@@ -126,6 +131,7 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     council,
     podcastGrowth,
     visualQuality,
+    mediaEvidence,
     reportSet: {
       pdf: { key: pdf.key, url: pdf.url },
       html: { key: htmlReport.key, url: htmlReport.url },

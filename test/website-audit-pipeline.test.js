@@ -92,7 +92,7 @@ test("unified website audit carries delegated-scope policy, target assessment an
   assert.match(pipeline, /targetAssessment/);
   assert.match(orchestrator, /websiteAuditDefaultExclusions/);
   assert.match(council, /securityPlatformHygiene/);
-  assert.match(council, /Not Scored - Field Evidence Not Supplied/);
+  assert.match(council, /applyWebsiteMeasurementLimits\(scorecard, input.digitalGrowth.measuredEvidence\)/);
   assert.match(council, /Not Scored - Accessibility Evidence Not Supplied/);
   assert.match(council, /Not Scored - Visual Evidence Not Supplied/);
   assert.match(council, /Not Scored - Security Evidence Not Supplied/);
