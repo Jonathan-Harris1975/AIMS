@@ -114,8 +114,8 @@ test("weekly route dry run recovers once and drafts three distinct sourced parts
     assert.equal(new Set(body.posts.map(({ post }) => post.content)).size, 3);
     assert.equal(searches.length, 2);
     assert.notEqual(searches[0].query, searches[1].query);
-    assert.ok(searches[1].include_domains.includes("gov.uk"));
-    assert.ok(searches[1].include_domains.includes("oecd.org"));
+    assert.ok(searches[1].include_domains.some((domain) => domain === "gov.uk"));
+    assert.ok(searches[1].include_domains.some((domain) => domain === "oecd.org"));
     assert.equal(searches[1].include_domains_mode, "restrict");
     assert.equal(searches[1].chunks_per_source, 3);
     assert.equal(searches[1].search_depth, "basic");
@@ -226,7 +226,7 @@ test("weekly route still holds when the fallback does not have two independent p
   }, async ({ post, searches, prompts }) => {
     const { body } = await post();
     assert.equal(searches.length, 3);
-    assert.ok(!searches[2].include_domains.includes("gov.uk"));
+    assert.ok(!searches[2].include_domains.some((domain) => domain === "gov.uk"));
     assert.equal(prompts.length, 1);
     assert.equal(body.reason, "insufficient-source-evidence");
     assert.equal(body.scheduledCount, 0);
@@ -240,7 +240,7 @@ test("one bounded corroboration search can recover a single-publisher fallback",
     apiKey: "fixture",
     search: async ({ includeDomains }) => {
       calls.push(includeDomains);
-      const urls = includeDomains.includes("gov.uk")
+      const urls = includeDomains.some((domain) => domain === "gov.uk")
         ? ["https://www.gov.uk/first", "https://different.gov.uk/second"]
         : ["https://oecd.org/corroboration"];
       return urls.map((url) => ({ url, title: url, snippet: "Direct passage from source" }));
