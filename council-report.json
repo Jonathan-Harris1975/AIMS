@@ -1,0 +1,138 @@
+{
+  "repository": "Jonathan-Harris1975/AIMS",
+  "exact_evaluated_sha": "c1f7b42336204e4048328fb140466d961676ff91",
+  "default_branch": "main",
+  "kind": "repository-council",
+  "source_council_run_id": 47722341006,
+  "source_council_run_attempt": 1,
+  "disposition": "HUMAN_HOLD",
+  "assessment_timestamp_utc": "2026-12-07T00:30:00Z",
+  "target_identity": {
+    "repository": "Jonathan-Harris1975/AIMS",
+    "default_branch": "main",
+    "evaluated_sha": "c1f7b42336204e4048328fb140466d961676ff91",
+    "commit_subject": "Recover missed website and Content Master audits without duplicate work (#598)",
+    "repository_identity_verified": true,
+    "target_sha_matches_head": true
+  },
+  "ci_evidence": {
+    "ai_ci_workflow_run_verified": false,
+    "ci_gate_verified": false,
+    "codeql_verified": false,
+    "security_gate_verified": false,
+    "item6_hardening_verified": false,
+    "local_lint_passed": true,
+    "local_build_passed": true,
+    "local_tests": {
+      "total": 1749,
+      "passed": 1747,
+      "failed": 2,
+      "failure_reason": "python3 unavailable in sandbox; test/secret-scan-javascript.test.js spawns python3 to run scripts/secret_scan.py",
+      "failures": [
+        "secret scanner rejects literal JavaScript environment credentials",
+        "secret scanner permits computed synthetic JavaScript test credentials"
+      ]
+    },
+    "repository_hygiene_run": false,
+    "secret_scan_run": false,
+    "blocker": "GitHub API access unavailable; cannot query workflow runs for head_sha c1f7b42336204e4048328fb140466d961676ff91"
+  },
+  "security_evidence": {
+    "codeql": {
+      "workflow": ".github/workflows/codeql.yml",
+      "languages": ["actions", "javascript-typescript"],
+      "run_verified": false,
+      "open_alerts": "undetermined"
+    },
+    "trivy_gitleaks_actionlint": {
+      "workflow": ".github/workflows/security.yml",
+      "gitleaks_version": "v8.28.0",
+      "actionlint_version": "v1.7.7",
+      "trivy_version": "v0.36.0",
+      "run_verified": false,
+      "findings": "undetermined"
+    },
+    "gitleaksignore": {
+      "entries": 54,
+      "all_exact_fingerprints": true,
+      "no_broad_exclusions": true
+    },
+    "socket_yml": {
+      "version": 2,
+      "trigger_paths": ["package.json", "package-lock.json", "renovate.json", ".github/dependabot.yml"],
+      "github_app_enabled": true,
+      "dependency_overview_enabled": true,
+      "issue_rules_unresolved_require": true
+    },
+    "blocker": "GitHub API access unavailable; cannot verify CodeQL alerts, Gitleaks findings, Trivy results, or actionlint status for the target SHA"
+  },
+  "dependency_automation": {
+    "renovate_json": true,
+    "dependabot_yml": true,
+    "package_lock_json": true,
+    "engines": { "node": "24.23.0", "npm": "12.2.3" },
+    "autofix_ci": {
+      "workflow": ".github/workflows/autofix.yml",
+      "safe_fixer_configured": false,
+      "behavior": "No repository-declared safe fixer is configured; leaving source unchanged."
+    },
+    "blocker": "GitHub API access unavailable; cannot verify Dependabot/Renovate PR state or dependency update activity"
+  },
+  "repair_ledger": {
+    "autonomy_directory_exists": false,
+    "autonomy_repair_requests_directory_exists": false,
+    "stale_repair_carrier": false,
+    "duplicate_repair_pr": false,
+    "obsolete_autonomy_human_hold": false,
+    "repair_pr_created": false,
+    "code_altered": false,
+    "merge_performed": false,
+    "deploy_performed": false,
+    "assessment_kind": "repository-council"
+  },
+  "merge_evidence": {
+    "native_auto_merge_authority": true,
+    "rulesets_active": "undetermined",
+    "required_checks": "undetermined",
+    "approvals": "undetermined",
+    "blocker": "GitHub API access unavailable; cannot verify branch protection rules or ruleset evaluation"
+  },
+  "deployment_readiness_evidence": {
+    "koyeb_deployment_watch_workflow": ".github/workflows/koyeb-deployment-watch.yml",
+    "koyeb_token_configured": "undetermined",
+    "koyeb_service_configured": "undetermined",
+    "production_deployment_verified": false,
+    "deployment_attestation": "none",
+    "blocker": "GitHub API access and KOYEB_TOKEN/KOYEB_SERVICE unavailable; cannot verify Koyeb production deployment for target SHA"
+  },
+  "dast_state": {
+    "workflow": ".github/workflows/dast.yml",
+    "dast_enabled": "undetermined",
+    "dast_target_url": "undetermined",
+    "dast_scan_performed": false,
+    "dast_report": "DAST_DISABLED or undetermined — DAST_ENABLED variable could not be read from this sandbox; neither a pass nor DAST_DISABLED can be confirmed"
+  },
+  "remaining_risks": [
+    "CI evidence unverified — AIMS CI, CodeQL, Security and repository quality, and Item 6 hardening run status for the exact SHA could not be confirmed",
+    "Security gate unverified — Trivy, Gitleaks, actionlint, and CodeQL results for the target SHA could not be confirmed",
+    "DAST state undetermined — DAST_ENABLED variable could not be read; neither a pass nor DAST_DISABLED can be confirmed",
+    "Koyeb deployment unverified — Production deployment watch status for the target SHA could not be confirmed",
+    "Rulesets and approvals unverified — Repository ruleset evaluation, required checks, and approval state could not be confirmed",
+    "python3 unavailable in sandbox — scripts/secret_scan.py, scripts/check_repository_hygiene.py, and Python unittest suites could not be executed locally",
+    "Actions dispatch permission unavailable — council-result-r2.yml workflow could not be triggered"
+  ],
+  "disposition_reason": "HUMAN_HOLD — This Council assessment could not be completed from the available execution environment. GitHub API access is required to verify CI, CodeQL, security gate, DAST state, Koyeb deployment, rulesets, required checks, and approvals for the exact target SHA. The council-result-r2.yml workflow cannot be dispatched from this sandbox (no Actions dispatch permission, no GH_TOKEN, no R2 credentials). No repair PR was created, no code was altered, and no merge or deploy was performed.",
+  "report_return_contract": {
+    "workflow": ".github/workflows/council-result-r2.yml",
+    "trigger": "workflow_dispatch",
+    "required_inputs": {
+      "target_sha": "c1f7b42336204e4048328fb140466d961676ff91",
+      "source_council_run_id": "47722341006",
+      "source_council_run_attempt": "1",
+      "disposition": "HUMAN_HOLD",
+      "report_md_b64": "<base64 of council-report.md>",
+      "report_json_b64": "<base64 of council-report.json>"
+    },
+    "dispatch_blocker": "GitHub Actions dispatch permission and credentials unavailable from this sandbox; GH_TOKEN and R2 credentials not configured"
+  }
+}
