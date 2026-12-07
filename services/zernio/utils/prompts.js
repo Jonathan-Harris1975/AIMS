@@ -415,7 +415,9 @@ function renderMiniSeriesSources(items = []) {
   ].join("\n")).join("\n\n");
 }
 
-export function buildMiniSeriesResearchPrompt({ weekStartDate, sourceItems = [], topicSeed = "", topicRequired = false, editorialContext = "", useWebSearch = false } = {}) {
+export function buildMiniSeriesResearchPrompt({
+  weekStartDate, sourceItems = [], topicSeed = "", topicRequired = false, editorialContext = "", useWebSearch = false, primarySourceFallback = false,
+} = {}) {
   return {
     system: `${buildZernioPersona()}
 
@@ -437,6 +439,11 @@ ${useWebSearch ? [
   "Evaluate the public search topic, not an unrelated headline.",
   "Prefer original documentation, research or public bodies, and corroborate with independently authored material.",
   "Search excerpts are leads, not proof by themselves. Syndicated copies are not corroboration.",
+].join(" ") : ""}
+${primarySourceFallback ? [
+  "For this evergreen fallback, evaluate the usefulness of the practical decision rather than requiring a recent headline.",
+  "Cite independently published original studies or guidance when the supplied passages directly support the planned angles.",
+  "A recognised domain by itself is not proof. Keep numerical claims within the study scope and distinguish guidance from measured outcomes.",
 ].join(" ") : ""}
 ${topicRequired ? "A verified audience brief requested the supplied topic. Assess only that topic. Return skip if the evidence cannot support it; never substitute a different \
 topic." : "The topic seed is optional when supplied without a verified audience brief."}

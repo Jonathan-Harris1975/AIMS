@@ -17,12 +17,13 @@ export function searchQueries(book) {
   };
 }
 
-export async function tavilySearch({ query, country, freshness, apiKey, fetchImpl = fetch }) {
+export async function tavilySearch({ query, country, freshness, apiKey, includeDomains = [], fetchImpl = fetch }) {
   if (!apiKey || !query || !["US", "GB"].includes(country)) throw new Error("Search configuration incomplete");
   const body = { query, search_depth: "basic", max_results: 10, auto_parameters: false,
     include_answer: false, include_raw_content: false, include_published_date: true,
     country: country === "GB" ? "united kingdom" : "united states",
-    ...(freshness ? { time_range: "month" } : {}) };
+    ...(freshness ? { time_range: "month" } : {}),
+    ...(includeDomains.length ? { include_domains: includeDomains, include_domains_mode: "restrict", chunks_per_source: 3 } : {}) };
   const response = await fetchImpl(ENDPOINT, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15000),
     headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify(body) });
@@ -38,7 +39,10 @@ export async function tavilySearch({ query, country, freshness, apiKey, fetchImp
     let link;
     try { link = new URL(item.url); } catch { return []; }
     if (link.protocol !== "https:" || link.username || link.password || link.port) return [];
-    return [{ title: safeText(item.title), url: link.href, snippet: safeText(item.content, 1000), published: safeText(item.published_date, 50) || null, fetched: safeText(item.fetched, 50) || null }];
+    return [{
+      title: safeText(item.title), url: link.href, snippet: safeText(item.content, includeDomains.length ? 1600 : 1000),
+      published: safeText(item.published_date, 50) || null, fetched: safeText(item.fetched, 50) || null,
+    }];
   });
 }
 
