@@ -8,7 +8,7 @@ import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesR
 
 const week = "2026-12-07";
 const topic = "Workplace AI output evaluation";
-const urls = ["https://standards.example.org/evaluation", "https://research.example.edu/workplace"];
+const urls = ["https://www.gov.uk/government/publications/ai-playbook-for-the-uk-government", "https://oecd.org/ai/evaluation-fixture"];
 const angles = [
   ["Benchmark design", "Benchmark design samples representative documents before launch. Compare examples of expected answers against actual responses. " +
     "Record common mistakes and keep the benchmark stable while comparing versions."],
@@ -71,7 +71,7 @@ async function withRoute(t, options, run) {
     if (hostname === "api.tavily.com") {
       searches.push(body);
       return options.searchFails ? new Response("", { status: 503 })
-        : Response.json({ results: (options.evidence ?? evidence) });
+        : Response.json({ results: (options.searchResults?.(body, searches.length) ?? options.evidence ?? evidence) });
     }
     assert.equal(hostname, "openrouter.example", "must not call Zernio, artwork or other providers");
     const [system, user] = body.messages.map((message) => message.content);
@@ -114,6 +114,11 @@ test("weekly route dry run recovers once and drafts three distinct sourced parts
     assert.equal(new Set(body.posts.map(({ post }) => post.content)).size, 3);
     assert.equal(searches.length, 2);
     assert.notEqual(searches[0].query, searches[1].query);
+    assert.ok(searches[1].include_domains.includes("gov.uk"));
+    assert.ok(searches[1].include_domains.includes("oecd.org"));
+    assert.equal(searches[1].include_domains_mode, "restrict");
+    assert.equal(searches[1].chunks_per_source, 3);
+    assert.equal(searches[1].search_depth, "basic");
     assert.equal(prompts.filter(({ system }) => system.includes("writing one post")).length, 3);
   });
 });
@@ -184,4 +189,65 @@ test("additional country-code registry categories do not confuse sibling subdoma
     { link: "https://a.example.or.jp/story" }, { link: "https://b.example.or.jp/story" },
     { link: "https://another.or.jp/story" },
   ]), 2);
+});
+
+test("fallback discards commercial and lookalike results, retaining independent original passages", async () => {
+  const fallback = miniSeriesResearchCandidates([], week).at(-1);
+  const result = await loadMiniSeriesWebEvidence(fallback, {
+    apiKey: "fixture",
+    rssItems: [{ title: "Untrusted RSS", summary: "Not web evidence", link: "https://www.gov.uk/another" }],
+    search: async ({ includeDomains, freshness, query }) => {
+      assert.deepEqual(includeDomains, fallback.publishers);
+      assert.equal(freshness, false);
+      assert.match(query, /baseline|evaluation|oversight|review|personal data/i);
+      return [
+        { url: "https://gov.uk.commercial.example/article", title: "Lookalike", snippet: "Promotional" },
+        { url: "https://commercial.example/article", title: "Sponsor", snippet: "Promotional" },
+        { url: "https://www.gov.uk/government/study", title: "Government study", snippet: "Source ".repeat(200) },
+        { url: "https://analysis.function.gov.uk/duplicate", title: "Government guidance", snippet: "Original guidance" },
+        { url: "https://oecd.org/original-study", title: "Independent study", snippet: "Original study methods" },
+      ];
+    },
+  });
+  assert.equal(result.status, "available");
+  assert.deepEqual(result.sourceItems.map(({ title }) => title), ["Government study", "Government guidance", "Independent study"]);
+  assert.ok(result.sourceItems[0].summary.length > 1000);
+  assert.equal(independentMiniSeriesPublishers(result.sourceItems), 2);
+});
+
+test("weekly route still holds when the fallback does not have two independent publishers", async (t) => {
+  await withRoute(t, {
+    rejectResearch: () => true,
+    searchResults: (_query, call) => call === 1 ? evidence : [
+      evidence[0],
+      { ...evidence[0], url: "https://analysis.function.gov.uk/another-page" },
+      { ...evidence[1], url: "https://vendor.example/blog" },
+    ],
+  }, async ({ post, searches, prompts }) => {
+    const { body } = await post();
+    assert.equal(searches.length, 3);
+    assert.ok(!searches[2].include_domains.includes("gov.uk"));
+    assert.equal(prompts.length, 1);
+    assert.equal(body.reason, "insufficient-source-evidence");
+    assert.equal(body.scheduledCount, 0);
+  });
+});
+
+test("one bounded corroboration search can recover a single-publisher fallback", async () => {
+  const fallback = miniSeriesResearchCandidates([], week).at(-1);
+  const calls = [];
+  const result = await loadMiniSeriesWebEvidence(fallback, {
+    apiKey: "fixture",
+    search: async ({ includeDomains }) => {
+      calls.push(includeDomains);
+      const urls = includeDomains.includes("gov.uk")
+        ? ["https://www.gov.uk/first", "https://different.gov.uk/second"]
+        : ["https://oecd.org/corroboration"];
+      return urls.map((url) => ({ url, title: url, snippet: "Direct passage from source" }));
+    },
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(result.corroboration, "found");
+  assert.equal(independentMiniSeriesPublishers(result.sourceItems), 2);
+  assert.equal(result.sourceItems[1].link, "https://oecd.org/corroboration");
 });

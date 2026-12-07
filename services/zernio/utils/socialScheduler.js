@@ -2392,6 +2392,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
     }) : { status: "not-requested", sourceItems: rssItems };
     const { sourceItems } = evidence;
     const attempt = { kind: candidate.kind, searchStatus: evidence.status, sourceCount: sourceItems.length };
+    if (evidence.corroboration && evidence.corroboration !== "not-needed") attempt.corroboration = evidence.corroboration;
     researchAttempts.push(attempt);
     if (evidence.status === "not-configured" || evidence.status === "failed") {
       return stopResearch(evidence.status === "failed" ? "mini-series-web-search-failed" : "mini-series-web-search-not-configured", "search-unavailable");
@@ -2408,6 +2409,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
       sessionId: `${sessionId}-RESEARCH-${researchAttempts.length}`,
       prompt: buildMiniSeriesResearchPrompt({
         weekStartDate, sourceItems, topicSeed: candidate.topic, topicRequired, editorialContext, useWebSearch,
+        primarySourceFallback: candidate.kind === "evergreen",
       }),
       label: "mini-series research panel",
       normalise: normaliseMiniSeriesResearch,

@@ -1,11 +1,28 @@
 import { isIP } from "node:net";
 import { tavilySearch } from "../../kdp/researchDiscovery.js";
 
+// Restrict fallback queries to independent public publishers with original guidance.
 const EVERGREEN_TOPICS = [
-  "how small teams evaluate AI output before using it at work",
-  "how small teams choose what data to share with workplace AI tools",
-  "how small teams check the real cost and value of AI tools",
-  "how small teams measure when human review improves AI workflows",
+  {
+    topic: "How small teams test AI answers before using them at work",
+    query: "generative AI evaluation testing representative examples accuracy human review NIST UK AI Playbook",
+    publishers: ["nist.gov", "gov.uk", "oecd.org"],
+  },
+  {
+    topic: "What small teams should check before sharing personal data with workplace AI",
+    query: "generative AI personal data minimisation access controls workplace ICO NIST UK AI Playbook",
+    publishers: ["ico.org.uk", "nist.gov", "gov.uk"],
+  },
+  {
+    topic: "How small teams measure whether an AI pilot is worth keeping",
+    query: "generative AI pilot evaluation baseline time savings quality costs UK government experiment OECD SME productivity",
+    publishers: ["gov.uk", "oecd.org", "nber.org"],
+  },
+  {
+    topic: "How small teams design human review for workplace AI",
+    query: "generative AI human oversight review escalation limitations workplace UK AI Playbook NIST AI risk management",
+    publishers: ["gov.uk", "nist.gov", "oecd.org"],
+  },
 ];
 
 function cleanText(value, limit) {
@@ -27,6 +44,7 @@ function safeEvidenceUrl(value) {
 }
 
 function publisherKey(url) {
+  if (url.hostname === "gov.uk" || url.hostname.endsWith(".gov.uk")) return "gov.uk";
   const labels = url.hostname.split(".");
   // Conservative common second-level registries; subdomains never count as
   // independent evidence. The research panel must also reject syndication.
@@ -47,11 +65,12 @@ export function miniSeriesResearchCandidates(rssItems, weekStartDate) {
   const firstTitle = rssItems.find((item) => safeEvidenceUrl(item.link))?.title;
   const week = Math.floor(Date.parse(weekStartDate) / (7 * 86400000));
   const rotation = Number.isFinite(week) && week >= 0 ? week % EVERGREEN_TOPICS.length : 0;
+  const evergreen = (index) => ({ kind: "evergreen", ...EVERGREEN_TOPICS[index] });
   return [
     firstTitle
       ? { kind: "topical", topic: cleanText(firstTitle, 180) }
-      : { kind: "evergreen", topic: EVERGREEN_TOPICS[(rotation + 1) % EVERGREEN_TOPICS.length] },
-    { kind: "evergreen", topic: EVERGREEN_TOPICS[rotation] },
+      : evergreen((rotation + 1) % EVERGREEN_TOPICS.length),
+    evergreen(rotation),
   ];
 }
 
@@ -61,34 +80,63 @@ export async function loadMiniSeriesWebEvidence(candidate, {
   rssItems = [],
 } = {}) {
   if (!apiKey) return { status: "not-configured", sourceItems: [] };
+  const publishers = candidate.kind === "evergreen" ? candidate.publishers || [] : [];
+  const query = candidate.query || `${candidate.topic} AI practical guidance primary sources evidence`;
+  const requestEvidence = (includeDomains) => search({
+    apiKey, country: "GB", query, freshness: candidate.kind === "topical",
+    ...(includeDomains.length ? { includeDomains } : {}),
+  });
   let results;
   try {
-    results = await search({
-      apiKey, country: "GB",
-      query: `${candidate.topic} AI practical guidance primary sources evidence`,
-      freshness: candidate.kind === "topical",
-    });
+    results = await requestEvidence(publishers);
   } catch {
     return { status: "failed", sourceItems: [] };
   }
   if (!Array.isArray(results)) return { status: "failed", sourceItems: [] };
   const isRecord = (row) => row !== null && typeof row === "object" && !Array.isArray(row);
+  const toItems = (rows) => rows.filter(isRecord).map((row) => ({
+    title: row.title, summary: row.snippet, link: row.url, pubDate: row.published, provenance: "web",
+  }));
   const seen = new Set();
   const sourceItems = [];
-  for (const item of [...results.filter(isRecord).map((row) => ({
-    title: row.title, summary: row.snippet, link: row.url, pubDate: row.published, provenance: "web",
-  })), ...(Array.isArray(rssItems) ? rssItems : []).filter(isRecord).map((row) => ({ ...row, provenance: "rss" }))]) {
-    const url = typeof item.link === "string" ? safeEvidenceUrl(item.link) : null;
-    const title = cleanText(item.title, 300);
-    const summary = cleanText(item.summary, 1000);
-    if (!url || !title || !summary || seen.has(url.href)) continue;
-    seen.add(url.href);
-    const parsedDate = typeof item.pubDate === "number" ? item.pubDate : typeof item.pubDate === "string" ? Date.parse(item.pubDate) : NaN;
-    sourceItems.push({
-      title, summary, link: url.href, provenance: item.provenance,
-      pubDate: Number.isFinite(parsedDate) && Math.abs(parsedDate) <= 8.64e15 ? parsedDate : null,
-    });
-    if (sourceItems.length >= 12) break;
+  const addItems = (items, allowed = publishers, maxItems = 12) => {
+    for (const item of items) {
+      if (sourceItems.length >= maxItems) break;
+      const url = typeof item.link === "string" ? safeEvidenceUrl(item.link) : null;
+      const title = cleanText(item.title, 300);
+      const summary = cleanText(item.summary, publishers.length ? 1600 : 1000);
+      if (!url || !title || !summary || seen.has(url.href)) continue;
+      if (allowed.length && (item.provenance !== "web" || !allowed.includes(publisherKey(url)))) continue;
+      seen.add(url.href);
+      const parsedDate = typeof item.pubDate === "number" ? item.pubDate : typeof item.pubDate === "string" ? Date.parse(item.pubDate) : NaN;
+      sourceItems.push({
+        title, summary, link: url.href, provenance: item.provenance,
+        pubDate: Number.isFinite(parsedDate) && Math.abs(parsedDate) <= 8.64e15 ? parsedDate : null,
+      });
+    }
+  };
+  addItems(toItems(results), publishers, publishers.length ? 8 : 12);
+  if (!publishers.length) {
+    addItems((Array.isArray(rssItems) ? rssItems : []).filter(isRecord).map((row) => ({ ...row, provenance: "rss" })));
   }
-  return { status: sourceItems.some((item) => item.provenance === "web") ? "available" : "no-results", sourceItems };
+  let corroboration = "not-needed";
+  if (publishers.length && independentMiniSeriesPublishers(sourceItems) === 1) {
+    const firstPublisher = publisherKey(safeEvidenceUrl(sourceItems[0].link));
+    const alternatives = publishers.filter((publisher) => publisher !== firstPublisher);
+    // One targeted search only when the first result set is dominated by one source.
+    try {
+      const next = await requestEvidence(alternatives);
+      if (!Array.isArray(next)) throw new Error("Invalid corroboration result");
+      const oldCount = sourceItems.length;
+      addItems(toItems(next), alternatives);
+      if (sourceItems.length > oldCount) {
+        // Surface a second publisher early without disturbing order within either set.
+        sourceItems.splice(1, 0, ...sourceItems.splice(oldCount, 1));
+      }
+      corroboration = sourceItems.length > oldCount ? "found" : "no-results";
+    } catch {
+      corroboration = "failed";
+    }
+  }
+  return { status: sourceItems.some((item) => item.provenance === "web") ? "available" : "no-results", sourceItems, corroboration };
 }
