@@ -1495,7 +1495,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async findEmailThread({ accountKey, mailbox, providerThreadKey, internetMessageId = "" }) {
     const result = await this.d1.query(
-      `WITH candidates AS (
+      `SELECT * FROM (
          SELECT t.*, CASE
            WHEN ? <> '' AND t.internet_message_id = ? THEN 0
            WHEN ? <> '' AND EXISTS (SELECT 1 FROM comms_hub_messages m
@@ -1506,8 +1506,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
            ELSE 4 END AS match_rank
            FROM comms_hub_email_threads t
           WHERE t.account_key = ? AND t.mailbox = ?
-       )
-       SELECT * FROM candidates WHERE match_rank < 4
+       ) AS candidates WHERE match_rank < 4
         ORDER BY match_rank, updated_at DESC, id ASC LIMIT 1`,
       [internetMessageId, internetMessageId, internetMessageId, internetMessageId, providerThreadKey,
         providerThreadKey, providerThreadKey, accountKey, mailbox]

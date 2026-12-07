@@ -8,13 +8,18 @@ import { CommsHubRepository } from "../services/comms-hub/repositories/commsRepo
 import { CommsHubEmailService } from "../services/comms-hub/emailService.js";
 import { CommsHubDelayedActionWorker } from "../services/comms-hub/workers/delayedActionWorker.js";
 
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
+
 function setup() {
   const db = new DatabaseSync(":memory:");
   for (const migration of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${migration}.sql`, import.meta.url), "utf8"));
   }
   const d1 = {
-    query(sql, params = []) { return { success: true, results: db.prepare(sql).all(...params) }; },
+    query(sql, params = []) {
+      const statement = validateStatement({ sql, params });
+      return { success: true, results: db.prepare(statement.sql).all(...statement.params) };
+    },
     batch(items) { return items.map(({ sql, params = [] }) => this.query(sql, params)); },
   };
   const sent = [];
