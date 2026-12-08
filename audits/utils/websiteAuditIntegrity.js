@@ -7,6 +7,7 @@ const subject = row => typeof row === "string" ? row : [
   row?.title, row?.objective, row?.issue, row?.rootCause, row?.action, row?.exactChange,
   row?.exactRemediation, row?.metric, row?.area, row?.description, row?.blocker,
   row?.journey, row?.currentFriction, row?.evidenceObserved, row?.defectDescription,
+  row?.whyItMatters, row?.affectedPagesTemplatesFilesOrRoutes, ...array(row?.evidence),
   ...array(row?.objectives),
 ].map(text).join(" ");
 
@@ -66,10 +67,17 @@ export function reconcileWebsiteScores(scorecard, input) {
 // Narrow, evidence-safe rejection of known misleading recommendation patterns.
 // Preserve uncertain defects as verification tasks, never executable code fixes.
 export function reviewWebsiteFinding(row) {
+  if (row && typeof row === "object" && row.objective === "Ebook Sales Maximisation" && /\b(?:cta|website journey|internal link|navigation|discovery)\b/i.test([row.title, row.exactChange, row.exactRemediation].join(" "))) {
+    row = { ...row, objective: "Website ebook discovery and CTA continuity" };
+  }
   if (websiteOutOfScope(row)) return null;
   const s = subject(row);
   if (/\bnoindex\b/i.test(s) && /(?:\/thanks\b|thank[- ]you|confirmation page)/i.test(s) &&
       /(?:remove|indexable|indexing|indexability)/i.test(s)) return null;
+  if (/\bconversion\b/i.test(s) && /\b2\s*\/\s*20\b/.test(s)) {
+    if (typeof row === "string") return "Verify conversion-support evidence using its actual five-point route rubric; it does not measure conversion outcomes.";
+    return { ...row, title: "Conversion support denominator requires verification", classification: "manual_review", fixClass: "", affectedPaths: [], severity: "Medium", confidence: "Needs Verification", exactChange: "Verify the five-point conversion-support rubric against actual website routes.", exactRemediation: "Verify the five-point conversion-support rubric against actual website routes.", verificationMethod: "Compare original route scores and observed CTA/link evidence; do not infer conversion outcomes." };
+  }
   if (/(?:analytics|search console)/i.test(s) && /(?:missing|not supplied|not provided|absent|unavailable)/i.test(s) &&
       /(?:export|measurement|data|tracking)/i.test(s)) {
     if (typeof row === "string") return "Verify existing consent-aware analytics or Search Console evidence; missing exports do not establish a configuration defect.";
