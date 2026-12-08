@@ -87,11 +87,12 @@ function mockFetch({
   };
 }
 
-test("issue 170 acceptance policy enumerates the ten original checkboxes plus the seasonal and weekly sitemap contracts", () => {
+test("issue 170 acceptance policy enumerates nine non-KDP checkboxes plus the seasonal and weekly sitemap contracts", () => {
   assert.equal(acceptance.issueNumber, 170);
-  assert.equal(acceptance.rules.length, 12);
-  assert.equal(new Set(acceptance.rules.map((row) => row.id)).size, 12);
-  assert.equal(acceptance.rules.filter((row) => row.issueAnchor).length, 10);
+  assert.equal(acceptance.rules.length, 11);
+  assert.ok(!acceptance.rules.some(row => row.id === "W170-07"));
+  assert.equal(new Set(acceptance.rules.map((row) => row.id)).size, 11);
+  assert.equal(acceptance.rules.filter((row) => row.issueAnchor).length, 9);
   const parsed = extractIssue170Checklist("- [ ] First\n- [x] Second\n- [X] Third\nordinary text");
   assert.deepEqual(parsed.map((item) => item.checked), [false, true, true]);
 });
@@ -99,18 +100,18 @@ test("issue 170 acceptance policy enumerates the ten original checkboxes plus th
 test("the monthly audit never mistakes source-stage completion or a GitHub checkbox for website acceptance", async () => {
   const coverage = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch(), githubToken: "test-token" });
   assert.equal(coverage.liveIssueSynced, true);
-  assert.equal(coverage.checklistItemsOnIssue, 10);
-  assert.equal(coverage.requiredCount, 12);
+  assert.equal(coverage.checklistItemsOnIssue, 9);
+  assert.equal(coverage.requiredCount, 11);
   assert.equal(coverage.passed, 1);
   assert.equal(coverage.failed, 0);
-  assert.equal(coverage.notVerified, 11);
+  assert.equal(coverage.notVerified, 10);
   assert.equal(coverage.acceptanceComplete, false);
   assert.equal(coverage.rows.find((row) => row.id === "W170-12").status, "passed");
   const delegated = coverage.rows.find((row) => row.id === "W170-08");
   assert.deepEqual(delegated.evidenceSources.slice(0, 2), ["delegatedBlog", "delegatedTranscripts"]);
   assert.equal(delegated.status, "not_verified");
   const ledger = issue170CoverageLedger(coverage);
-  assert.equal(ledger.length, 11);
+  assert.equal(ledger.length, 10);
   assert.ok(ledger.every((row) => row.classification === "manual_review"));
   assert.ok(ledger.every((row) => row.affectedPaths.length === 0));
   assert.ok(ledger.every((row) => row.sourceFindingIds.length === 1));
@@ -120,7 +121,7 @@ test("live issue additions and changed requirements are not silently lost", asyn
   const added = await buildWebsiteIssue170Coverage({
     fetchImpl: mockFetch({ extraIssueLine: "Audit the new checkout widget when the provider changes." }),
   });
-  assert.equal(added.requiredCount, 13);
+  assert.equal(added.requiredCount, 12);
   assert.equal(added.rows.filter((row) => row.id.startsWith("W170-UNMAPPED-")).length, 1);
   assert.equal(added.acceptanceComplete, false);
 
