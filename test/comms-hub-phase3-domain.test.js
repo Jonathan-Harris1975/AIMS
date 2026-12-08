@@ -468,8 +468,8 @@ test("AI drafting accepts the exact sanitised evidence reference shown to the mo
     commsHubTriage: { intent: "podcast_contribution", confidence: 0.9, urgency: 0.2, commercialValue: 0.2, reputationalRisk: 0.1, customerImpact: 0.2, rationale: "Contribution" },
     commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: 0.9, severity: 0.1, rationale: "Safe", recommendedAction: "reply" },
     commsHubSummary: { summary: "Contribution received.", unresolvedActions: [], sourceMessageIds: [messageId], nextAction: "Review", followUpNeeded: false },
-    commsHubDraftSocial: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [promptReference] },
-    commsHubDraftComplex: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [promptReference] },
+    commsHubDraftSocial: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [indexedReference] },
+    commsHubDraftComplex: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [indexedReference] },
   };
   const context = {
     config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: 0.2, aiApprovalPriorityScore: 60 },
