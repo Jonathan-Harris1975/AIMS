@@ -72,6 +72,22 @@ function firstAnswer(answers, predicate) {
   return answers.find((answer) => predicate(answer) && displayValue(answer.value));
 }
 
+// Authenticated Jotform submissions sometimes omit field type metadata.
+ // Only restore the known form-specific identity fields, never infer from arbitrary message text.
+function restoreVerifiedIdentityType(answer, formId) {
+  if (answer.type) return answer;
+  const fields = {
+    "260281179574362": { "3": ["e-mail", "control_email"], "6": ["name", "control_fullname"] },
+    "262063136008044": { "3": ["full name", "control_fullname"], "4": ["email address", "control_email"] },
+    "262097861889073": { "3": ["full name", "control_fullname"], "4": ["email address", "control_email"] },
+  };
+  const expected = fields[formId]?.[answer.questionId];
+  if (!expected || String(answer.label || "").trim().toLowerCase() !== expected[0]) return answer;
+  const value = displayValue(answer.value);
+  if (expected[1] === "control_email" && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)) return answer;
+  return { ...answer, type: expected[1] };
+}
+
 export function extractJotformContact(answers) {
   const emailAnswer = firstAnswer(answers, (answer) => answer.type === "control_email");
   const phoneAnswer = firstAnswer(answers, (answer) => answer.type === "control_phone");
@@ -144,7 +160,7 @@ function submittedAt(submission, fallback, sourceTimeZone = "UTC") {
 export function buildJotformIntake({ formId, submissionId, route, submission, correlationId, now = new Date(), sourceTimeZone = "UTC" }) {
   const processedAt = now.toISOString();
   const receivedAt = submittedAt(submission, processedAt, sourceTimeZone);
-  const answers = normaliseJotformAnswers(submission);
+  const answers = normaliseJotformAnswers(submission).map(answer => restoreVerifiedIdentityType(answer, formId));
   const contact = extractJotformContact(answers);
   const attachments = extractJotformAttachments(answers);
   const message = extractJotformMessage(answers, route);
