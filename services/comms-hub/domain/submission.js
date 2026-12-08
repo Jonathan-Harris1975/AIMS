@@ -72,10 +72,10 @@ function firstAnswer(answers, predicate) {
   return answers.find((answer) => predicate(answer) && displayValue(answer.value));
 }
 
-// Authenticated Jotform submissions sometimes omit field type metadata.
+// Authenticated Jotform submissions sometimes use textboxes for identity fields.
 // Only restore the known form-specific identity fields, never infer from arbitrary message text.
 function restoreVerifiedIdentityType(answer, formId) {
-  if (answer.type) return answer;
+  if (answer.type && answer.type !== 'control_textbox') return answer;
   const fields = {
     "260281179574362": { "3": ["e-mail", "control_email"], "6": ["name", "control_fullname"] },
     "262063136008044": { "3": ["full name", "control_fullname"], "4": ["email address", "control_email"] },
