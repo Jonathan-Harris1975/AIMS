@@ -98,3 +98,24 @@ test("assessment mode still prepares evidence without queueing or dispatching", 
   assert.equal(result.queued, 0);
   assert.equal(recorded.reports[0].status, "assessment_qa_passed");
 });
+
+test("Book Feature retains complete extraction evidence and bounds entity analysis", async () => {
+  const { recorded, options } = fixture({ mode: "assessment" });
+  const candidates = Array.from({ length: 121 }, (_, index) => ({ name: `Candidate ${index}` }));
+  options.analyse = async () => ({ candidates, sourcePages: [], sha256: "fixture" });
+  options.analyseEntities = async (shortlist) => {
+    assert.deepEqual(shortlist, candidates.slice(0, 120));
+    return { entities: [] };
+  };
+  options.repository.recordCandidateEvidence = async (_id, _sha, extracted) => {
+    assert.deepEqual(extracted, candidates);
+    return { recorded: extracted.length };
+  };
+
+  const result = await runBookFeatureAssessment(options);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.candidateSelection, { extracted: 121, selected: 120, deferred: 1 });
+  assert.deepEqual(recorded.reports[0].candidateSelection, result.candidateSelection);
+  assert.deepEqual(recorded.reports[0].candidates, candidates);
+  assert.equal(recorded.queue.length, 0);
+});
