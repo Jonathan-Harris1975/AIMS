@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { CommsHubFollowUpWorker } from "../services/comms-hub/workers/followUpWorker.js";
+import { buildConversationalIntelligence } from "../services/comms-hub/conversationalIntelligenceService.js";
 import { kickInboundConversationAutomation, runInboundConversationAutomation } from "../services/comms-hub/inboundAutomationService.js";
 
 test("inbound automation analyses and sends only an eligible no-approval draft", async () => {
@@ -129,4 +131,50 @@ test("explicit no-reply instruction stops automation before analysis and provide
   const result = await runInboundConversationAutomation({ context, conversationId: "cnv-no-reply" });
   assert.equal(result.reason, "inbound_no_reply_requested");
   assert.equal(result.skipped, true);
+});
+
+test("scheduled follow-up yields to the latest inbound question and uses exact turn delivery", async () => {
+  const calls = [];
+  const conversation = { id: "cnv-follow", channel: "email", messages: [
+    { id: "old-answer", direction: "outbound", body_text: "Here is the book." },
+    { id: "new-question", direction: "inbound", body_text: "Is this book suitable for HR?" },
+  ] };
+  const context = {
+    config: { aiEnabled: true, autonomousRepliesEnabled: true, followUpBatchSize: 1, followUpLeaseMs: 60000, followUpMaxAttempts: 3 },
+    repository: { async getConversation() { return conversation; } },
+    aiRepository: {
+      async cancelResolvedFollowUps() { return 0; },
+      async claimFollowUp() { return { id: "job-1", conversation_id: conversation.id, attempts: 1 }; },
+      async completeFollowUp(data) { calls.push(["complete", data]); },
+      async failFollowUp(data) { calls.push(["failed", data]); },
+    },
+    aiWorkflowService: { async analyseConversation(id, options) {
+      calls.push(["analyse", options.operation]); return { draft: { id: "draft-1", requiresApproval: false } };
+    } },
+    governanceService: { async attemptAutonomousReply(data) { calls.push(["send", data]); return { ok: true }; } },
+  };
+  const result = await new CommsHubFollowUpWorker({ context }).runOnce();
+  assert.equal(result.completed, 1);
+  assert.deepEqual(calls[0], ["analyse", "analyse"]);
+  assert.equal(calls[1][1].inboundMessageId, "new-question");
+  assert.equal(calls[2][1].metadata.deliveryStatus, "inbound_answered");
+});
+
+test("vague involvement enquiry gets a focused clarification rather than a promotional fallback", () => {
+  const result = buildConversationalIntelligence({ channel: "email", messages: [
+    { direction: "inbound", subject: "Enquiry", body_text: "Hello, I would like to know how I can get involved with your work. Could you help me work out the right next step?" },
+  ] });
+  assert.equal(result.clarificationRequired, true);
+  assert.equal(result.ambiguityKind, "vague_involvement");
+  assert.match(result.clarificationQuestion, /case study.*podcast/);
+});
+
+test("book suitability follow-up resolves the prior recommendation and strips quoted history from the current request", () => {
+  const result = buildConversationalIntelligence({ channel: "email", messages: [
+    { direction: "outbound", body_text: "AI Literacy for the Modern Workplace is suitable for HR." },
+    { direction: "inbound", subject: "Re: book enquiry", body_text: "Thanks. Is this book suitable for non-technical staff?\n\nOn Tue, 8 Dec wrote:\n> Old response" },
+  ] });
+  assert.equal(result.contextResolved, true);
+  assert.match(result.resolvedQuery, /AI Literacy for the Modern Workplace/);
+  assert.doesNotMatch(result.latestText, /Old response/);
 });
