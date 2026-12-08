@@ -109,14 +109,28 @@ export async function scheduleInboundConversationAutomation({
   return { scheduled: Boolean(action), action };
 }
 
-async function notifyEmailApprovalRequired(context, { conversation, conversationId, draftId } = {}) {
+async function notifyEmailApprovalRequired(context, { conversation, conversationId, draftId, approvalReasons = [] } = {}) {
   if (conversation?.channel !== "email" || !context?.notificationService?.create) return null;
+  const reasonLabels = {
+    moderation_risk: "moderation risk",
+    priority_risk: "high priority",
+    destructive_or_moderation_action: "a moderation action",
+    evidence_missing: "missing supporting evidence",
+    workflow_mismatch: "a workflow mismatch",
+    spam_intent: "a possible spam classification",
+    prompt_injection_or_poisoned_context: "a security review",
+    abusive_or_hostile_conversation: "a conduct review",
+    smart_context_human_escalation: "a conversation context escalation",
+  };
+  const reasons = [...new Set((Array.isArray(approvalReasons) ? approvalReasons : []).map((reason) => reasonLabels[reason]).filter(Boolean))];
   return context.notificationService.create({
     actor: "admin",
     conversationId,
     type: "system",
     title: "Email reply approval required",
-    bodyText: "An automated email reply draft requires human approval before it can be sent.",
+    bodyText: reasons.length
+      ? `The draft is held before sending because it triggered ${reasons.join(", ")}. Review the original message and draft before approving.`
+      : "An automated email reply draft is held before sending and requires human approval.",
     severity: "warning",
     emailRequested: false,
     metadata: { requires_action: true },
@@ -158,9 +172,9 @@ export async function runInboundConversationAutomation({
   const current = await context.repository.getConversation(conversationId);
   const currentTurn = autonomousInboundTurn(current, turn.messageId);
   if (currentTurn.reason) return { skipped: true, reason: currentTurn.reason };
-  if (!analysis?.draft?.id) return { skipped: true, reason: "no_draft", analysis };
+  if (!analysis?.draft?.id) return { skipped: true, reason: analysis?.suppressed ? "spam_suppressed" : "no_draft", analysis };
   if (analysis.draft.requiresApproval) {
-    await notifyEmailApprovalRequired(context, { conversation, conversationId, draftId: analysis.draft.id });
+    await notifyEmailApprovalRequired(context, { conversation, conversationId, draftId: analysis.draft.id, approvalReasons: analysis.approvalReasons });
     return { skipped: true, reason: "approval_required", analysis };
   }
   try {
@@ -189,7 +203,7 @@ export async function runInboundConversationAutomation({
     ]);
     if (!expected.has(error?.code)) throw error;
     if (error?.code === "autonomous_reply_requires_approval") {
-      await notifyEmailApprovalRequired(context, { conversation, conversationId, draftId: analysis.draft.id });
+      await notifyEmailApprovalRequired(context, { conversation, conversationId, draftId: analysis.draft.id, approvalReasons: analysis.approvalReasons });
     }
     return { skipped: true, reason: error.code, analysis };
   }

@@ -123,7 +123,13 @@ export class NewsletterDeliveryMonitor {
         SET uid_validity=?,last_uid=?,last_success_at=? WHERE mailbox=? AND lease_owner=? AND lease_expires_at>?
         RETURNING mailbox`, [cursor.uidValidity, high, now.toISOString(), mailbox, owner, this.clock().toISOString()]);
       if (!saved.results?.length) throw Object.assign(new Error('Newsletter monitor lease expired.'), { code: 'newsletter_monitor_lease_lost' });
-      return { skipped: false, processed: batch.messages.length, matched, unmatched, reconciled, unconfirmedIssues };
+      // A later successful poll resolves only the operational monitor outage warning.
+      // Keep bounce, authentication, and unmatched-report incidents visible.
+      const recoveredWarnings = await d1.query(`UPDATE comms_hub_notifications SET status='dismissed'
+        WHERE title='AI Edge delivery evidence' AND severity='warning' AND status IN ('unread','read')
+          AND json_valid(metadata_json)=1 AND json_extract(metadata_json,'$.event')='newsletter_monitor_unavailable'`).catch(() => null);
+      return { skipped: false, processed: batch.messages.length, matched, unmatched, reconciled, unconfirmedIssues,
+        recoveredWarnings: Number(recoveredWarnings?.meta?.changes || 0) };
     } finally {
       await d1.query(`UPDATE newsletter_delivery_monitor_state SET lease_owner=NULL,lease_expires_at=NULL WHERE mailbox=? AND lease_owner=?`, [mailbox, owner]);
     }
