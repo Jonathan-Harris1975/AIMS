@@ -48,7 +48,9 @@ export function inboundNoReplyRequested(conversation) {
   const latest = (Array.isArray(conversation?.messages) ? conversation.messages : []).findLast(message => message?.direction === "inbound");
   if (!latest) return false;
   const currentText = String(latest.body_text || latest.body || "").split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n").split(/\n(?:On .{0,250}wrote:|-----Original Message-----)/i)[0];
-  return /\b(?:(?:please\s+)?(?:do not|don[’']t|dont)\s+(?:send\s+(?:me\s+)?(?:an?\s+)?(?:automatic\s+|automated\s+)?reply|reply(?:\s+to\s+(?:me|this(?:\s+message)?))?|respond(?:\s+to\s+(?:me|this(?:\s+message)?))?)|no\s+(?:automatic\s+|automated\s+)?reply\s+(?:needed|required|necessary))\b/i.test(currentText);
+  const explicit = /\b(?:do not|don[’']t|dont)\s+(?:send\s+(?:me\s+)?(?:an?\s+)?(?:automatic\s+|automated\s+)?reply|reply|respond)\b/i;
+  const unnecessary = /\bno\s+(?:automatic\s+|automated\s+)?reply\s+(?:needed|required|necessary)\b/i;
+  return explicit.test(currentText) || unnecessary.test(currentText);
 }
 
 // getConversation returns messages oldest first. A newer burst is one turn;
