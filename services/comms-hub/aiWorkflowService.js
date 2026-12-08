@@ -131,7 +131,7 @@ async function requestJson(aiRequest, routeName, system, payload, options = {}) 
 }
 
 function invalidEvidenceReferences(parsed, evidence) {
-  const allowed = new Set(evidence.map((item) => item.sourceReference));
+  const allowed = new Set(evidence.map((item) => safeEvidenceReference(item.sourceReference)).filter(Boolean));
   return Array.isArray(parsed.evidenceSourceReferences)
     && parsed.evidenceSourceReferences.some((reference) => !allowed.has(String(reference)));
 }
