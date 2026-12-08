@@ -160,7 +160,9 @@ export class CommsHubEmailService {
       : matched?.provider_thread_key || incomingThreadKey;
     const existingConversation = identityMismatch ? null : matchedConversation;
     const threadIdentityReviewRequired = identityMismatch || emailThreadIdentityReviewRequired(existingConversation);
-    const contactId = existingConversation?.contact_id || stableId('con', 'email', sender);
+    const canonicalContactId = stableId('con', 'email', sender);
+    const contactId = existingConversation?.contact_id ||
+      (await this.context.repository.resolvePrimaryEmailContactId?.(sender, canonicalContactId)) || canonicalContactId;
     const conversationId = existingConversation?.id || stableId('cnv', 'email', account.key, threadKey);
     const messageId = stableId('msg', 'email', parsed.messageId);
     const now = new Date().toISOString();
