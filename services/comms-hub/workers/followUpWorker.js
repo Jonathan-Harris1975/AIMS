@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { safeErrorLog, redactDiagnosticText } from "../domain/redaction.js";
 import { log } from "../../../logger.js";
+import { runInboundConversationAutomation } from "../inboundAutomationService.js";
+import { inboundNoReplyRequested } from "../domain/replySafety.js";
 
 function failureClass(error) {
   if (error?.failureClass) return error.failureClass;
@@ -59,6 +61,22 @@ export class CommsHubFollowUpWorker {
         if (!job) break;
         processed += 1;
         try {
+          const conversation = await this.context.repository.getConversation(job.conversation_id);
+          const latest = conversation?.messages?.findLast(message => ["inbound", "outbound"].includes(message.direction));
+          // A fresh inbound turn takes precedence over an old scheduled follow-up.
+          if (!conversation || inboundNoReplyRequested(conversation) || latest?.direction === "inbound") {
+            const inbound = conversation && latest?.direction === "inbound" && !inboundNoReplyRequested(conversation)
+              ? await runInboundConversationAutomation({ context: this.context, conversationId: job.conversation_id,
+                triggerMessageId: latest.id, actor: "follow-up-inbound-handoff", scheduleFollowUp: false })
+              : null;
+            await this.context.aiRepository.completeFollowUp({
+              id: job.id, workerId: this.workerId, completedAt: new Date().toISOString(),
+              metadata: { deliveryStatus: inbound?.sent ? "inbound_answered" : inbound?.scheduled ? "inbound_scheduled" : "follow_up_superseded",
+                reason: inbound?.reason || null },
+            });
+            completed += 1;
+            continue;
+          }
           const result = await this.context.aiWorkflowService.analyseConversation(job.conversation_id, {
             operation: "follow_up",
             scheduleFollowUp: false,
@@ -70,11 +88,15 @@ export class CommsHubFollowUpWorker {
             await notifyFollowUpReview(this.context, job, result.draft.id);
           } else if (result?.draft?.id && this.context.config.autonomousRepliesEnabled) {
             try {
-              delivery = await this.context.governanceService.attemptAutonomousReply(
+              const refreshed = await this.context.repository.getConversation(job.conversation_id);
+              const current = refreshed?.messages?.findLast(message => ["inbound", "outbound"].includes(message.direction));
+              if (!refreshed || inboundNoReplyRequested(refreshed) || current?.id !== latest?.id) {
+                delivery = { skipped: true, reason: "follow_up_superseded" };
+              } else delivery = await this.context.governanceService.attemptAutonomousReply(
                 { conversationId: job.conversation_id, draftId: result.draft.id },
                 { actor: "follow-up-worker", role: "admin" },
               );
-              deliveryStatus = "sent";
+              deliveryStatus = delivery?.skipped ? (delivery.reason || "skipped") : delivery?.duplicate ? "duplicate" : delivery?.scheduled ? "scheduled" : "sent";
             } catch (error) {
               if (!EXPECTED_AUTOMATION_SKIP_CODES.has(error?.code)) throw error;
               deliveryStatus = error.code;
