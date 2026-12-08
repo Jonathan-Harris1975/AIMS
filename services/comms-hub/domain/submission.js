@@ -165,7 +165,7 @@ export function buildJotformIntake({ formId, submissionId, route, submission, co
   const attachments = extractJotformAttachments(answers);
   const message = extractJotformMessage(answers, route);
   const contactSeed = contact.email || `${formId}:${submissionId}`;
-  const contactId = stableId("ctc", "jotform", contactSeed);
+  const contactId = contact.email ? stableId("con", "email", contact.email) : stableId("ctc", "jotform", contactSeed);
   const conversationId = stableId("cnv", "jotform", formId, submissionId);
   const messageId = stableId("msg", "jotform", formId, submissionId);
   const eventId = stableId("evt", "jotform", formId, submissionId);
