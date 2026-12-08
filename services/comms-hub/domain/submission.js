@@ -73,7 +73,7 @@ function firstAnswer(answers, predicate) {
 }
 
 // Authenticated Jotform submissions sometimes omit field type metadata.
- // Only restore the known form-specific identity fields, never infer from arbitrary message text.
+// Only restore the known form-specific identity fields, never infer from arbitrary message text.
 function restoreVerifiedIdentityType(answer, formId) {
   if (answer.type) return answer;
   const fields = {
