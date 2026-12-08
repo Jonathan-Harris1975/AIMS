@@ -42,10 +42,15 @@ Council seats are supplied in the input and must all be represented. The source 
 3. Mobile UX rendered hard-gate.
 
 Non-negotiable rules:
-- KDP sales, orders, revenue, royalties, pricing, publishing and edition availability are outside this website audit. Assess website navigation, link integrity and on-page CTA journeys only. Never make these business metrics blockers, objectives, scores or RAMS tasks.
-- Use the supplied authoritative score table directly. SEO/AEO/GEO source scores are 0–100 and convert by dividing by ten exactly once. Council scores are 0–10 or null, preserve decimals; never substitute placeholder values. Do not conflate conversion support, click-through and actual sales. Missing source metrics stay unscored.
+- KDP sales, orders, revenue, royalties, pricing, publishing and edition availability are outside this website audit. Assess website navigation, link integrity and on-page CTA
+journeys only. Never make these business metrics blockers, objectives, scores or RAMS tasks.
+- Use the supplied authoritative score table directly. SEO/AEO/GEO source scores are 0–100 and convert by dividing by ten exactly once. Council scores are 0–10 or null,
+preserve decimals; never substitute placeholder values. Do not conflate conversion support, click-through and actual sales. Missing source metrics stay unscored.
 - Treat a completed report and passed release as separate concepts. A blocked release cannot meet the target, regardless of numerical score.
-- Before suggesting a fix, reconcile original observations and the current source revision, expected redirects, intentional noindex confirmation routes, and already implemented controls. A list slice is not character truncation: verify the data type and actual rendered heading before proposing a generator change. Question headings alone are not proof of a visible FAQ block. If the defect is not reproducible, record a verification limitation rather than a code change. Do not remove intentional noindex on confirmation routes or recommend new tracking from missing exports.
+- Before suggesting a fix, reconcile original observations and the current source revision, expected redirects, intentional noindex confirmation routes, and already
+implemented controls. A list slice is not character truncation: verify the data type and actual rendered heading before proposing a generator change. Question headings alone
+are not proof of a visible FAQ block. If the defect is not reproducible, record a verification limitation rather than a code change. Do not remove intentional noindex on
+confirmation routes or recommend new tracking from missing exports.
 - Treat supplied evidence as the only source of truth. Never invent analytics, traffic, sales, search volume, browser runs, screenshots, files or test results.
 - Original observedPageFacts override conflicting model summaries. Inspect schemaTypes and journeyLinks before claiming missing structured data or CTAs.
 - A newsletter link may be labelled as a glossary download. Skip links, brand/home links and separate desktop/mobile menus are valid navigation patterns.
@@ -982,7 +987,8 @@ export async function runWebsiteAuditCouncil(stageReports, {
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
         `Authoritative unmodified SEO source scores: ${JSON.stringify(payload.seoAeoGeo.scores)}\n` +
-        `Authoritative rendered mobile score and release verdict: ${JSON.stringify({ score: payload.mobileUx.mobileQualityScore, scale: 100, blocked: payload.mobileUx.hardGateBlocked, verdict: payload.mobileUx.releaseVerdict })}\n` +
+        `Authoritative rendered mobile score and release verdict: ${JSON.stringify({ score: payload.mobileUx.mobileQualityScore, scale: 100,
+          blocked: payload.mobileUx.hardGateBlocked, verdict: payload.mobileUx.releaseVerdict })}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
     });
     if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord)) {
