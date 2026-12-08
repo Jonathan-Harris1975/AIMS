@@ -168,3 +168,13 @@ test("exact broad AI book question produces only verified first-party catalogue 
   assert.doesNotMatch(persisted.draft.bodyText, /Russell|Norvig|Goodfellow|Bengio|Bostrom|Sutton|Barto/i);
   assert.equal(persisted.draft.provider, "aims-first-party-catalogue");
 });
+
+test("a podcast pitch mentioning a question is not a quiz session", () => {
+  const context = buildSmartConversationContext({
+    id: "cnv-pitch", channel: "email", workflow: "email_inbox",
+    messages: [message("pitch", "inbound", "A recent episode raises a question about AI accountability. Would you be open to a guest?")],
+  });
+  assert.notEqual(context.engagementMode, "quiz_interaction");
+  assert.equal(context.memory.quiz.active, false);
+  assert.equal(context.memory.quiz.selectedAnswer, "");
+});

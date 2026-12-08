@@ -3,7 +3,7 @@ import { requireApproval } from "./approvalService.js";
 import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
 import { isSocialChannel } from "./domain/channels.js";
-import { assertConversationReplyAllowed, autonomousInboundTurn } from "./domain/replySafety.js";
+import { assertConversationReplyAllowed, autonomousInboundTurn, inboundNoReplyRequested } from "./domain/replySafety.js";
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
@@ -70,6 +70,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     }
   }
 
+  if (autonomous && inboundNoReplyRequested(conversation)) return { skipped: true, reason: 'inbound_no_reply_requested', draft };
   if (autonomous && inboundMessageId) {
     const turn = autonomousInboundTurn(conversation, inboundMessageId);
     if (turn.reason) return { skipped: true, reason: turn.reason, draft };

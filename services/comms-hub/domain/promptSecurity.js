@@ -236,3 +236,14 @@ export function validateOutboundUrls(bodyText, { allowedUrls = [], allowedHosts 
   }
   return Object.freeze({ valid: rejected.length === 0, rejected: Object.freeze(rejected) });
 }
+
+/** Rejected evidence never reaches the model. Remote markup alone can be
+ * contained by discarding the whole item; all other attack signals fail closed. */
+export function rejectedEvidenceSecurity(rejectedEvidence = []) {
+  const markupOnly = item => Array.isArray(item.reasons) && item.reasons.length > 0 &&
+    item.reasons.every(reason => reason === "remote_content_exfiltration_markup");
+  return Object.freeze({
+    requiresReview: rejectedEvidence.some(item => !markupOnly(item)),
+    markupDiscarded: rejectedEvidence.some(markupOnly),
+  });
+}

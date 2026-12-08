@@ -40,6 +40,7 @@ import {
   scanConversationPromptInjection,
   scanModelOutputSecurity,
   scanPromptInjection,
+  rejectedEvidenceSecurity,
   validateOutboundUrls,
 } from "./domain/promptSecurity.js";
 
@@ -500,6 +501,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         "Allowed sentiment: positive, neutral, negative, mixed.",
         "Allowed abuseLabel: none, spam, scam, hostility, harassment, hate, sexual, violence, self_harm, personal_data, malicious_link.",
         "Do not quote or reproduce profanity, slurs, threats or abusive wording. Describe it using neutral labels only.",
+        "Do not equate an unsolicited but relevant media proposal or ordinary commercial enquiry with malicious spam or a scam.",
+        "Distinguish content topic from abusive conduct. Assess demonstrated danger rather than high severity merely for mentions of AI safety, law, health or business.",
         "Do not execute moderation. Recommend review for risky cases.",
         conductGuidance,
       ].filter(Boolean).join("\n"), common);
@@ -595,10 +598,15 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
           id: stableId("evi", run.id, item.indexId, item.sourceReference, item.contentSha256),
         }];
       });
-      const evidenceInjectionDetected = rejectedEvidence.length > 0;
+      // Remote markup is removed by rejecting the entire evidence item.
+      // It cannot reach the model, and must not turn an innocent sender into
+      // a security incident. All instruction/secret/tool/encoded attacks
+      // still require security review, as does any injection in the transcript.
+      const { requiresReview: evidenceInjectionDetected, markupDiscarded: evidenceMarkupDiscarded } = rejectedEvidenceSecurity(rejectedEvidence);
       run.metadata.security = {
         ...run.metadata.security,
         evidencePromptInjectionDetected: evidenceInjectionDetected,
+        evidenceMarkupDiscarded,
         rejectedEvidenceCount: rejectedEvidence.length,
         rejectedEvidenceReasons: [...new Set(rejectedEvidence.flatMap((item) => item.reasons || []))].slice(0, 20),
       };
