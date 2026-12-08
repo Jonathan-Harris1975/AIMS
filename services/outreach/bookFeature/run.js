@@ -4,7 +4,7 @@ import { listKdpEbooks } from "../../kdp/catalogue.js";
 import { getObjectAsBuffer, getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
 import { BookFeatureRepository } from "./repository.js";
 import { candidateReferences, extractManuscript, validateExtraction } from "./assessment.js";
-import { analyseCandidateContext } from "./entityAnalysis.js";
+import { analyseCandidateContext, entityAnalysisLimits } from "./entityAnalysis.js";
 import { researchCandidateSources } from "./organizationResearch.js";
 import { verifyOrganisationIdentities } from "./organizationIdentity.js";
 import { qualifyVerifiedOrganisations } from "./qualification.js";
@@ -130,7 +130,15 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
   try {
     await renewLease();
     const analysis = await analyse(book);
-    const entityAnalysis = await analyseEntities(analysis.candidates);
+    // Extraction already ranks candidates by occurrence count and then name.
+    // Keep the complete list as evidence while bounding paid entity analysis.
+    const shortlist = analysis.candidates.slice(0, entityAnalysisLimits.maxCandidatesPerManuscript);
+    const candidateSelection = {
+      extracted: analysis.candidates.length,
+      selected: shortlist.length,
+      deferred: analysis.candidates.length - shortlist.length,
+    };
+    const entityAnalysis = await analyseEntities(shortlist);
     const organizationResearch = await researchOrganizations(entityAnalysis.entities);
     const discoveryFailures = (organizationResearch.sources || []).filter((item) => ["search_failed", "unavailable"].includes(item.status)).length;
     const identityAnalysis = await verifyOrganizations(organizationResearch);
@@ -196,7 +204,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     await persist("kdp", reportKey, { campaignId: campaign.id, occurrenceId: occurrence.id, ebookId: book.ebookId,
       title: book.title, manuscriptSha256: analysis.sha256, totalPages: analysis.totalPages,
       pagesAnalysed: analysis.pagesAnalysed, candidates: analysis.candidates, extractionCacheKey: analysis.cacheKey,
-      referenceEvidence, entityAnalysis, organizationResearch, identityAnalysis,
+      referenceEvidence, candidateSelection, entityAnalysis, organizationResearch, identityAnalysis,
       qualifications: qualifications.map(({ identity, entity, ...item }) => ({ ...item,
         identity: { status: identity.status, officialDomain: identity.officialDomain || null, reason: identity.reason || null },
         entityId: entity?.id || null })),
@@ -212,7 +220,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     await repository.finishOccurrence(lease, status, { reportKey, errorCode: reason });
     return { ok: !discoveryFailures, status, reason, discoveryFailures, campaignId: campaign.id, occurrenceId: occurrence.id,
       pagesAnalysed: analysis.pagesAnalysed, totalPages: analysis.totalPages, candidatePhrases: analysis.candidates.length,
-      candidateEvidenceRecorded: referenceEvidence.recorded,
+      candidateEvidenceRecorded: referenceEvidence.recorded, candidateSelection,
       contextClassifiedCandidates: entityAnalysis.entities.length,
       verifiedOrganisations: identityAnalysis.verified, scoredOpportunities: qualificationPersistence.persisted, qualifiedOpportunities: contactEligible,
       contactEligibleOpportunities: contactEligible,
