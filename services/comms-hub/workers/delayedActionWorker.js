@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { log } from '../../../logger.js';
 import { safeErrorLog } from '../domain/redaction.js';
 import { CommsHubError } from '../errors.js';
-import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening } from '../domain/businessHours.js';
+import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening, acceptanceTestReply } from '../domain/businessHours.js';
 import { sendReplyDraft } from '../replyDraftService.js';
 import { runInboundConversationAutomation } from '../inboundAutomationService.js';
 import { handleSocialDmHumanContact } from '../socialService.js';
@@ -228,7 +228,9 @@ export class CommsHubDelayedActionWorker {
       if (businessReplyTypes.has(item.action_type)) {
         const policy = businessHoursPolicy(this.context.config);
         const now = new Date();
-        if (!isWithinBusinessHours(now, policy)) {
+        const acceptanceConversation = !item.action_type.startsWith('outreach_') && item.conversation_id &&
+          await this.context.repository?.getConversation?.(item.conversation_id);
+        if (!acceptanceTestReply(acceptanceConversation, now) && !isWithinBusinessHours(now, policy)) {
           const dueAt = nextBusinessOpening(now, policy).toISOString();
           await this.context.operationsRepository.deferDelayedAction({ id: item.id, workerId: this.workerId, dueAt, at: now.toISOString() });
           return { id: item.id, status: 'deferred_business_hours', dueAt };

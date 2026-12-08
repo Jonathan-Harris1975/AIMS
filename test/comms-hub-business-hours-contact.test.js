@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   delayedBusinessReplyAt,
+  acceptanceOfficeOpen,
+  acceptanceTestReply,
   isWithinBusinessHours,
   nextBusinessOpening,
 } from '../services/comms-hub/domain/businessHours.js';
@@ -244,4 +246,15 @@ test('social DM human request outside hours offers the Contact Me form without i
   assert.match(sent[0].message, new RegExp(contactFormUrl.replaceAll('.', '\\.')));
   assert.doesNotMatch(sent[0].message, /leave an email address/i);
   assert.doesNotMatch(sent[0].message, /available for hand-off now/i);
+});
+
+test('temporary acceptance window expires and expedited replies are limited to the authorised test inbox', () => {
+  const during = '2026-12-09T03:00:00Z';
+  assert.equal(acceptanceOfficeOpen(during), true);
+  assert.equal(acceptanceOfficeOpen('2026-12-12T00:00:00Z'), false);
+  const conversation = { channel: 'email', contact: { primary_email: 'johnbristol26@gmail.com' },
+    messages: [{ direction: 'inbound', subject: 'AIMS-COMMS-TEST-20261208-C01' }] };
+  assert.equal(acceptanceTestReply(conversation, during), true);
+  assert.equal(acceptanceTestReply({ ...conversation, contact: { primary_email: 'other@example.com' } }, during), false);
+  assert.equal(acceptanceTestReply(conversation, '2026-12-12T00:00:00Z'), false);
 });

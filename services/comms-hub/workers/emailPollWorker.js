@@ -3,7 +3,7 @@ import { safeErrorLog } from '../domain/redaction.js';
 import { log } from '../../../logger.js';
 import { CommsHubError } from '../errors.js';
 import { sha256Hex, stableId } from '../domain/ids.js';
-import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening } from '../domain/businessHours.js';
+import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening, acceptanceOfficeOpen } from '../domain/businessHours.js';
 
 function delay(attempt) {
   return Math.min(3_600_000, 30_000 * (2 ** Math.min(attempt, 7)));
@@ -152,7 +152,7 @@ export class CommsHubEmailPollWorker {
     const accountKey = this.account.key;
     const policy = businessHoursPolicy(this.context.config);
 
-    if (!force && !isWithinBusinessHours(now, policy)) {
+    if (!force && !acceptanceOfficeOpen(now) && !isWithinBusinessHours(now, policy)) {
       const nextAttemptAt = nextBusinessOpening(now, policy).toISOString();
       log.info('commsHub.emailPoll.skipped', {
         workerId: this.workerId,

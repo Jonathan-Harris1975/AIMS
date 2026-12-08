@@ -160,3 +160,18 @@ export function conversationFirstInboundAt(conversation) {
 export function hasOutboundMessages(conversation) {
   return (conversation?.messages || []).some((message) => message?.direction === 'outbound');
 }
+
+// Owner-authorised, self-expiring acceptance window. Does not change Outreach
+// campaign windows or the ordinary initial-reply delay for other recipients.
+export function acceptanceOfficeOpen(at = new Date()) {
+  const time = new Date(at).getTime();
+  return time >= Date.parse('2026-12-08T21:00:00Z') && time < Date.parse('2026-12-12T00:00:00Z');
+}
+
+export function acceptanceTestReply(conversation, at = new Date()) {
+  if (!acceptanceOfficeOpen(at)) return false;
+  if (String(conversation?.contact?.primary_email || '').trim().toLowerCase() !== 'johnbristol26@gmail.com') return false;
+  if (!['email', 'form'].includes(conversation?.channel)) return false;
+  const inbound = conversation.messages?.find(message => message.direction === 'inbound');
+  return /AIMS-COMMS-TEST-20261208-/i.test(String(inbound?.subject || '') + ' ' + String(inbound?.body_text || ''));
+}

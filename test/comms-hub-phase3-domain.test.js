@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import { loadCommsHubConfig, getCommsHubReadiness } from "../services/comms-hub/config.js";
 import { CommsAiRepository } from "../services/comms-hub/repositories/commsAiRepository.js";
 import { CommsHubAiWorkflowService } from "../services/comms-hub/aiWorkflowService.js";
@@ -29,7 +30,7 @@ class SqliteD1 {
   async batch(statements) {
     this.db.exec("BEGIN");
     try {
-      const results = statements.map(({ sql, params = [] }) => ({ success: true, results: this.db.prepare(sql).all(...params) }));
+      const results = statements.map(({ sql, params = [] }) => ({ success: true, results: this.db.prepare(validateStatement({ sql, params }).sql).all(...params) }));
       this.db.exec("COMMIT");
       return results;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }

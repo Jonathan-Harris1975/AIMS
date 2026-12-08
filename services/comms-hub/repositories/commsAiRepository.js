@@ -82,7 +82,7 @@ export class CommsAiRepository {
         params: [bundle.completedAt, bundle.run.conversationId, bundle.run.conversationId, bundle.approval?.id || ""],
       }, {
         sql: `UPDATE comms_hub_approvals SET status = 'expired', decided_by = 'system:analysis-supersession',
-          decision_reason = 'Superseded by a newer reply draft; not an approval or rejection by the owner.',
+          decision_reason = 'Superseded by a newer reply draft, not an approval or rejection by the owner.',
           decided_at = ? WHERE conversation_id = ? AND target_type = 'reply_draft'
           AND action_type = 'send_reply' AND status = 'pending' AND id != ?`,
         params: [bundle.completedAt, bundle.run.conversationId, bundle.approval?.id || ""],
