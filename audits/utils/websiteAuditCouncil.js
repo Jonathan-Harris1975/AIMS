@@ -5,11 +5,12 @@ import { spawnSync } from "node:child_process";
 import { chromium } from "playwright-core";
 import { compactWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
 import { digitalGrowthObservedFacts } from "./digitalGrowthAnalysis.js";
+import { authoritativeScore, reconcileWebsiteScores, reconcileWebsiteRecommendations, reviewWebsiteRows, websiteScopedScorecard } from "./websiteAuditIntegrity.js";
 
 export const WEBSITE_AUDIT_COUNCIL_MEMBERS = Object.freeze([
   { seat: 1, role: "Council Chair / Systems Integrator", remit: "Reconcile all three audits, resolve dependencies and produce one implementation order." },
   { seat: 2, role: "Digital Growth Strategist", remit: "Traffic growth, discoverability, cross-channel growth and practical prioritisation." },
-  { seat: 3, role: "Personal Brand Monetisation Strategist", remit: "Revenue architecture, audience-to-product pathways and creator-economy economics." },
+  { seat: 3, role: "Personal Brand Monetisation Strategist", remit: "Public website audience-to-product journey quality and CTA continuity; no KDP outcomes or sales metrics." },
   { seat: 4, role: "Technical SEO Lead", remit: "Crawlability, indexability, canonicals, redirects, rendering and technical search integrity." },
   { seat: 5, role: "On-Page SEO & Search Intent Lead", remit: "Search intent, titles, metadata, headings, semantic completeness and SERP fit." },
   { seat: 6, role: "Information Architecture & Internal Linking Lead", remit: "Navigation, crawl depth, topical graph, orphaning and link-equity flow." },
@@ -20,7 +21,7 @@ export const WEBSITE_AUDIT_COUNCIL_MEMBERS = Object.freeze([
   { seat: 11, role: "Editorial Quality & Evidence Lead", remit: "Clarity, substantiation, attribution, trust and editorial usefulness." },
   { seat: 12, role: "Podcast Growth Strategist", remit: "Podcast visibility, episode discovery, transcript leverage and click-through paths." },
   { seat: 13, role: "Newsletter Growth & Email Capture Strategist", remit: "Opt-in visibility, value proposition, form friction and subscriber conversion." },
-  { seat: 14, role: "Ebook & Digital Product Conversion Strategist", remit: "Ebook discovery, product positioning, proof and sales-path continuity." },
+  { seat: 14, role: "Ebook & Digital Product Conversion Strategist", remit: "Public ebook discovery and link/CTA continuity only; no KDP publication, format, pricing, orders or sales." },
   { seat: 15, role: "Conversion Rate Optimisation Lead", remit: "CTA hierarchy, funnel friction, persuasion architecture and conversion continuity." },
   { seat: 16, role: "Analytics & Measurement Lead", remit: "Measurement gaps, event design, baselines, KPI definitions and decision quality." },
   { seat: 17, role: "Experimentation & Causal Testing Lead", remit: "Test design, prioritised experiments, causality and guardrails against false attribution." },
@@ -41,6 +42,10 @@ Council seats are supplied in the input and must all be represented. The source 
 3. Mobile UX rendered hard-gate.
 
 Non-negotiable rules:
+- KDP sales, orders, revenue, royalties, pricing, publishing and edition availability are outside this website audit. Assess website navigation, link integrity and on-page CTA journeys only. Never make these business metrics blockers, objectives, scores or RAMS tasks.
+- Use the supplied authoritative score table directly. SEO/AEO/GEO source scores are 0–100 and convert by dividing by ten exactly once. Council scores are 0–10 or null, preserve decimals; never substitute placeholder values. Do not conflate conversion support, click-through and actual sales. Missing source metrics stay unscored.
+- Treat a completed report and passed release as separate concepts. A blocked release cannot meet the target, regardless of numerical score.
+- Before suggesting a fix, reconcile original observations and the current source revision, expected redirects, intentional noindex confirmation routes, and already implemented controls. If the defect is not reproducible, record a verification limitation rather than a code change. Do not remove intentional noindex on confirmation routes or recommend new tracking from missing exports.
 - Treat supplied evidence as the only source of truth. Never invent analytics, traffic, sales, search volume, browser runs, screenshots, files or test results.
 - Original observedPageFacts override conflicting model summaries. Inspect schemaTypes and journeyLinks before claiming missing structured data or CTAs.
 - A newsletter link may be labelled as a glossary download. Skip links, brand/home links and separate desktop/mobile menus are valid navigation patterns.
@@ -102,25 +107,24 @@ Required JSON shape:
   "synthesisState":"Complete|Incomplete",
   "executiveSummary":"...",
   "scorecard":{
-    "trafficGrowth":{"score":1,"basis":"...","status":"Scored"},
-    "newsletterSignUp":{"score":1,"basis":"...","status":"Scored"},
-    "podcastClickThrough":{"score":1,"basis":"...","status":"Scored"},
-    "llmDiscoverability":{"score":1,"basis":"...","status":"Scored"},
-    "ebookSalesPath":{"score":1,"basis":"...","status":"Scored"},
-    "technicalSeo":{"score":1,"basis":"...","status":"Scored"},
-    "aeo":{"score":1,"basis":"...","status":"Scored"},
-    "geo":{"score":1,"basis":"...","status":"Scored"},
-    "entityAuthority":{"score":1,"basis":"...","status":"Scored"},
-    "internalLinkingIa":{"score":1,"basis":"...","status":"Scored"},
-    "accessibility":{"score":1,"basis":"...","status":"Scored"},
-    "visualDesignSystemConsistency":{"score":1,"basis":"...","status":"Scored"},
+    "trafficGrowth":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "newsletterSignUp":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "podcastClickThrough":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "llmDiscoverability":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "technicalSeo":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "aeo":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "geo":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "entityAuthority":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "internalLinkingIa":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "accessibility":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "visualDesignSystemConsistency":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
     "coreWebVitalsPerformance":{"score":null,"basis":"...","status":"Not Scored - Evidence Not Supplied"},
-    "structuredData":{"score":1,"basis":"...","status":"Scored"},
-    "deploymentLiveParity":{"score":1,"basis":"...","status":"Scored"},
-    "linkConversionRouteIntegrity":{"score":1,"basis":"...","status":"Scored"},
+    "structuredData":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "deploymentLiveParity":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
+    "linkConversionRouteIntegrity":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"},
     "securityPlatformHygiene":{"score":null,"basis":"...","status":"Not Scored - Evidence Not Supplied"},
     "mobileUx":{"score":null,"basis":"...","status":"Not Scored - Evidence Gate Not Met"},
-    "councilConfidence":{"score":1,"basis":"...","status":"Scored"}
+    "councilConfidence":{"score":null,"basis":"Source evidence or explicit limitation","status":"Not Scored - Example only"}
   },
   "councilVerdict":{"overallDiagnosis":"...","strongestAssets":["..."],"biggestStructuralWeakness":"...","biggestCommercialOpportunity":"...","biggestSearchOpportunity":"...",\
 "biggestMobileRisk":"...","greatestCrossObjectiveLever":"..."},
@@ -191,9 +195,7 @@ function clamp(value, min, max, fallback = null) {
 }
 
 function mobileQualityScoreOutOfTen(value) {
-  const score = Number(value) / 10;
-  if (!Number.isFinite(score)) return null;
-  return Math.round(Math.max(1, Math.min(10, score)) * 10) / 10;
+  return authoritativeScore(value, 100);
 }
 
 function firstCompleteJsonObject(value) {
@@ -267,18 +269,18 @@ function compactDigital(report = {}) {
     reportJsonUrl: source.reportJsonUrl || null,
     ...artefactReadiness,
     callbackDiagnostics: source.callbackDiagnostics || null,
-    scorecard: analysis.scorecard || source.scorecard || summary.scorecard || {},
+    scorecard: websiteScopedScorecard(analysis.scorecard || source.scorecard || summary.scorecard || {}),
     overallVerdict: analysis.overallVerdict || source.overallVerdict || summary.overallVerdict || "",
-    findings: arr(analysis.findings || source.findings || source.heuristicIssues).slice(0, 80),
-    topActions: arr(
+    findings: reviewWebsiteRows(analysis.findings || source.findings || source.heuristicIssues).slice(0, 80),
+    topActions: reviewWebsiteRows(
       analysis.executiveSummary?.top10Actions
       || source.executiveSummary?.top10Actions
       || summary.topActions
       || summary.executiveSummary?.top10Actions
     ).slice(0, 10),
     dynamicKeywordStrategy: arr(analysis.dynamicKeywordStrategy || source.dynamicKeywordStrategy).slice(0, 40),
-    highValueOpportunities: arr(analysis.highValueOpportunities || source.highValueOpportunities).slice(0, 30),
-    limitations: arr(analysis.limitations || source.limitations || evidence.limitations).slice(0, 30),
+    highValueOpportunities: reviewWebsiteRows(analysis.highValueOpportunities || source.highValueOpportunities).slice(0, 30),
+    limitations: reviewWebsiteRows(analysis.limitations || source.limitations || evidence.limitations).slice(0, 30),
     sourceRevisionSha: source.sourceRevisionSha || evidence.sourceRevisionSha || null,
     liveReleaseSha: source.liveReleaseSha || evidence.liveReleaseSha || null,
     liveSourceParity: source.liveSourceParity || evidence.liveSourceParity || "unverified",
@@ -319,8 +321,8 @@ function compactSeo(report = {}) {
     callbackDiagnostics: source.callbackDiagnostics || null,
     scores: analysis.scores || analysis.scoreTable || source.scores || source.scoreTable || {},
     executiveSummary: analysis.executiveSummary || source.executiveSummary || {},
-    rankedIssueLedger: arr(analysis.rankedIssueLedger || analysis.issues || source.rankedIssueLedger || source.heuristicIssues).slice(0, 100),
-    fullIssueRecords: arr(analysis.fullIssueRecords || analysis.issueRecords || source.fullIssueRecords).slice(0, 100),
+    rankedIssueLedger: reviewWebsiteRows(analysis.rankedIssueLedger || analysis.issues || source.rankedIssueLedger || source.heuristicIssues).slice(0, 100),
+    fullIssueRecords: reviewWebsiteRows(analysis.fullIssueRecords || analysis.issueRecords || source.fullIssueRecords).slice(0, 100),
     bestPracticeGapMatrix: arr(analysis.bestPracticeGapMatrix || analysis.gapMatrix || source.bestPracticeGapMatrix).slice(0, 60),
     pageTypeFindings: arr(analysis.pageTypeFindings || source.pageTypeFindings).slice(0, 60),
     sourceMismatches: arr(source.sourceMismatchesThatMatter || coverage.sourceMismatchesThatMatter).slice(0, 60),
@@ -402,7 +404,7 @@ const STAGE_DEFINITIONS = Object.freeze([
   {
     key: "digitalGrowth",
     label: "Digital Growth & Monetisation",
-    scoreKeys: ["trafficGrowth", "newsletterSignUp", "podcastClickThrough", "llmDiscoverability", "ebookSalesPath", "linkConversionRouteIntegrity"],
+    scoreKeys: ["trafficGrowth", "newsletterSignUp", "podcastClickThrough", "llmDiscoverability", "linkConversionRouteIntegrity"],
   },
   {
     key: "seoAeoGeo",
@@ -619,9 +621,10 @@ report formats agree on synthesis state.",
 
 function normaliseScoreRow(row, allowNull = true) {
   const source = obj(row);
-  const hasScore = source.score !== null && source.score !== undefined && source.score !== "" && Number.isFinite(Number(source.score));
+  const value = authoritativeScore(source.score, 10);
+  const hasScore = value !== null;
   return {
-    score: hasScore ? clamp(source.score, 1, 10, 1) : null,
+    score: hasScore ? value : null,
     basis: text(source.basis || source.rationale) || (hasScore ? "No separate basis was returned by the council." : "The council did not return a defensible score."),
     status: text(source.status) || (hasScore ? "Scored" : (allowNull ? "Not Scored" : "Not Scored")),
   };
@@ -635,7 +638,7 @@ function buildTargetAssessment(scorecard) {
       key,
       score: hasScore ? Number(row.score) : null,
       status: row?.status || "Not Scored",
-      meetsTarget: hasScore ? Number(row.score) >= target : false,
+      meetsTarget: hasScore && !/blocked|incomplete/i.test(row.status || "") && Number(row.score) >= target,
     };
   });
   return {
@@ -651,12 +654,13 @@ function normaliseCouncil(data, stageReports) {
   const source = obj(data);
   const input = compactWebsiteAuditInputs(stageReports);
   const mobile = input.mobileUx;
-  const mobileScorable = mobile.status === "completed" && Number.isFinite(Number(mobile.mobileQualityScore));
+  const mobileScorable = mobile.status === "completed" && authoritativeScore(mobile.mobileQualityScore, 100) !== null;
   const score = obj(source.scorecard);
-  const keys = ["trafficGrowth", "newsletterSignUp", "podcastClickThrough", "llmDiscoverability", "ebookSalesPath", "technicalSeo", "aeo", "geo", "entityAuthority",
+  const keys = ["trafficGrowth", "newsletterSignUp", "podcastClickThrough", "llmDiscoverability", "technicalSeo", "aeo", "geo", "entityAuthority",
      "internalLinkingIa", "accessibility", "visualDesignSystemConsistency", "coreWebVitalsPerformance", "structuredData", "deploymentLiveParity",
         "linkConversionRouteIntegrity", "securityPlatformHygiene", "councilConfidence"];
   const scorecard = Object.fromEntries(keys.map((key) => [key, normaliseScoreRow(score[key])]));
+  reconcileWebsiteScores(scorecard, input);
   scorecard.mobileUx = mobileScorable
     ? {
         score: mobileQualityScoreOutOfTen(mobile.mobileQualityScore),
@@ -741,7 +745,7 @@ sound security-header posture.", status: "Not Scored - Security Evidence Not Sup
     },
     definitionOfDone: arr(source.definitionOfDone).slice(0, 80),
   };
-  return enforceCouncilInvariants(normalised, stageReports);
+  return enforceCouncilInvariants(reconcileWebsiteRecommendations(normalised), stageReports);
 }
 
 function councilHasRequiredSubstance(councilValue) {
@@ -871,7 +875,6 @@ synthesis directly from the retained source ledgers without inventing evidence. 
       newsletterSignUp: scoreRow(digitalScore("newsletterSignUpRate") ?? digitalScore("newsletterSignUp"), "Digital Growth source-stage score where supplied."),
       podcastClickThrough: scoreRow(digitalScore("podcastClickThroughs") ?? digitalScore("podcastClickThrough"), "Digital Growth source-stage score where supplied."),
       llmDiscoverability: scoreRow(digitalScore("llmDiscoverability"), "Digital Growth source-stage score where supplied."),
-      ebookSalesPath: scoreRow(digitalScore("ebookSalesMaximisation") ?? digitalScore("ebookSalesPath"), "Digital Growth source-stage score where supplied."),
       technicalSeo: scoreRow(seoScore("technicalSeo") ?? seoScore("seo"), "SEO/AEO/GEO source-stage score where supplied."),
       aeo: scoreRow(seoScore("aeo"), "SEO/AEO/GEO source-stage score where supplied."),
       geo: scoreRow(seoScore("geo"), "SEO/AEO/GEO source-stage score where supplied."),
@@ -932,9 +935,14 @@ synthesis directly from the retained source ledgers without inventing evidence. 
          "Retry the Council synthesis after correcting the reported failure; deterministic fallback is not a complete Council report."]
       : health.failures.map((stage) => `${stage.label} completes with a valid report.json and its full machine-readable evidence contract.`),
   };
+  reconcileWebsiteScores(fallback.scorecard, compact);
   applyWebsiteMeasurementLimits(fallback.scorecard, compact.digitalGrowth.measuredEvidence);
   fallback.targetAssessment = buildTargetAssessment(fallback.scorecard);
-  return enforceCouncilInvariants(fallback, stageReports);
+  return enforceCouncilInvariants(reconcileWebsiteRecommendations(fallback), stageReports);
+}
+
+function retainWebsiteFindings(report, sources) {
+  return reconcileWebsiteRecommendations(retainAuditSourceFindings(report, sources));
 }
 
 export async function runWebsiteAuditCouncil(stageReports, {
@@ -942,7 +950,7 @@ export async function runWebsiteAuditCouncil(stageReports, {
 } = {}) {
   const health = evaluateWebsiteAuditStageHealth(stageReports);
   if (health.failures.length === health.stages.length) {
-    return retainAuditSourceFindings(deterministicFallback(stageReports,
+    return retainWebsiteFindings(deterministicFallback(stageReports,
       "All required source audit stages were incomplete; AI council synthesis was skipped to avoid spending tokens on an evidence-empty report."), stageReports);
   }
   try {
@@ -955,7 +963,7 @@ export async function runWebsiteAuditCouncil(stageReports, {
     const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
         ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
-        ["scorecard", ["scorecard"], "Score every named lens or explicitly mark it unscored. One short evidence-based reason per lens."],
+        ["scorecard", ["scorecard"], "Use the direct source score table; do not recalculate known scores. Mark other lenses unscored without defensible evidence. One short reason per lens."],
         ["council-record", ["councilRecord"],
           "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
           "Include substantive vote decisions and outcomes. Exact numbered roles: " +
@@ -981,20 +989,22 @@ export async function runWebsiteAuditCouncil(stageReports, {
       system: websiteCouncilSectionPrompt,
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
+        `Authoritative unmodified SEO source scores: ${JSON.stringify(payload.seoAeoGeo.scores)}\n` +
+        `Authoritative rendered mobile score and release verdict: ${JSON.stringify({ score: payload.mobileUx.mobileQualityScore, scale: 100, blocked: payload.mobileUx.hardGateBlocked, verdict: payload.mobileUx.releaseVerdict })}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
     });
     if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord)) {
-      return retainAuditSourceFindings(deterministicFallback(stageReports,
+      return retainWebsiteFindings(deterministicFallback(stageReports,
         "The AI council did not return a complete synthesis with 24 substantive seat records and a vote."), stageReports);
     }
     combined.unifiedFindings = arr(combined.masterIssueLedger).map(row => ({...row}));
     if (!councilHasRequiredSubstance(combined)) {
-      return retainAuditSourceFindings(deterministicFallback(stageReports,
+      return retainWebsiteFindings(deterministicFallback(stageReports,
         "The AI council returned structurally valid JSON without the required verdict, scored evidence and remediation substance."), stageReports);
     }
-    return retainAuditSourceFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
+    return retainWebsiteFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
   } catch (err) {
-    return retainAuditSourceFindings(deterministicFallback(stageReports,
+    return retainWebsiteFindings(deterministicFallback(stageReports,
       [err?.auditSection && `Council section: ${err.auditSection}.`, err?.message || String(err)].filter(Boolean).join(" ")), stageReports);
   }
 }
@@ -1013,7 +1023,7 @@ function table(headers, rows) {
 function scorecardHtml(scorecard = {}) {
   const labels = {
     trafficGrowth: "Traffic Growth", newsletterSignUp: "Newsletter Sign-Up", podcastClickThrough: "Podcast Click-Through",
-    llmDiscoverability: "LLM Discoverability", ebookSalesPath: "Ebook Sales Path", technicalSeo: "Technical SEO", aeo: "AEO", geo: "GEO",
+    llmDiscoverability: "LLM Discoverability", technicalSeo: "Technical SEO", aeo: "AEO", geo: "GEO",
     entityAuthority: "Entity Authority", internalLinkingIa: "Internal Linking / IA", accessibility: "Accessibility",
     visualDesignSystemConsistency: "Visual / Design-System Consistency", coreWebVitalsPerformance: "Core Web Vitals / Performance",
     structuredData: "Structured Data", deploymentLiveParity: "Deployment / Live Parity", linkConversionRouteIntegrity: "Link / Conversion Route Integrity",
