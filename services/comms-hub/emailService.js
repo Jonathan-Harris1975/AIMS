@@ -3,7 +3,7 @@ import { emailThreadKey } from './domain/email.js';
 import { sha256Hex, stableId } from './domain/ids.js';
 import { scanOutboundLanguagePolicy } from './conversationConductService.js';
 import { assertConversationReplyAllowed } from './domain/replySafety.js';
-import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages } from './domain/businessHours.js';
+import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from './domain/businessHours.js';
 import { scheduleInboundConversationAutomation } from "./inboundAutomationService.js";
 import { emailThreadIdentityReviewRequired, isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
 
@@ -343,7 +343,7 @@ export class CommsHubEmailService {
     const mailClient = emailClientFor(this.context, account);
     const { to, cc: safeCc } = assertConversationReplyRecipients(this.context, conversation, recipients, cc);
     if (!to.length) throw new CommsHubError(422, 'email_recipient_missing', 'Email recipient is missing.');
-    if (!scheduledDelivery && this.context.config.emailInitialReplyDelayEnabled && !hasOutboundMessages(conversation)) {
+    if (!scheduledDelivery && !acceptanceTestReply(conversation, this.context.now?.() || new Date()) && this.context.config.emailInitialReplyDelayEnabled && !hasOutboundMessages(conversation)) {
       if ((attachments || []).length) {
         throw new CommsHubError(422, 'email_initial_reply_inline_attachment_requires_storage', 'Delayed initial email replies require stored attachment IDs rather than inline attachment buffers.', {
           failureClass: 'permanent',
@@ -407,7 +407,7 @@ export class CommsHubEmailService {
     assertConversationReplyAllowed({ conversation, operations });
     const recipient = address(conversation.contact?.primary_email);
     if (!recipient) throw new CommsHubError(422, 'form_reply_recipient_missing', 'Verified form submission has no reply email address.');
-    if (!scheduledDelivery && this.context.config.formReplyDelayEnabled && !hasOutboundMessages(conversation)) {
+    if (!scheduledDelivery && !acceptanceTestReply(conversation, this.context.now?.() || new Date()) && this.context.config.formReplyDelayEnabled && !hasOutboundMessages(conversation)) {
       return scheduleBusinessReply(this.context, {
         conversation,
         actionType: 'form_reply',
