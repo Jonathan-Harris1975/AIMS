@@ -212,7 +212,7 @@ evidence is retained when required evidence is incomplete or handoff fails.
 
 ## Monthly website issue #170 acceptance register (November 2026)
 
-The first-Friday unified Website audit refreshes [GitHub issue #170](https://github.com/Jonathan-Harris1975/jonathan-harris-website/issues/170) at finalisation and compares its live Markdown checklist with the versioned 12-requirement `config/website-audit-policy.json` acceptance contract: the original ten requirements, seasonal/event visual coverage and automatically refreshed weekly R2 blog sitemap coverage.
+The first-Friday unified Website audit refreshes [GitHub issue #170](https://github.com/Jonathan-Harris1975/jonathan-harris-website/issues/170) at finalisation and compares its live Markdown checklist with the versioned 11-requirement `config/website-audit-policy.json` acceptance contract: nine non-KDP checklist requirements, seasonal/event visual coverage and automatically refreshed weekly R2 blog sitemap coverage. KDP publication, formats, pricing, sales, orders and revenue are outside the Website audit; only website-owned ebook navigation and CTA/link integrity remain in scope. Authoritative source scores retain their declared scales, and missing or contradictory evidence cannot justify an executable remediation.
 
 Every retained Website JSON, HTML and PDF report includes a deterministic acceptance matrix. Each requirement reports `passed`, `failed` or `not_verified`, its responsible audit, testable definition of done and evidence or limitation. The issue's checked boxes do **not** count as verification. A changed or newly added GitHub checklist entry becomes an unmapped requirement that must be reviewed, and GitHub API unavailability creates an explicit synchronisation blocker.
 
