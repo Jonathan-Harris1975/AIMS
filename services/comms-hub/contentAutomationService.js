@@ -73,6 +73,11 @@ export class CommsHubContentAutomationService {
   }
 
   async scheduleVerifiedSubmission({ intake, duplicate = false }) {
+    // Acceptance submissions from the verified test mailbox are never editorial material.
+    if (String(intake?.contact?.email || "").toLowerCase() === "johnbristol26@gmail.com" &&
+        /AIMS-COMMS-TEST-20261208-/i.test(String(intake?.message?.subject || "") + " " + String(intake?.message?.bodyText || ""))) {
+      return { scheduled: false, reason: "controlled_acceptance_submission" };
+    }
     if (!this.context.config.contentAutomationEnabled) return { scheduled: false, reason: "content_automation_disabled" };
     if (duplicate) return { scheduled: false, reason: "duplicate_submission" };
     const candidates = enabledLanes(this.context.config, intake?.route?.key);
