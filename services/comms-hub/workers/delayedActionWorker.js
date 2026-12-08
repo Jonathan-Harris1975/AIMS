@@ -21,6 +21,14 @@ function retryDelayMs(item, attempts) {
   return Math.min(3_600_000, 30_000 * 2 ** attempts);
 }
 
+function quarantineReason(error, { exhausted, deliveryUncertain } = {}) {
+  if (deliveryUncertain) return 'the provider delivery outcome is uncertain, so retrying could duplicate a reply';
+  if (error?.code === 'reply_evidence_reference_invalid') return 'the generated reply still had an invalid evidence reference after its repair attempt';
+  if (exhausted) return 'it exhausted its retry budget';
+  if (error?.failureClass === 'permanent' || error?.retryable === false) return 'a permanent processing failure occurred';
+  return 'it could not be completed safely';
+}
+
 export class CommsHubDelayedActionWorker {
   constructor({ context }) {
     this.context = context;
@@ -255,6 +263,7 @@ export class CommsHubDelayedActionWorker {
       const permanentFailure = notificationEmail && (error.failureClass === 'permanent' || error.retryable === false);
       const exhausted = attempts >= Number(item.max_attempts || 8);
       const final = deliveryUncertain || permanentFailure || exhausted || error.code === 'reply_evidence_reference_invalid';
+      const reason = quarantineReason(error, { exhausted, deliveryUncertain });
       if (notificationEmail) {
         const notificationId = String(payload.notificationId || '').trim();
         if (notificationId) {
@@ -295,7 +304,7 @@ export class CommsHubDelayedActionWorker {
             conversationId: item.conversation_id,
             type: 'system',
             title: 'CogniPal automation needs attention',
-            bodyText: 'Automatic web-chat reply generation exhausted its retry budget. The visitor message is preserved for manual follow-up.',
+            bodyText: `Automatic web-chat reply generation was quarantined because ${reason}. The visitor message is preserved for manual follow-up.`,
             severity: 'warning',
             emailRequested: false,
             idempotencySeed: `chat-ai-retry-exhausted:${item.id}`,
@@ -321,7 +330,7 @@ export class CommsHubDelayedActionWorker {
             conversationId: item.conversation_id,
             type: 'system',
             title: 'Automated email reply needs attention',
-            bodyText: 'An automated email action exhausted its retry budget and was quarantined. The conversation is preserved for manual follow-up.',
+            bodyText: `An automated email action was quarantined because ${reason}. The conversation is preserved for manual follow-up.`,
             severity: 'critical',
             emailRequested: false,
             idempotencySeed: `email-automation-exhausted:${item.id}`,
@@ -337,7 +346,7 @@ export class CommsHubDelayedActionWorker {
             conversationId: item.conversation_id,
             type: 'system',
             title: 'Inbound automation needs attention',
-            bodyText: `Automatic ${channel} processing exhausted its retry budget and was quarantined. The inbound message is preserved for manual follow-up.`,
+            bodyText: `Automatic ${channel} processing was quarantined because ${reason}. The inbound message is preserved for manual follow-up.`,
             severity: 'critical',
             emailRequested: false,
             idempotencySeed: `inbound-automation-exhausted:${item.id}`,

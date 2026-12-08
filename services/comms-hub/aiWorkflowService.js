@@ -45,6 +45,7 @@ import {
 
 const MAX_TRANSCRIPT_MESSAGES = 100;
 const MAX_TRANSCRIPT_CHARACTERS = 80_000;
+const SPAM_SUPPRESSION_CONFIDENCE = 0.98;
 
 export function classifyCommsComplexity({ intent, priority, moderation, routing, transcript, summary, config = {} }) {
   const messageCount = Array.isArray(transcript) ? transcript.length : 0;
@@ -494,8 +495,17 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         conductGuidance,
       ].filter(Boolean).join("\n"), common);
       const moderation = mergeModerationWithConduct(normaliseModerationResult(moderationCall.parsed), conduct);
+      // A high-confidence spam classification confirmed by moderation is a no-reply outcome.
+      // Do not manufacture a draft, approval, or follow-up for mail that should receive no reply.
+      const spamSuppressed = intent.intent === "spam"
+        && intent.confidence >= SPAM_SUPPRESSION_CONFIDENCE
+        && moderation.abuseLabel === "spam";
+      if (spamSuppressed) run.metadata.automation = { outcome: "suppressed", reason: "high_confidence_spam", confidence: intent.confidence };
 
-      const summaryCall = await requestJson(aiRequest, "commsHubSummary", [
+      const summaryCall = spamSuppressed ? {
+        parsed: {},
+        result: { content: "{}", providerId: "aims-spam-suppression", model: "deterministic-no-reply-v1" },
+      } : await requestJson(aiRequest, "commsHubSummary", [
         "Summarise the current conversation state without adding facts.",
         "Return JSON with: summary, unresolvedActions, sourceMessageIds, nextAction, followUpNeeded, followUpReason, followUpHours.",
         "sourceMessageIds must contain only IDs supplied in the transcript.",
@@ -538,7 +548,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         ? redactBadLanguageForAi(searchQueryBase, 8000)
         : searchQueryBase;
       const firstPartyEvidence = firstPartyBookEvidence(smartContext);
-      const skipKnowledgeSearch = Boolean(conversationalIntelligence.deterministicResponseKind);
+      const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind);
       const aiSearchEvidence = skipKnowledgeSearch
         ? []
         : await this.context.aiSearch.searchApproved(searchQuery, {
@@ -654,7 +664,17 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const brandFallbackDraft = brandGrounding.required && draftEvidence.length === 0 && !conversationalDraft && !formHandoffDraft && !catalogueDraft
         ? { bodyText: unverifiedBrandFallback({ channel: conversation.channel }), evidenceSourceReferences: [] }
         : null;
-      const draftCall = conversationalDraft
+      const draftCall = spamSuppressed
+        ? {
+            parsed: null,
+            result: {
+              content: "{}",
+              providerId: "aims-spam-suppression",
+              model: "deterministic-no-reply-v1",
+              routeKey: draftRoute,
+            },
+          }
+        : conversationalDraft
         ? {
             parsed: conversationalDraft,
             result: {
@@ -712,7 +732,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
           ].filter(Boolean).join("\n"), { ...common, strategy: finalStrategy, responseIntelligence, policy: effectivePolicy, summary, evidence: evidencePrompt(draftEvidence) },
              { maxTokens: 2200, temperature: 0.25 });
 
-      const citedReferences = Array.isArray(resolvedDraftCall.parsed.evidenceSourceReferences)
+      const citedReferences = Array.isArray(resolvedDraftCall.parsed?.evidenceSourceReferences)
         ? [...new Set(resolvedDraftCall.parsed.evidenceSourceReferences.map(String))]
         : [];
       const allowedReferences = new Set(draftEvidence.map((item) => item.sourceReference));
@@ -723,8 +743,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         });
       }
       const usedEvidence = evidence.filter((item) => citedReferences.includes(item.sourceReference));
-      const validatedBodyText = validateDraft(resolvedDraftCall.parsed, draftValidationPolicy, usedEvidence.map((item) => item.id));
-      const bodyText = applyBritishEnglishReplacements(normaliseCogniPalBrandIdentity(validatedBodyText, brandGrounding));
+      const validatedBodyText = spamSuppressed ? "" : validateDraft(resolvedDraftCall.parsed, draftValidationPolicy, usedEvidence.map((item) => item.id));
+      const bodyText = spamSuppressed ? "" : applyBritishEnglishReplacements(normaliseCogniPalBrandIdentity(validatedBodyText, brandGrounding));
       const outputConduct = this.context.config.badLanguageBlockEnabled ? scanOutboundLanguagePolicy(bodyText) : { detected: false, reasons: [] };
       if (outputConduct.detected) {
         throw new CommsHubError(422, "ai_output_language_policy_rejected", "The AI draft failed the outbound language policy.", {
@@ -759,7 +779,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
           publicMessage: "The reply draft did not respect the visitor's stated preference.",
         });
       }
-      const approvalPolicy = requiresHumanApproval({
+      const approvalPolicy = spamSuppressed ? { required: false, reasons: ["high_confidence_spam_suppressed"] } : requiresHumanApproval({
         moderation,
         priority,
         actionType: "reply",
@@ -779,11 +799,11 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const strategyReviewRequired = Boolean(finalStrategy?.humanReviewRequired);
       const queue = Object.freeze({
         key: securityReviewRequired ? "security_review" : conductReviewRequired || smartEscalationRequired || strategyReviewRequired || approvalPolicy.required ||
-           routing.mismatch ? "priority_review" : "standard",
-        escalationRequired: securityReviewRequired || conductReviewRequired || smartEscalationRequired || strategyReviewRequired || approvalPolicy.required || routing.mismatch,
+           routing.mismatch ? "priority_review" : spamSuppressed ? "spam_suppressed" : "standard",
+        escalationRequired: !spamSuppressed && (securityReviewRequired || conductReviewRequired || smartEscalationRequired || strategyReviewRequired || approvalPolicy.required || routing.mismatch),
       });
-      const draftId = stableId("drf", run.id, sha256Hex(bodyText));
-      const approval = this.context.config.approvalsEnforced && approvalPolicy.required
+      const draftId = spamSuppressed ? null : stableId("drf", run.id, sha256Hex(bodyText));
+      const approval = !spamSuppressed && this.context.config.approvalsEnforced && approvalPolicy.required
         ? buildApprovalRequest({
             conversationId,
             targetType: "reply_draft",
@@ -796,7 +816,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         : null;
       const completedAt = new Date().toISOString();
       const conversationOpen = ["open", "pending"].includes(String(conversation.status || "").toLowerCase());
-      const followUp = scheduleFollowUp && !securityReviewRequired && !conduct.automationBlocked && !smartEscalationRequired && !finalStrategy?.humanReviewRequired &&
+      const followUp = !spamSuppressed && scheduleFollowUp && !securityReviewRequired && !conduct.automationBlocked && !smartEscalationRequired && !finalStrategy?.humanReviewRequired &&
          !responseIntelligence.humanReviewRequired && !responseIntelligence.clarificationRequired && smartContext.memory?.contactPreference !== "no_follow_up" &&
             conversationOpen && summary.followUpNeeded
         ? {
@@ -834,7 +854,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         moderation,
         summary,
         evidence,
-        draft: {
+        draft: spamSuppressed ? null : {
           id: draftId,
           channel: conversation.channel,
           policyKey: effectivePolicy.key,
@@ -901,7 +921,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         responseSha256: sha256Hex(allResponses),
       });
 
-      const holdReason = primaryHoldReason({ intelligence: responseIntelligence, approval: Boolean(approval),
+      const holdReason = spamSuppressed ? null : primaryHoldReason({ intelligence: responseIntelligence, approval: Boolean(approval),
         attachmentReview: Boolean(formProcessing?.digest?.attachmentReviewRequired), enabled: this.context.config.autonomousRepliesEnabled !== false });
       if (holdReason) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: conversation.channel,
         outcome: 'held_for_review', reason: holdReason });
@@ -919,7 +939,9 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         citedEvidenceCount: usedEvidence.length,
         responseIntelligence,
         formProcessing: formProcessing?.digest ? { formKey: formProcessing.digest.formKey, matchedRequest: Boolean(formProcessing.matchedFormRequestId) } : null,
-        draft: { id: draftId, status: approval ? "pending_approval" : "draft", requiresApproval: Boolean(approval) },
+        draft: spamSuppressed ? null : { id: draftId, status: approval ? "pending_approval" : "draft", requiresApproval: Boolean(approval) },
+        suppressed: spamSuppressed,
+        approvalReasons: approvalPolicy.reasons,
         approval: approval ? { id: approval.id, status: "pending" } : null,
         followUp: followUp ? { id: followUp.id, dueAt: followUp.dueAt } : null,
       };
