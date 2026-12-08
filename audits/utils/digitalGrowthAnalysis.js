@@ -42,7 +42,7 @@ textual usefulness, internal linking, entity clarity, and structured-data/visibl
 - This is a repository/live-markup readiness audit, not a measured performance audit. Complete means the supplied technical and conversion-journey evidence has been reviewed, \
 not that growth targets have been achieved. Missing analytics and Search Console exports must remain explicit measurement limitations; they do not by themselves make \
 the technical review incomplete. Failed or missing required crawl/repository evidence still makes the review Incomplete.
-- Use null, not a low or invented score, for traffic growth, sign-up rate, or podcast click-throughs when the corresponding measurements were not supplied. \
+- Use null, not a low or invented score, for traffic growth, sign-up rate or podcast click-throughs when the corresponding measurements were not supplied. \
 Assess observed journey defects separately.
 - Free-review fragments collectively cover the supplied bounded bundle. A fragment boundary is not proof that the original website or its data is missing. Check the \
 authoritative scope and coverage supplied alongside the reviews; genuine sampling/compaction limits remain limitations. Do not infer site-wide defects from aggregate \
@@ -390,11 +390,11 @@ function enforcePayloadBudget(evidence, maxChars = Number(process.env.DIGITAL_GR
 function deterministicAnalysisFallback(payload, reason) {
   const input = obj(payload);
   const heuristic = arr(input.heuristicIssues).slice(0, 80);
-  const findings = heuristic.map((item, index) => normaliseFinding({
+  const findings = reviewWebsiteRows(heuristic.map((item, index) => normaliseFinding({
     ...obj(item),
     findingId: item?.findingId || item?.issueId || item?.id || `DG-H-${String(index + 1).padStart(3, "0")}`,
     confidence: item?.confidence || "Needs Verification",
-  }, index));
+  }, index)));
   const hasDeterministicEvidence = findings.length > 0
     && (arr(input.priorityPages).length > 0
       || arr(input.coverage).length > 0
@@ -456,7 +456,7 @@ function assessmentContext(evidence) {
   return {
     scope: "repository-and-live-markup-readiness",
     measuredPerformanceVerified: false,
-    measurementAvailability: evidence.measurementAvailability,
+    measurementAvailability: websiteScopedMeasurementFlags(evidence.measurementAvailability),
     inventory: evidence.inventory,
     coverage: evidence.coverage,
     reviewedPriorityRoutes: arr(evidence.priorityPages).map(page => page.route),
@@ -466,7 +466,7 @@ function assessmentContext(evidence) {
 }
 
 function applyMeasurementScope(analysis, evidence) {
-  const availability = evidence.measurementAvailability || {};
+  const availability = websiteScopedMeasurementFlags(evidence.measurementAvailability);
   const measurementKeys = {
     trafficGrowth: "analyticsExportSupplied",
     newsletterSignUpRate: "analyticsExportSupplied",
