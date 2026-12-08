@@ -458,6 +458,38 @@ test("AI drafting rejects evidence references that were not returned by approved
   assert.equal(runs[0].status, "failed");
 });
 
+test("AI drafting accepts the exact sanitised evidence reference shown to the model", async () => {
+  const d1 = new SqliteD1();
+  const { conversationId, messageId } = seedConversation(d1, { workflow: "social_comment_moderation", channel: "social" });
+  const aiRepository = new CommsAiRepository(d1);
+  const indexedReference = "https://jonathan-harris.online/podcast\u200b";
+  const promptReference = "https://jonathan-harris.online/podcast";
+  const responses = {
+    commsHubTriage: { intent: "podcast_contribution", confidence: 0.9, urgency: 0.2, commercialValue: 0.2, reputationalRisk: 0.1, customerImpact: 0.2, rationale: "Contribution" },
+    commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: 0.9, severity: 0.1, rationale: "Safe", recommendedAction: "reply" },
+    commsHubSummary: { summary: "Contribution received.", unresolvedActions: [], sourceMessageIds: [messageId], nextAction: "Review", followUpNeeded: false },
+    commsHubDraftSocial: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [promptReference] },
+    commsHubDraftComplex: { bodyText: "Thank you. We will review the supplied case study.", evidenceSourceReferences: [promptReference] },
+  };
+  const context = {
+    config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: 0.2, aiApprovalPriorityScore: 60 },
+    repository: { async getConversation() { return rowConversation(d1, conversationId, { workflow: "social_comment_moderation", channel: "social" }); } },
+    aiRepository,
+    aiSearch: { async searchApproved() { return [{ indexId: "hive", sourceReference: indexedReference, excerpt: "Approved case study review procedure.", title: "Review process", score: 1,
+      contentSha256: "sanitised-reference-test", metadata: { url: "https://jonathan-harris.online/podcast" } }]; } },
+  };
+  const service = new CommsHubAiWorkflowService({
+    context,
+    aiRequest: async (routeName) => ({ content: JSON.stringify(responses[routeName]), providerId: "fake", model: "fake", routeKey: routeName }),
+  });
+
+  const result = await service.analyseConversation(conversationId);
+  assert.equal(result.citedEvidenceCount, 1);
+  assert.equal(result.draft.status, "draft");
+  const runs = d1.db.prepare(`SELECT status FROM comms_hub_ai_runs WHERE conversation_id = ?`).all(conversationId);
+  assert.equal(runs[0].status, "complete");
+});
+
 test("High-risk social moderation requires a scope-matched approval before provider execution", async () => {
   const d1 = new SqliteD1();
   const { conversationId } = seedConversation(d1, { workflow: "social_comment_moderation", channel: "social" });

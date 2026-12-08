@@ -165,6 +165,10 @@ function evidencePrompt(evidence) {
   }));
 }
 
+function safeEvidenceReference(value) {
+  return sanitiseUntrustedText(value, 2000);
+}
+
 function firstPartyBookEvidence(smartContext = {}) {
   return (smartContext.verifiedBookCandidates || []).flatMap((book) => {
     const sourceReference = String(book?.bookUrl || "").trim();
@@ -735,14 +739,22 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const citedReferences = Array.isArray(resolvedDraftCall.parsed?.evidenceSourceReferences)
         ? [...new Set(resolvedDraftCall.parsed.evidenceSourceReferences.map(String))]
         : [];
-      const allowedReferences = new Set(draftEvidence.map((item) => item.sourceReference));
+      const evidenceByPromptReference = new Map();
+      const ambiguousPromptReferences = new Set();
+      for (const item of draftEvidence) {
+        const reference = safeEvidenceReference(item.sourceReference);
+        if (!reference) continue;
+        if (evidenceByPromptReference.has(reference)) ambiguousPromptReferences.add(reference);
+        else evidenceByPromptReference.set(reference, item);
+      }
+      const allowedReferences = new Set([...evidenceByPromptReference.keys()].filter((reference) => !ambiguousPromptReferences.has(reference)));
       if (citedReferences.some((reference) => !allowedReferences.has(reference))) {
         throw new CommsHubError(422, "reply_evidence_reference_invalid", "The draft cited evidence that was not returned by an approved index.", {
           failureClass: "recoverable",
           publicMessage: "The reply cited an invalid source.",
         });
       }
-      const usedEvidence = evidence.filter((item) => citedReferences.includes(item.sourceReference));
+      const usedEvidence = citedReferences.map((reference) => evidenceByPromptReference.get(reference)).filter(Boolean);
       const validatedBodyText = spamSuppressed ? "" : validateDraft(resolvedDraftCall.parsed, draftValidationPolicy, usedEvidence.map((item) => item.id));
       const bodyText = spamSuppressed ? "" : applyBritishEnglishReplacements(normaliseCogniPalBrandIdentity(validatedBodyText, brandGrounding));
       const outputConduct = this.context.config.badLanguageBlockEnabled ? scanOutboundLanguagePolicy(bodyText) : { detected: false, reasons: [] };
