@@ -151,9 +151,9 @@ function quizState(conversation) {
   }
   const latest = inboundMessages(conversation).at(-1);
   const answerMatch = String(latest?.body_text || latest?.body || "").trim().match(
-    /^(?:i(?:'ll| will)?\s+(?:go|choose)\s+with\s+|i\s+think\s+(?:it(?:'s| is)\s+)?|answer\s*[:=-]?\s*)?([ABCD])(?:\b|[\).])/i);
+    /^(?:i(?:'ll| will)?\s+(?:go|choose)\s+with\s+|i\s+think\s+(?:it(?:'s| is)\s+)?|answer\s*[:=-]?\s*)?([ABCD])[\s.!?)]*$/i);
   const latestText = latestInboundText(conversation, 2000).toLowerCase();
-  const quizRequested = /\b(?:quiz\s+me|test\s+me|challenge\s+me|(?:give|ask|send|show)\s+me\s+(?:a|another|the|today's)\s+(?:quiz|(?:multiple[- ]choice|practice|quiz)\s+question)|(?:start|continue|take|try|play)\s+(?:a|the|another|today's)\s+quiz|(?:today's|daily)\s+quiz)\b/i.test(latestText) || /^(?:quiz|a quiz|next question)[.!?]*$/i.test(latestText.trim());
+  const quizRequested = /\b(?:quiz\s+me|test\s+me|challenge\s+me|(?:give|ask|send|show)\s+me\s+(?:a|another|the|today['’]s)\s+(?:quiz|(?:multiple[- ]choice|practice|quiz)\s+question)|(?:start|continue|take|try|play)\s+(?:a|the|another|today['’]s)\s+quiz|(?:today['’]s|daily)\s+quiz)\b/i.test(latestText) || /^(?:quiz|a quiz|next question)[.!?]*$/i.test(String(latest?.body_text || latest?.body || '').trim());
   return Object.freeze({
     active: Boolean(quizRequested || (question && answerMatch)),
     quizRequested,
