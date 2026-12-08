@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { getWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
 
 const ISSUE_URL = "https://github.com/Jonathan-Harris1975/jonathan-harris-website/issues/170";
 const ISSUE_API = "https://api.github.com/repos/Jonathan-Harris1975/jonathan-harris-website/issues/170";
-const STATIC_SITEMAP = "https://raw.githubusercontent.com/Jonathan-Harris1975/jonathan-harris-website/main/sitemap.xml";
+const WEBSITE_SOURCE = "https://raw.githubusercontent.com/Jonathan-Harris1975/jonathan-harris-website/";
 const SITE = "https://jonathan-harris.online";
+const RELEASE = SITE + "/release.json";
+const CRAWLER_CHECKSUMS = SITE + "/config/crawler-checksums.json";
 const VALID_STATUSES = new Set(["passed", "failed", "not_verified"]);
 
 function clean(value) {
@@ -39,13 +42,53 @@ function sitemapEntries(xml) {
   return new Map(rows.map((row) => [row.loc, row.lastmod]));
 }
 
+async function websiteRelease(fetchImpl, options) {
+  const response = await fetchImpl(RELEASE, options);
+  if (!response.ok) return null;
+  const value = await response.json().catch(() => null);
+  return value?.branch === "main" && value.deployment === "cloudflare-pages"
+    && /^[a-f0-9]{40}$/.test(value.commit_sha || "") ? value.commit_sha : null;
+}
+
+function staticProjection(staticXml, live) {
+  // Pages retains the static entries when appending runtime URLs. Recreate only
+  // the governed layer, in source order, and confirm its exact build checksum.
+  return staticXml.replace(/<url\b[^>]*>[\s\S]*?<\/url>/gi, (block) => {
+    const loc = /<loc>\s*([^<]+?)\s*<\/loc>/i.exec(block)?.[1]?.trim();
+    const date = live.get(loc) || "";
+    const current = /(<lastmod>\s*)([^<]+?)(\s*<\/lastmod>)/i.exec(block);
+    // Do not infer a new XML layout. This is the exact format used by the
+    // website generator for optional YYYY-MM-DD lastmod values.
+    if (current) {
+      return date ? block.replace(current[0], () => current[1] + date + current[3])
+        : block.replace(/^[ \t]*<lastmod>[^<]+<\/lastmod>\r?\n/m, "");
+    }
+    return date ? block.replace(/^( +)(<\/url>)$/m, "$1  <lastmod>" + date + "</lastmod>\n$1$2") : block;
+  });
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
 async function probeR2Sitemap(fetchImpl) {
-  const options = { signal: AbortSignal.timeout(12000) };
-  const [manifestResponse, sitemapResponse, staticResponse] = await Promise.all([
+  const options = { signal: AbortSignal.timeout(12000), cache: "no-store", redirect: "error" };
+  const revision = await websiteRelease(fetchImpl, options);
+  if (!revision) {
+    return { status: "not_verified", reason: "Production Website release SHA could not be established", evidence: [RELEASE] };
+  }
+  const staticSitemap = WEBSITE_SOURCE + revision + "/sitemap.xml";
+  const [manifestResponse, sitemapResponse, staticResponse, checksumResponse] = await Promise.all([
     fetchImpl(SITE + "/blog/posts.json", options),
     fetchImpl(SITE + "/sitemap.xml", options),
-    fetchImpl(STATIC_SITEMAP, options),
+    fetchImpl(staticSitemap, options),
+    fetchImpl(CRAWLER_CHECKSUMS, options).catch(() => null),
   ]);
+  if (await websiteRelease(fetchImpl, options) !== revision) {
+    return { status: "not_verified", reason: "Website release changed during sitemap verification", evidence: [RELEASE] };
+  }
   if (!manifestResponse.ok || !sitemapResponse.ok) {
     return { status: "failed", reason: "Live R2 manifest or sitemap returned non-200", evidence: [] };
   }
@@ -63,9 +106,15 @@ async function probeR2Sitemap(fetchImpl) {
   const live = sitemapEntries(xml);
   const governed = sitemapEntries(staticXml);
   if (!live || !governed) return { status: "failed", reason: "Sitemap XML is malformed or contains duplicate URLs", evidence: [] };
-  const altered = [...governed].filter(([url, date]) => !live.has(url) || live.get(url) !== date);
-  if (altered.length) {
-    return { status: "failed", reason: altered.length + " governed static sitemap URLs or dates are missing or changed", evidence: [STATIC_SITEMAP] };
+  const missingStatic = [...governed.keys()].filter((url) => !live.has(url)
+    && !(items.length === 0 && url === SITE + "/blog/weekly/"));
+  if (missingStatic.length) {
+    return { status: "failed", reason: missingStatic.length + " governed static sitemap URLs are missing", evidence: [staticSitemap] };
+  }
+  const changed = [...governed].filter(([url, date]) => live.has(url) && live.get(url) !== date);
+  const invalidStaticDates = changed.filter(([url]) => live.get(url) && !validDate(live.get(url)));
+  if (invalidStaticDates.length) {
+    return { status: "failed", reason: invalidStaticDates.length + " governed static sitemap dates are invalid", evidence: [staticSitemap] };
   }
   const slugs = items.map((row) => row?.slug);
   if (slugs.some((slug) => typeof slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug))
@@ -91,11 +140,32 @@ async function probeR2Sitemap(fetchImpl) {
       || Number(sitemapResponse.headers.get("x-blog-posts-in-sitemap")) !== items.length) {
     return { status: "failed", reason: "Sitemap runtime has not confirmed R2 manifest parity", evidence: [SITE + "/sitemap.xml"] };
   }
+  if (changed.length) {
+    const proof = checksumResponse?.ok ? await checksumResponse.json().catch(() => null) : null;
+    const entry = proof?.files?.["sitemap.xml"];
+    if (entry?.url !== SITE + "/sitemap.xml" || !/^[a-f0-9]{64}$/.test(entry.sha256 || "")) {
+      return { status: "not_verified", reason: "Static sitemap dates differ and the deployed build checksum is unavailable",
+        evidence: [staticSitemap, CRAWLER_CHECKSUMS] };
+    }
+    // An empty R2 archive is removed by the runtime; preserve its source value
+    // when reconstructing the static fingerprint.
+    const projectedDates = new Map(live);
+    if (items.length === 0 && !live.has(SITE + "/blog/weekly/") && governed.has(SITE + "/blog/weekly/")) {
+      projectedDates.set(SITE + "/blog/weekly/", governed.get(SITE + "/blog/weekly/"));
+    }
+    const observed = createHash("sha256").update(staticProjection(staticXml, projectedDates)).digest("hex");
+    if (observed !== entry.sha256) {
+      return { status: "failed", reason: changed.length + " governed static sitemap dates do not match the deployed build checksum",
+        evidence: [staticSitemap, CRAWLER_CHECKSUMS] };
+    }
+  }
   return {
     status: "passed",
     reason: "Verified " + items.length + " R2 articles and " + governed.size
-      + " governed static URLs in canonical sitemap (" + live.size + " unique URLs)",
-    evidence: [SITE + "/sitemap.xml", SITE + "/blog/posts.json", STATIC_SITEMAP],
+      + " governed static URLs in canonical sitemap (" + live.size + " unique URLs)"
+      + (changed.length ? "; " + changed.length + " build-generated dates verified by checksum" : ""),
+    evidence: [SITE + "/sitemap.xml", SITE + "/blog/posts.json", RELEASE, staticSitemap,
+      ...(changed.length ? [CRAWLER_CHECKSUMS] : [])],
   };
 }
 

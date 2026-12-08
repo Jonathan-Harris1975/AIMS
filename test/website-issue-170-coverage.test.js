@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { getWebsiteAuditPolicy } from "../audits/utils/websiteAuditPolicy.js";
 import { buildWebsiteAuditHtml } from "../audits/utils/websiteAuditCouncil.js";
 import {
@@ -9,12 +10,16 @@ import {
 } from "../audits/utils/websiteIssue170Coverage.js";
 
 const site = "https://jonathan-harris.online";
+const deployedSha = "a".repeat(40);
+const staticSitemap = "https://raw.githubusercontent.com/Jonathan-Harris1975/jonathan-harris-website/" + deployedSha + "/sitemap.xml";
 const issueApi = "https://api.github.com/repos/Jonathan-Harris1975/jonathan-harris-website/issues/170";
 const acceptance = getWebsiteAuditPolicy().issue170Acceptance;
 
 function mockFetch({
   issueAvailable = true, extraIssueLine = "", amendedIssue = false,
   sitemapMissing = false, staticMissing = false, dateMissing = false, headersValid = true,
+  staticDate = "", builtDate = staticDate, checksumAvailable = true,
+  releaseAvailable = true, releaseChanges = false,
   manifest = [{ slug: "2026-w46-weekly-publish", published_at: "2026-11-16T09:00:00Z" }],
 } = {}) {
   const checklist = acceptance.rules.filter((r) => r.issueText)
@@ -23,6 +28,7 @@ function mockFetch({
   if (extraIssueLine) checklist.push("- [ ] " + extraIssueLine);
 
   const staticRows = [site + "/", site + "/blog/", site + "/ebooks/"];
+  const asStaticRows = (date) => staticRows.map((loc) => ({ loc, date: loc.endsWith("/ebooks/") ? date : "" }));
   const postRows = manifest.filter((_, index) => !sitemapMissing || index > 0)
     .map((row) => ({
       loc: site + "/blog/posts/" + row.slug + "/",
@@ -32,12 +38,14 @@ function mockFetch({
     + rows.map((row) => "<url><loc>" + row.loc + "</loc>"
       + (row.date ? "<lastmod>" + row.date + "</lastmod>" : "") + "</url>").join("")
     + "</urlset>";
-  const staticXml = xml(staticRows.map((loc) => ({ loc })));
+  const staticXml = xml(asStaticRows("2026-06-22"));
+  const generatedXml = xml(asStaticRows(builtDate || "2026-06-22"));
   const liveXml = xml([
-    ...staticRows.filter((row) => !staticMissing || !row.endsWith("/ebooks/")).map((loc) => ({ loc })),
+    ...asStaticRows(staticDate || "2026-06-22").filter((row) => !staticMissing || !row.loc.endsWith("/ebooks/")),
     ...postRows,
   ]);
 
+  let releaseReads = 0;
   return async (url) => {
     if (url === issueApi) {
       if (!issueAvailable) return new Response("not found", { status: 503 });
@@ -60,9 +68,21 @@ function mockFetch({
         },
       });
     }
-    if (url === "https://raw.githubusercontent.com/Jonathan-Harris1975/jonathan-harris-website/main/sitemap.xml") {
-      return new Response(staticXml, { status: 200 });
+    if (url === site + "/release.json") {
+      releaseReads += 1;
+      if (!releaseAvailable) return new Response("not found", { status: 503 });
+      return Response.json({
+        branch: "main", deployment: "cloudflare-pages",
+        commit_sha: releaseChanges && releaseReads > 1 ? "b".repeat(40) : deployedSha,
+      });
     }
+    if (url === site + "/config/crawler-checksums.json") {
+      if (!checksumAvailable) return new Response("not found", { status: 404 });
+      return Response.json({ files: { "sitemap.xml": {
+        url: site + "/sitemap.xml", sha256: createHash("sha256").update(generatedXml).digest("hex"),
+      } } });
+    }
+    if (url === staticSitemap) return new Response(staticXml);
     throw Error("Unexpected fetch: " + url);
   };
 }
@@ -135,6 +155,40 @@ test("sitemap requires every governed URL and the actual publication dates", asy
     const coverage = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch(input) });
     const sitemap = coverage.rows.find((row) => row.id === "W170-12");
     assert.equal(sitemap.status, "failed");
+  }
+});
+
+test("build-generated static dates pass only with a matching deployed checksum", async () => {
+  const matching = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch({ staticDate: "2026-11-16" }) });
+  const verified = matching.rows.find((row) => row.id === "W170-12");
+  assert.equal(verified.status, "passed");
+  assert.match(verified.reason, /1 build-generated dates verified by checksum/);
+  assert.ok(verified.evidence.includes(staticSitemap));
+
+  const tampered = await buildWebsiteIssue170Coverage({
+    fetchImpl: mockFetch({ staticDate: "2026-11-17", builtDate: "2026-11-16" }),
+  });
+  const mismatch = tampered.rows.find((row) => row.id === "W170-12");
+  assert.equal(mismatch.status, "failed");
+  assert.match(mismatch.reason, /do not match the deployed build checksum/);
+
+  const unavailable = await buildWebsiteIssue170Coverage({
+    fetchImpl: mockFetch({ staticDate: "2026-11-16", checksumAvailable: false }),
+  });
+  assert.equal(unavailable.rows.find((row) => row.id === "W170-12").status, "not_verified");
+});
+
+test("bad dates and missing R2 rows are not excused by generated static dates", async () => {
+  for (const options of [{ staticDate: "2026-02-30" }, { staticDate: "2026-11-16", sitemapMissing: true }]) {
+    const coverage = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch(options) });
+    assert.equal(coverage.rows.find((row) => row.id === "W170-12").status, "failed");
+  }
+});
+
+test("a missing release marker or a deployment race cannot certify static sitemap parity", async () => {
+  for (const options of [{ releaseAvailable: false }, { releaseChanges: true }]) {
+    const coverage = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch(options) });
+    assert.equal(coverage.rows.find((row) => row.id === "W170-12").status, "not_verified");
   }
 });
 
