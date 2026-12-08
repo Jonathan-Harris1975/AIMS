@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { chromium } from "playwright-core";
 import { compactWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
 import { digitalGrowthObservedFacts } from "./digitalGrowthAnalysis.js";
-import { authoritativeScore, reconcileWebsiteScores, reconcileWebsiteRecommendations, reviewWebsiteRows, websiteScopedScorecard } from "./websiteAuditIntegrity.js";
+import { authoritativeScore, reconcileWebsiteScores, reconcileWebsiteRecommendations, finaliseWebsiteEvidence, reviewWebsiteRows, websiteScopedScorecard } from "./websiteAuditIntegrity.js";
 
 export const WEBSITE_AUDIT_COUNCIL_MEMBERS = Object.freeze([
   { seat: 1, role: "Council Chair / Systems Integrator", remit: "Reconcile all three audits, resolve dependencies and produce one implementation order." },
@@ -45,7 +45,7 @@ Non-negotiable rules:
 - KDP sales, orders, revenue, royalties, pricing, publishing and edition availability are outside this website audit. Assess website navigation, link integrity and on-page CTA journeys only. Never make these business metrics blockers, objectives, scores or RAMS tasks.
 - Use the supplied authoritative score table directly. SEO/AEO/GEO source scores are 0–100 and convert by dividing by ten exactly once. Council scores are 0–10 or null, preserve decimals; never substitute placeholder values. Do not conflate conversion support, click-through and actual sales. Missing source metrics stay unscored.
 - Treat a completed report and passed release as separate concepts. A blocked release cannot meet the target, regardless of numerical score.
-- Before suggesting a fix, reconcile original observations and the current source revision, expected redirects, intentional noindex confirmation routes, and already implemented controls. If the defect is not reproducible, record a verification limitation rather than a code change. Do not remove intentional noindex on confirmation routes or recommend new tracking from missing exports.
+- Before suggesting a fix, reconcile original observations and the current source revision, expected redirects, intentional noindex confirmation routes, and already implemented controls. A list slice is not character truncation: verify the data type and actual rendered heading before proposing a generator change. Question headings alone are not proof of a visible FAQ block. If the defect is not reproducible, record a verification limitation rather than a code change. Do not remove intentional noindex on confirmation routes or recommend new tracking from missing exports.
 - Treat supplied evidence as the only source of truth. Never invent analytics, traffic, sales, search volume, browser runs, screenshots, files or test results.
 - Original observedPageFacts override conflicting model summaries. Inspect schemaTypes and journeyLinks before claiming missing structured data or CTAs.
 - A newsletter link may be labelled as a glossary download. Skip links, brand/home links and separate desktop/mobile menus are valid navigation patterns.
@@ -612,14 +612,14 @@ report formats agree on synthesis state.",
   return result;
 }
 
-function normaliseScoreRow(row, allowNull = true) {
+function normaliseScoreRow(row) {
   const source = obj(row);
   const value = authoritativeScore(source.score, 10);
-  const hasScore = value !== null;
+  const hasScore = value !== null && !/^not scored/i.test(text(source.status));
   return {
     score: hasScore ? value : null,
     basis: text(source.basis || source.rationale) || (hasScore ? "No separate basis was returned by the council." : "The council did not return a defensible score."),
-    status: text(source.status) || (hasScore ? "Scored" : (allowNull ? "Not Scored" : "Not Scored")),
+    status: hasScore && !/^not scored/i.test(text(source.status)) ? (text(source.status) || "Scored") : "Not Scored - Source Evidence Not Supplied",
   };
 }
 
@@ -934,7 +934,7 @@ synthesis directly from the retained source ledgers without inventing evidence. 
 }
 
 function retainWebsiteFindings(report, sources) {
-  return reconcileWebsiteRecommendations(retainAuditSourceFindings(report, sources));
+  return finaliseWebsiteEvidence(retainAuditSourceFindings(report, sources), sources);
 }
 
 export async function runWebsiteAuditCouncil(stageReports, {
@@ -954,8 +954,8 @@ export async function runWebsiteAuditCouncil(stageReports, {
     const reviews = await reviewAuditEvidence(payload, resilientRequest);
     const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
-        ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
         ["scorecard", ["scorecard"], "Use the direct source score table; do not recalculate known scores. Mark other lenses unscored without defensible evidence. One short reason per lens."],
+        ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
         ["council-record", ["councilRecord"],
           "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
           "Include substantive vote decisions and outcomes. Exact numbered roles: " +
