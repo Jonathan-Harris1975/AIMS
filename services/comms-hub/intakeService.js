@@ -61,7 +61,11 @@ export async function ingestJotformAttachments({ intake, context, logger = null 
 export async function processJotformIntake({ envelope, correlationId, context, now = new Date() }) {
   const identifiers = resolveJotformWebhook(envelope);
   const submission = await context.jotform.verifySubmission(identifiers);
-  const intake = buildJotformIntake({ ...identifiers, submission, correlationId, now, sourceTimeZone: context.config?.jotformSourceTimeZone || "UTC" });
+  let intake = buildJotformIntake({ ...identifiers, submission, correlationId, now, sourceTimeZone: context.config?.jotformSourceTimeZone || "UTC" });
+  if (context.repository.resolvePrimaryEmailContactId) {
+    const contactId = await context.repository.resolvePrimaryEmailContactId(intake.contact.email, intake.contactId);
+    intake = Object.freeze({ ...intake, contactId });
+  }
   const persistence = await context.repository.persistJotformIntake(intake);
   const formProcessing = context.formProcessingService?.registerVerifiedSubmission
     ? await context.formProcessingService.registerVerifiedSubmission({ intake, duplicate: persistence.duplicate })
