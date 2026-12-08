@@ -51,7 +51,7 @@ test("website envelope accepts exact measured zero, holds partial and refuses mi
   const e = compactWebsiteAuditInputs({ digitalGrowth: { measuredEvidence: raw } }).digitalGrowth.measuredEvidence;
   assert.deepEqual(e.sources.searchConsole.metrics, { clicks: 0, impressions: 90 });
   assert.equal(e.sources.analytics.status, "partial");
-  assert.equal(e.sources.sales.status, "invalid");
+  assert.equal(e.sources.sales, undefined);
   assert.equal(e.sources.fieldCoreWebVitals.metrics, undefined);
   assert.equal(compactWebsiteMeasurement({ ...raw, origin: "https://other.example" }).period, null);
   assert.equal(compactWebsiteMeasurement({ ...raw, period: { ...raw.period, end: "2026-11-29" } }).period, null);
