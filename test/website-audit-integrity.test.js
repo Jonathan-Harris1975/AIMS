@@ -49,9 +49,13 @@ test("source IDs prevent misleading actions from bypassing filters and group rep
       { actionId: "A-2", title: "Install tracking", sourceFindingIds: ["DG-001"] },
     ],
     masterIssueLedger: [
-      { findingId: "C-1", title: "Fix navigation", sourceFindingIds: ["MUX-001"], classification: "code_fix", confidence: "Confirmed", affectedPaths: ["invented.js"], evidence: ["Observed nav"], exactRemediation: "Change the navigation" },
+      { findingId: "C-1", title: "Fix navigation", sourceFindingIds: ["MUX-001"], classification: "code_fix", 
+        confidence: "Confirmed", affectedPaths: ["invented.js"], evidence: ["Observed nav"], 
+        exactRemediation: "Change the navigation" },
       { findingId: "C-2", title: "Verify another navigation symptom", sourceFindingIds: ["MUX-002"], classification: "manual_review" },
-      { findingId: "C-3", title: "Fix target sizing", sourceFindingIds: ["MUX-003"], classification: "code_fix", confidence: "Confirmed", affectedPaths: ["assets/css/site.css"], evidence: ["Observed target sizing"], exactRemediation: "Set the observed undersized control to its required size" },
+      { findingId: "C-3", title: "Fix target sizing", sourceFindingIds: ["MUX-003"], classification: "code_fix", 
+        confidence: "Confirmed", affectedPaths: ["assets/css/site.css"], evidence: ["Observed target sizing"], 
+        exactRemediation: "Set the observed undersized control to its required size" },
     ],
   }, stages);
   assert.deepEqual(result.topActions.map(row => row.actionId), ["A-2"]);
