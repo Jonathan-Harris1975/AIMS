@@ -395,6 +395,27 @@ export class CommsHubEmailPollWorker {
         return { skipped: true, reason: 'lease_lost' };
       }
 
+      // A prior mailbox-level poll incident is self-healed once a complete
+      // poll has caught up. Message-level quarantines remain untouched.
+      if (handledCount < batchLimit && this.context.quarantineService?.resolve) {
+        const quarantineId = stableId('qua', 'email_poll', `${accountKey}:${mailbox}`);
+        try {
+          const quarantine = await this.context.operationsRepository.getQuarantineItem?.(quarantineId);
+          if (quarantine?.status === 'quarantined') {
+            await this.context.quarantineService.resolve(quarantineId,
+              { actor: 'email-poll-worker', role: 'system' },
+              { disposition: 'resolved', reason: `Mailbox polling recovered and caught up through UID ${completedUid}.` });
+          }
+        } catch (error) {
+          log.warn('commsHub.emailPoll.recoveryQuarantineResolutionFailed', {
+            workerId: this.workerId,
+            accountKey,
+            mailbox,
+            error: safeErrorLog(error),
+          });
+        }
+      }
+
       const attachmentCount = results.reduce((total, item) => total + (item.attachments?.length || 0), 0);
       log.info('commsHub.emailPoll.complete', {
         workerId: this.workerId,

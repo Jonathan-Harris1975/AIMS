@@ -9,7 +9,7 @@ const now = new Date("2026-11-30T12:00:00.000Z");
 const raw = Buffer.from("Subject: private-fixture-enquiry\r\n\r\nRaw bytes to preserve privately.");
 
 function fixture({ state = { last_uid: 95, uid_validity: 7 }, cursor = { highestUid: 100, uidValidity: 7 }, messages = [], receipt = true } = {}) {
-  const calls = { fetch: [], persist: [], complete: [], fail: [], r2: [], quarantine: [] };
+  const calls = { fetch: [], persist: [], complete: [], fail: [], r2: [], quarantine: [], resolved: [] };
   const stateById = new Map();
   const context = {
     config: {
@@ -46,8 +46,13 @@ function fixture({ state = { last_uid: 95, uid_validity: 7 }, cursor = { highest
       calls.quarantine.push(input);
       if (!receipt) return null;
       const id = stableId("qua", input.sourceType, input.sourceId);
-      stateById.set(id, { id, payload_reference: input.payloadReference, metadata: input.metadata });
+      stateById.set(id, { id, status: "quarantined", payload_reference: input.payloadReference, metadata: input.metadata });
       return { id };
+    }, async resolve(id, identity, decision) {
+      calls.resolved.push({ id, identity, decision });
+      const current = stateById.get(id);
+      if (current) current.status = decision.disposition;
+      return current;
     } },
   };
   return { calls, context, state, cursor, run: () => new CommsHubEmailPollWorker({ context }).runOnce({ now }) };
@@ -93,6 +98,22 @@ test("a poison sender or parse failure is archived privately before later mail i
   assert.equal(calls.quarantine[0].payloadReference, calls.r2[0].key);
   assert.ok(!JSON.stringify(calls.quarantine).includes("private-fixture-enquiry"));
   assert.ok(calls.fetch.every((call) => call.limit === 1 && call.includeRaw));
+});
+
+test("a recovered mailbox poll automatically resolves only the mailbox-level quarantine", async () => {
+  const { calls, context, run } = fixture({ messages: [] });
+  const id = stableId("qua", "email_poll", "info:INBOX");
+  context.operationsRepository.getQuarantineItem = async (quarantineId) => quarantineId === id
+    ? { id, status: "quarantined", source_type: "email_poll" }
+    : null;
+
+  const result = await run();
+
+  assert.equal(result.processed, 0);
+  assert.equal(calls.resolved.length, 1);
+  assert.equal(calls.resolved[0].id, id);
+  assert.equal(calls.resolved[0].decision.disposition, "resolved");
+  assert.match(calls.resolved[0].decision.reason, /caught up through UID 95/);
 });
 
 test("a recovered copy under a new UID generation reuses the same private receipt", async () => {
