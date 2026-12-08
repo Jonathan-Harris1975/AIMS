@@ -392,6 +392,16 @@ test("AI analysis persists intent, priority, evidence, summary, draft, approval 
   const queue = await aiRepository.listPriorityQueue();
   assert.equal(queue[0].id, conversationId);
   assert.equal(queue[0].priority_score, 95);
+
+  // Reanalysis creates one current decision, retaining the old unapproved
+  // draft and approval as history rather than another actionable item.
+  const next = await service.analyseConversation(conversationId);
+  assert.notEqual(next.approval.id, result.approval.id);
+  const refreshed = await aiRepository.getConversationAiState(conversationId);
+  assert.equal(refreshed.approvals.filter(a => a.status === "pending").length, 1);
+  assert.equal(refreshed.approvals.find(a => a.id === result.approval.id).status, "expired");
+  assert.equal(refreshed.drafts.find(d => d.id === result.draft.id).status, "rejected");
+  assert.equal(refreshed.approvals.find(a => a.id === next.approval.id).status, "pending");
 });
 
 test("Intent routing uses the selected workflow policy and escalates a workflow mismatch", async () => {
