@@ -46,6 +46,8 @@ test("Book Feature saves complete evidence without queueing above the authorised
   assert.equal(result.ok, true);
   assert.equal(result.qaPassed, 2);
   assert.equal(result.queued, 1);
+  assert.equal(result.status, "completed");
+  assert.equal(recorded.finish[0].status, "completed");
   assert.equal(result.dispatched, 0);
   assert.equal(recorded.queue.length, 1);
   assert.equal(recorded.queue[0].expectedConfigurationVersion, 3);
@@ -117,5 +119,25 @@ test("Book Feature retains complete extraction evidence and bounds entity analys
   assert.deepEqual(result.candidateSelection, { extracted: 121, selected: 120, deferred: 1 });
   assert.deepEqual(recorded.reports[0].candidateSelection, result.candidateSelection);
   assert.deepEqual(recorded.reports[0].candidates, candidates);
+  assert.equal(recorded.queue.length, 0);
+});
+
+
+test("Book Feature persists the failing assessment stage without retaining private error messages", async () => {
+  const { recorded, options } = fixture({ mode: "assessment" });
+  options.analyse = async () => { throw new Error("private manuscript diagnostic"); };
+  await assert.rejects(runBookFeatureAssessment(options), /private manuscript diagnostic/);
+  assert.equal(recorded.finish[0].status, "blocked");
+  assert.equal(recorded.finish[0].errorCode, "assessment_failed_manuscript_analysis");
+  assert.doesNotMatch(JSON.stringify(recorded.finish), /private manuscript diagnostic/);
+  assert.equal(recorded.queue.length, 0);
+});
+
+test("Book Feature keeps a structured provider error code and records no dispatch", async () => {
+  const { recorded, options } = fixture({ mode: "assessment" });
+  options.researchOrganizations = async () => { throw Object.assign(new Error("private source detail"), { code: "PROVIDER_UNAVAILABLE" }); };
+  await assert.rejects(runBookFeatureAssessment(options), /private source detail/);
+  assert.equal(recorded.finish[0].status, "blocked");
+  assert.equal(recorded.finish[0].errorCode, "PROVIDER_UNAVAILABLE");
   assert.equal(recorded.queue.length, 0);
 });
