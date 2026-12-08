@@ -1,6 +1,12 @@
 // Website-only evidence rules. Source facts are authoritative; the Council owns
 // judgement, not arithmetic, KDP publication outcomes or provider configuration.
-const scopePattern = /\b(?:KDP|Kindle Direct Publishing|ebook sales (?:maximisation|performance|data|exports?|revenue)|sales (?:data|exports?|performance|reports?|metrics|revenue)|(?:Amazon|book|ebook|print|paperback|hardback|Kindle) (?:sales (?:data|figures|exports?|performance|reports?|revenue|metrics|maximisation)|royalties|orders|pricing|publication|publishing|edition availability|format availability)|royalties|salesDataSupplied|ebookSalesMaximisation|ebookSalesPath)\b/i;
+const scopePattern = new RegExp(
+  String.raw`\b(?:KDP|Kindle Direct Publishing|ebook sales (?:maximisation|performance|data|exports?|revenue)|` +
+  String.raw`sales (?:data|exports?|performance|reports?|metrics|revenue)|` +
+  String.raw`(?:Amazon|book|ebook|print|paperback|hardback|Kindle) (?:sales (?:data|figures|exports?|performance|reports?|revenue|metrics|maximisation)|` +
+  String.raw`royalties|orders|pricing|publication|publishing|edition availability|format availability)|royalties|salesDataSupplied|ebookSalesMaximisation|ebookSalesPath)\b`,
+  "i",
+ );
 const text = value => typeof value === "string" ? value : "";
 const array = value => Array.isArray(value) ? value : [];
 const subject = row => typeof row === "string" ? row : [
@@ -48,13 +54,15 @@ export function reconcileWebsiteScores(scorecard, input) {
     const score = authoritativeScore(value, 100);
     scorecard[key] = score === null
       ? { score: null, status: "Not Scored - Source Metric Not Supplied", basis: "No authoritative SEO/AEO/GEO score for this exact lens was supplied; a neighbouring metric cannot substitute." }
-      : { score, status: "Scored from authoritative source", basis: "SEO/AEO/GEO source score " + (score * 10).toFixed(1).replace(/\.0$/, "") + "/100, converted to /10 without Council substitution." };
+      : { score, status: "Scored from authoritative source", 
+        basis: "SEO/AEO/GEO source score " + (score * 10).toFixed(1).replace(/\.0$/, "") + "/100, converted to /10 without Council substitution." };
   }
   // Conversion support (content readiness) is not actual user conversion, nor
   // a proof that every website link and form works.
   const linkScore = authoritativeScore(input?.digitalGrowth?.scorecard?.linkConversionRouteIntegrity, 10);
   scorecard.linkConversionRouteIntegrity = linkScore === null
-    ? { score: null, status: "Not Scored - Source Metric Not Supplied", basis: "No exact source score for link and conversion route integrity; conversion support and measured conversions are different metrics." }
+    ? { score: null, status: "Not Scored - Source Metric Not Supplied", 
+        basis: "No exact source score for link and conversion route integrity; conversion support and measured conversions are different metrics." }
     : { score: linkScore, status: "Scored from authoritative source", basis: "Digital Growth source link and conversion route integrity score (out of ten)." };
   delete scorecard.ebookSalesPath;
   return scorecard;
@@ -63,7 +71,9 @@ export function reconcileWebsiteScores(scorecard, input) {
 // Narrow, evidence-safe rejection of known misleading recommendation patterns.
 // Preserve uncertain defects as verification tasks, never executable code fixes.
 export function reviewWebsiteFinding(row) {
-  if (row && typeof row === "object" && row.objective === "Ebook Sales Maximisation" && /\b(?:cta|website journey|internal link|navigation|discovery)\b/i.test([row.title, row.exactChange, row.exactRemediation].join(" "))) {
+  if (row && typeof row === "object" && row.objective === "Ebook Sales Maximisation" &&
+      /\b(?:cta|website journey|internal link|navigation|discovery)\b/i.test(
+        [row.title, row.exactChange, row.exactRemediation].join(" "))) {
     row = { ...row, objective: "Website ebook discovery and CTA continuity" };
   }
   if (websiteOutOfScope(row)) return null;
@@ -72,12 +82,18 @@ export function reviewWebsiteFinding(row) {
       /(?:remove|indexable|indexing|indexability)/i.test(s)) return null;
   if (/\bconversion\b/i.test(s) && /\b2\s*\/\s*20\b/.test(s)) {
     if (typeof row === "string") return "Verify conversion-support evidence using its actual five-point route rubric; it does not measure conversion outcomes.";
-    return { ...row, title: "Conversion support denominator requires verification", classification: "manual_review", fixClass: "", affectedPaths: [], severity: "Medium", confidence: "Needs Verification", exactChange: "Verify the five-point conversion-support rubric against actual website routes.", exactRemediation: "Verify the five-point conversion-support rubric against actual website routes.", verificationMethod: "Compare original route scores and observed CTA/link evidence; do not infer conversion outcomes." };
+    return { ...row, title: "Conversion support denominator requires verification", 
+      classification: "manual_review", fixClass: "", affectedPaths: [], severity: "Medium", confidence: "Needs Verification", 
+      exactChange: "Verify the five-point conversion-support rubric against actual website routes.", 
+      exactRemediation: "Verify the five-point conversion-support rubric against actual website routes.", 
+      verificationMethod: "Compare original route scores and observed CTA/link evidence; do not infer conversion outcomes." };
   }
   if (/(?:analytics|search console)/i.test(s) && /(?:missing|not supplied|not provided|absent|unavailable)/i.test(s) &&
       /(?:export|measurement|data|tracking)/i.test(s)) {
     if (typeof row === "string") return "Verify existing consent-aware analytics or Search Console evidence; missing exports do not establish a configuration defect.";
-    const verification = "Verify existing consent-aware analytics and Search Console measurement evidence. Missing exports are not proof that tracking or accounts are absent; do not install tracking or change settings without independently verified need.";
+    const verification = "Verify existing consent-aware analytics and Search Console measurement evidence." +
+      " Missing exports are not proof that tracking or accounts are absent;" +
+      " do not install tracking or change settings without independently verified need.";
     return { ...row, title: "Measurement evidence requires verification", confidence: "Needs Verification", severity: "Medium",
       classification: "manual_review", fixClass: "", affectedPaths: [], exactChange: verification, exactRemediation: verification,
       acceptanceCriterion: "Record actual available measurement evidence or an explicit limitation.", verificationMethod: "Inspect existing provider evidence and consent-aware browser behaviour." };
