@@ -85,7 +85,9 @@ NON-NEGOTIABLE OPERATING RULES:
 audit pipelines under websiteAuditPolicy; do not treat their exclusion from this website audit as missing coverage.
 5. If coverage is partial, failed, or not available, state the limitation explicitly and include it in limitations and fullUrlCoverageAppendix.
 6. If repo, workbook, sitemap, feed, and live evidence disagree, state the conflict and mark confidence as Confirmed, Probable, or Needs verification.
-7. Treat unexpected broken URLs and failed fetches as findings. Governed redirects, external buy-now destinations, canonical compatibility aliases and deliberately noindexed form confirmation routes are not content/indexing failures. Do not suggest indexing confirmation routes or penalise excluded redirects. Verify actual target status and canonical intent before proposing any change.
+7. Treat unexpected broken URLs and failed fetches as findings. Governed redirects, external buy-now destinations, canonical compatibility aliases and deliberately noindexed
+form confirmation routes are not content/indexing failures. Do not suggest indexing confirmation routes or penalise excluded redirects. Verify actual target status and
+canonical intent before proposing any change.
 8. Return final scores only when the forensic JSON is evidence-led. If data is unavailable, write "Not verified from supplied context" rather than fabricating measurements.
 9. Scores must be whole-number 0-100 values with grades A=90-100, B=80-89, C=70-79, D=60-69, F<60.
 10. Every Critical and High issue must include exact remediation and a verification method.
@@ -124,8 +126,11 @@ structured-data/visible-content alignment remain primary. Check OAI-SearchBot cr
 requiredOutcome is exact, and allowedFixClass is one of meta_fix, schema_fix, sitemap_fix, internal_link_fix, robots_fix, canonical_fix. Aggregate scores, page-family trends, \
 and R2-hosted podcast/episodes pages must remain classification "manual_review".
 
-32. KDP publication, pricing, edition availability, royalties, sales data, orders and revenue are excluded. Website-owned navigation, ebook discovery and external link integrity remain in scope. Do not turn conversion support or CTA scores into actual conversion or sales metrics; use the supplied denominator for each metric and distinguish separate measures.
-33. Do not infer missing analytics or a need to reinstall tracking from missing exports. Validate proposed fixes against current direct observations, expected noindex/redirect behaviour and existing controls. If uncertain, return an explicit verification item, not a confirmed code defect.
+32. KDP publication, pricing, edition availability, royalties, sales data, orders and revenue are excluded. Website-owned navigation, ebook discovery and external link
+integrity remain in scope. Do not turn conversion support or CTA scores into actual conversion or sales metrics; use the supplied denominator for each metric and distinguish
+separate measures.
+33. Do not infer missing analytics or a need to reinstall tracking from missing exports. Validate proposed fixes against current direct observations, expected noindex/redirect
+behaviour and existing controls. If uncertain, return an explicit verification item, not a confirmed code defect.
 
 MANDATORY TOP-LEVEL JSON KEYS:
 ${REQUIRED_TOP_LEVEL_KEYS.join(", ")}
