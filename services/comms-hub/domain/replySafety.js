@@ -42,6 +42,15 @@ export function assertConversationReplyAllowed({ conversation, operations } = {}
   });
 }
 
+// Only the most recent sender-authored turn can request no reply. Quoted
+// history must not override a new request.
+export function inboundNoReplyRequested(conversation) {
+  const latest = (Array.isArray(conversation?.messages) ? conversation.messages : []).findLast(message => message?.direction === "inbound");
+  if (!latest) return false;
+  const currentText = String(latest.body_text || latest.body || "").split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n").split(/\n(?:On .{0,250}wrote:|-----Original Message-----)/i)[0];
+  return /\b(?:(?:please\s+)?(?:do not|don[’']t|dont)\s+(?:send\s+(?:me\s+)?(?:an?\s+)?(?:automatic\s+|automated\s+)?reply|reply(?:\s+to\s+(?:me|this(?:\s+message)?))?|respond(?:\s+to\s+(?:me|this(?:\s+message)?))?)|no\s+(?:automatic\s+|automated\s+)?reply\s+(?:needed|required|necessary))\b/i.test(currentText);
+}
+
 // getConversation returns messages oldest first. A newer burst is one turn;
 // after an outbound message, an old delivery job must not answer that turn again.
 export function autonomousInboundTurn(conversation, expectedMessageId = "") {
@@ -49,12 +58,7 @@ export function autonomousInboundTurn(conversation, expectedMessageId = "") {
   const latest = messages.findLast((message) => message?.direction === "inbound" || message?.direction === "outbound");
   if (!latest) return { messageId: null, reason: "no_inbound_turn" };
   if (latest.direction === "outbound") return { messageId: null, reason: "inbound_turn_already_answered" };
-  // A direct no-reply request is a safe no-send outcome, not a question.
-  // Ignore quoted history: only the sender's current unquoted turn is relevant.
-  const currentText = String(latest.body_text || latest.body || "").split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n").split(/\n(?:On .{0,250}wrote:|-----Original Message-----)/i)[0];
-  if (/\b(?:(?:please\s+)?(?:do not|don[’']t|dont)\s+(?:send\s+(?:me\s+)?(?:an?\s+)?(?:automatic\s+|automated\s+)?reply|reply(?:\s+to\s+(?:me|this(?:\s+message)?))?|respond(?:\s+to\s+(?:me|this(?:\s+message)?))?)|no\s+(?:automatic\s+|automated\s+)?reply\s+(?:needed|required|necessary))\b/i.test(currentText)) {
-    return { messageId: null, reason: "inbound_no_reply_requested" };
-  }
+  if (inboundNoReplyRequested(conversation)) return { messageId: null, reason: "inbound_no_reply_requested" };
   const messageId = String(latest.id || "");
   if (!messageId || (expectedMessageId && expectedMessageId !== "latest" && expectedMessageId !== messageId)) {
     return { messageId: null, reason: "inbound_turn_superseded" };
