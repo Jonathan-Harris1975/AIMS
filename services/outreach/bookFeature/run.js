@@ -127,8 +127,10 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
   const heartbeat = setInterval(() => { void renewLease().catch(() => {}); },
     Math.max(10, Number(heartbeatIntervalMs) || 5 * 60_000));
   heartbeat.unref?.();
+  let stage = "lease_renewal";
   try {
     await renewLease();
+    stage = "manuscript_analysis";
     const analysis = await analyse(book);
     // Extraction already ranks candidates by occurrence count and then name.
     // Keep the complete list as evidence while bounding paid entity analysis.
@@ -138,18 +140,24 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       selected: shortlist.length,
       deferred: analysis.candidates.length - shortlist.length,
     };
+    stage = "entity_analysis";
     const entityAnalysis = await analyseEntities(shortlist);
+    stage = "source_research";
     const organizationResearch = await researchOrganizations(entityAnalysis.entities);
     const discoveryFailures = (organizationResearch.sources || []).filter((item) => ["search_failed", "unavailable"].includes(item.status)).length;
+    stage = "identity_verification";
     const identityAnalysis = await verifyOrganizations(organizationResearch);
+    stage = "qualification";
     const qualifications = qualifyOrganizations(entityAnalysis, identityAnalysis);
     await assertLease();
+    stage = "evidence_persistence";
     const referenceEvidence = await repository.recordCandidateEvidence(campaign.id, analysis.sha256,
       analysis.candidates, analysis.sourcePages);
     for (const identity of identityAnalysis.organisations.filter((item) => item.status === "verified")) {
       const organisationId = createHash("sha256").update(`book-feature-org\u001f${identity.officialDomain}`).digest("hex");
       await persist("kdp", `outreach/book-feature/identity/${organisationId}/${identity.verifiedAt}.json`, identity);
     }
+    stage = "qualification_persistence";
     const qualificationPersistence = await repository.persistQualifications(campaign.id, qualifications);
     const contactResults = [];
     const pitchResults = [];
@@ -160,12 +168,15 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       const organisationId = createHash("sha256").update(`book-feature-org\u001f${qualification.identity.officialDomain}`).digest("hex");
       const opportunityId = createHash("sha256").update(`${campaign.id}\u001f${organisationId}`).digest("hex");
       await assertLease();
+      stage = "contact_discovery";
       const result = await discoverContacts(qualification.identity);
+      stage = "contact_persistence";
       const stored = await repository.persistEligibleContacts(opportunityId, organisationId, result.contacts || []);
       contactResults.push({ candidateId: qualification.candidateId, status: result.status, reason: result.reason || null,
         eligibleContacts: stored.persisted });
       const contact = stored.contacts?.[0];
       if (stored.persisted && contact) {
+        stage = "draft_and_qa";
         const pitch = await draftAndReview({ opportunityId, campaignId: campaign.id,
           facts: { organisation: { name: qualification.name, legalName: qualification.identity.legalName,
             officialDomain: qualification.identity.officialDomain }, contact: { email: contact.email, role: contact.role,
@@ -181,6 +192,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
           }
           try {
             await assertLease();
+            stage = "controlled_queue";
             const queued = await repository.queueControlledTest({ opportunityId, recipient: mode.testRecipients[0],
               runKey: occurrence.id, expectedConfigurationVersion: singleInboxVersion,
               idempotencyKey: `${occurrence.id}:${opportunityId}:v${pitch.version}` });
@@ -201,6 +213,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       identityAnalysis.verified ? "assessment_no_eligible_contacts" : "assessment_identity_unverified";
     const reportKey = `outreach/book-feature/campaigns/${occurrence.week}/${occurrence.localDate}.json`;
     await assertLease();
+    stage = "report_persistence";
     await persist("kdp", reportKey, { campaignId: campaign.id, occurrenceId: occurrence.id, ebookId: book.ebookId,
       title: book.title, manuscriptSha256: analysis.sha256, totalPages: analysis.totalPages,
       pagesAnalysed: analysis.pagesAnalysed, candidates: analysis.candidates, extractionCacheKey: analysis.cacheKey,
@@ -215,7 +228,8 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       status: reportStatus,
       observedAt: now.toISOString() });
     await assertLease();
-    const status = discoveryFailures ? "failed" : "completed_zero";
+    const status = discoveryFailures ? "failed" : queuedCount > 0 ? "completed" : "completed_zero";
+    stage = "occurrence_completion";
     const reason = discoveryFailures ? "book_feature_discovery_incomplete" : null;
     await repository.finishOccurrence(lease, status, { reportKey, errorCode: reason });
     return { ok: !discoveryFailures, status, reason, discoveryFailures, campaignId: campaign.id, occurrenceId: occurrence.id,
@@ -228,7 +242,9 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
       queued: queuedCount, dispatched: 0 };
   } catch (error) {
     try {
-      await repository.finishOccurrence(lease, "blocked", { errorCode: String(error?.code || "assessment_failed").slice(0, 100) });
+      const code = typeof error?.code === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(error.code)
+        ? error.code : `assessment_failed_${stage}`;
+      await repository.finishOccurrence(lease, "blocked", { errorCode: code });
     } catch (cleanupError) {
       // Preserve the original failure while retaining the cleanup failure for diagnostics.
       if (error && typeof error === "object") error.cleanupError = cleanupError;
