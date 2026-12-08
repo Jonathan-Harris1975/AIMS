@@ -54,14 +54,14 @@ export function reconcileWebsiteScores(scorecard, input) {
     const score = authoritativeScore(value, 100);
     scorecard[key] = score === null
       ? { score: null, status: "Not Scored - Source Metric Not Supplied", basis: "No authoritative SEO/AEO/GEO score for this exact lens was supplied; a neighbouring metric cannot substitute." }
-      : { score, status: "Scored from authoritative source", 
+      : { score, status: "Scored from authoritative source",
         basis: "SEO/AEO/GEO source score " + (score * 10).toFixed(1).replace(/\.0$/, "") + "/100, converted to /10 without Council substitution." };
   }
   // Conversion support (content readiness) is not actual user conversion, nor
   // a proof that every website link and form works.
   const linkScore = authoritativeScore(input?.digitalGrowth?.scorecard?.linkConversionRouteIntegrity, 10);
   scorecard.linkConversionRouteIntegrity = linkScore === null
-    ? { score: null, status: "Not Scored - Source Metric Not Supplied", 
+    ? { score: null, status: "Not Scored - Source Metric Not Supplied",
         basis: "No exact source score for link and conversion route integrity; conversion support and measured conversions are different metrics." }
     : { score: linkScore, status: "Scored from authoritative source", basis: "Digital Growth source link and conversion route integrity score (out of ten)." };
   delete scorecard.ebookSalesPath;
@@ -82,10 +82,10 @@ export function reviewWebsiteFinding(row) {
       /(?:remove|indexable|indexing|indexability)/i.test(s)) return null;
   if (/\bconversion\b/i.test(s) && /\b2\s*\/\s*20\b/.test(s)) {
     if (typeof row === "string") return "Verify conversion-support evidence using its actual five-point route rubric; it does not measure conversion outcomes.";
-    return { ...row, title: "Conversion support denominator requires verification", 
-      classification: "manual_review", fixClass: "", affectedPaths: [], severity: "Medium", confidence: "Needs Verification", 
-      exactChange: "Verify the five-point conversion-support rubric against actual website routes.", 
-      exactRemediation: "Verify the five-point conversion-support rubric against actual website routes.", 
+    return { ...row, title: "Conversion support denominator requires verification",
+      classification: "manual_review", fixClass: "", affectedPaths: [], severity: "Medium", confidence: "Needs Verification",
+      exactChange: "Verify the five-point conversion-support rubric against actual website routes.",
+      exactRemediation: "Verify the five-point conversion-support rubric against actual website routes.",
       verificationMethod: "Compare original route scores and observed CTA/link evidence; do not infer conversion outcomes." };
   }
   if (/(?:analytics|search console)/i.test(s) && /(?:missing|not supplied|not provided|absent|unavailable)/i.test(s) &&
