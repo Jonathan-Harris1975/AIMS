@@ -220,17 +220,6 @@
         "issueText": "Capture field and lab Core Web Vitals (LCP, INP, CLS) and font/CSS duplication findings; improve and compare against baseline without widening CSS budgets without justified evidence."
       },
       {
-        "id": "W170-07",
-        "title": "KDP format availability and purchase destinations",
-        "issueAnchor": "Verify actual API-validated Kindle/paperback/hardback availability",
-        "owner": "KDP catalogue and website",
-        "evidenceSources": [
-          "digitalGrowth"
-        ],
-        "acceptance": "API-verified Kindle, paperback and hardback availability and working purchase URLs for all 40 governed titles are checked.",
-        "issueText": "Verify actual API-validated Kindle/paperback/hardback availability and precise purchase destinations; as of 2026-11-18 the public API returned 40 titles and no verified paperback or hardback options."
-      },
-      {
         "id": "W170-08",
         "title": "R2 publishing, metadata and dynamic editorial templates",
         "issueAnchor": "Verify automated R2 publications",
@@ -291,5 +280,9 @@
         "acceptance": "Live sitemap retains governed URLs and includes every published R2 blog article with valid canonical URL and publication date, refreshing after new weekly publications."
       }
     ]
-  }
+  },
+  "excludedBusinessMetrics": [
+    "KDP publishing and edition availability",
+    "KDP pricing, sales, orders, royalties and revenue"
+  ]
 }

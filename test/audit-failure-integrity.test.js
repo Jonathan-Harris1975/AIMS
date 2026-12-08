@@ -119,6 +119,42 @@ test("a completed mobile audit with a blocked release gate remains complete and 
 });
 
 
+test("Council preserves December source scores, blocks release and excludes KDP", () => {
+  const stages = {
+    ...completedStages,
+    seoAeoGeo: { ...completedStages.seoAeoGeo, analysis: { ...completedStages.seoAeoGeo.analysis,
+      scoreTable: { seo: { score: 95 }, aeo: { score: 69 }, geo: { score: 95 }, entityAuthority: { score: 85 }, conversionSupport: { score: 100 } } } },
+    mobileUx: { ...completedStages.mobileUx, mobileQualityScore: 92.5, releaseVerdict: "BLOCKED" },
+  };
+  const result = __websiteAuditCouncilTestHooks.normaliseCouncil({
+    synthesisState: "Complete", executiveSummary: "Source evidence is complete.", scorecard: {
+      technicalSeo: { score: 1 }, aeo: { score: 1 }, geo: { score: 1 }, entityAuthority: { score: 1 },
+      internalLinkingIa: { score: 1 }, structuredData: { score: 1 }, ebookSalesPath: { score: 1 },
+      linkConversionRouteIntegrity: { score: 1 }, councilConfidence: { score: 8.5 },
+    }, topActions: [
+      { actionId: "DG-008", exactChange: "Export KDP sales data" },
+      { actionId: "DG-001", exactChange: "Install analytics tracking because the export was missing" },
+      { actionId: "JH-DELIVERY-001", exactChange: "Remove noindex from /contact/thanks" },
+      { actionId: "MUX-001", exactChange: "Fix hamburger navigation" },
+    ], councilRecord: {},
+  }, stages);
+  assert.equal(result.scorecard.technicalSeo.score, 9.5);
+  assert.equal(result.scorecard.aeo.score, 6.9);
+  assert.equal(result.scorecard.geo.score, 9.5);
+  assert.equal(result.scorecard.entityAuthority.score, 8.5);
+  assert.equal(result.scorecard.mobileUx.score, 9.3);
+  assert.equal(result.scorecard.councilConfidence.score, 8.5);
+  assert.equal(result.scorecard.ebookSalesPath, undefined);
+  assert.equal(result.scorecard.internalLinkingIa.score, null);
+  assert.equal(result.scorecard.structuredData.score, null);
+  assert.equal(result.scorecard.linkConversionRouteIntegrity.score, null);
+  assert.equal(result.targetAssessment.areas.find(row => row.key === "mobileUx").meetsTarget, false);
+  assert.equal(result.targetAssessment.overallMeetsTarget, false);
+  assert.deepEqual(result.topActions.map(row => row.actionId), ["DG-001", "MUX-001"]);
+  assert.equal(result.topActions[0].confidence, "Needs Verification");
+  assert.match(result.topActions[0].exactChange, /Missing exports are not proof/);
+});
+
 test("completed SEO status is rejected when report.json contains no machine-readable analysis", () => {
   const health = evaluateWebsiteAuditStageHealth({
     ...completedStages,
@@ -201,7 +237,9 @@ test("missing measurements remain unscored without promoting incomplete technica
     coverage: [{ route: "/", status: "failed" }],
   });
   assert.equal(scoped.auditCompletionState, "Incomplete");
-  for (const key of ["trafficGrowth", "newsletterSignUpRate", "podcastClickThroughs", "ebookSalesMaximisation"]) assert.equal(scoped.scorecard[key].score, null);
+  for (const key of ["trafficGrowth", "newsletterSignUpRate", "podcastClickThroughs"]) assert.equal(scoped.scorecard[key].score, null);
+  assert.equal(scoped.scorecard.ebookSalesMaximisation, undefined);
+  assert.equal(scoped.assessmentScope.measurementAvailability.salesDataSupplied, undefined);
   assert.equal(scoped.scorecard.llmDiscoverability.score, 7);
   assert.equal(scoped.assessmentScope.coverage[0].status, "failed");
 });

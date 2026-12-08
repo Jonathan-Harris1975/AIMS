@@ -85,7 +85,9 @@ NON-NEGOTIABLE OPERATING RULES:
 audit pipelines under websiteAuditPolicy; do not treat their exclusion from this website audit as missing coverage.
 5. If coverage is partial, failed, or not available, state the limitation explicitly and include it in limitations and fullUrlCoverageAppendix.
 6. If repo, workbook, sitemap, feed, and live evidence disagree, state the conflict and mark confidence as Confirmed, Probable, or Needs verification.
-7. Treat broken URLs, redirects, and failed fetches as audit findings. Do not call the audit incomplete merely because the estate has broken routes.
+7. Treat unexpected broken URLs and failed fetches as findings. Governed redirects, external buy-now destinations, canonical compatibility aliases and deliberately noindexed
+form confirmation routes are not content/indexing failures. Do not suggest indexing confirmation routes or penalise excluded redirects. Verify actual target status and
+canonical intent before proposing any change.
 8. Return final scores only when the forensic JSON is evidence-led. If data is unavailable, write "Not verified from supplied context" rather than fabricating measurements.
 9. Scores must be whole-number 0-100 values with grades A=90-100, B=80-89, C=70-79, D=60-69, F<60.
 10. Every Critical and High issue must include exact remediation and a verification method.
@@ -123,6 +125,12 @@ structured-data/visible-content alignment remain primary. Check OAI-SearchBot cr
 31. Return deterministicRemediationLedger as { "findings": [] }. Only use classification "code_fix" when affectedPaths are exact repo-owned files, evidence is deterministic, \
 requiredOutcome is exact, and allowedFixClass is one of meta_fix, schema_fix, sitemap_fix, internal_link_fix, robots_fix, canonical_fix. Aggregate scores, page-family trends, \
 and R2-hosted podcast/episodes pages must remain classification "manual_review".
+
+32. KDP publication, pricing, edition availability, royalties, sales data, orders and revenue are excluded. Website-owned navigation, ebook discovery and external link
+integrity remain in scope. Do not turn conversion support or CTA scores into actual conversion or sales metrics; use the supplied denominator for each metric and distinguish
+separate measures.
+33. Do not infer missing analytics or a need to reinstall tracking from missing exports. Validate proposed fixes against current direct observations, expected noindex/redirect
+behaviour and existing controls. If uncertain, return an explicit verification item, not a confirmed code defect.
 
 MANDATORY TOP-LEVEL JSON KEYS:
 ${REQUIRED_TOP_LEVEL_KEYS.join(", ")}
@@ -376,11 +384,6 @@ function expectedGrade(score) {
   if (score >= 70) return "C";
   if (score >= 60) return "D";
   return "F";
-}
-
-function gradeRepresentativeScore(grade) {
-  const key = String(grade || "").trim().toUpperCase().slice(0, 1);
-  return { A: 92, B: 84, C: 74, D: 64, F: 49 }[key];
 }
 
 function scoreFromRows(payload, selector, denominator) {
@@ -1050,21 +1053,17 @@ function buildDeterministicFallback(payload, firstError, repairError) {
 
 function normaliseScoreBlock(block, key, fallback) {
   const source = isPlainObject(block) ? block : {};
-  let score = Number(source.score ?? source.value ?? source.total);
-  const suppliedGrade = String(source.grade || "").trim().toUpperCase().slice(0, 1);
-
-  if (!Number.isFinite(score)) score = fallback;
-  if (score <= 20 && score > 0 && ["seo", "aeo", "geo"].includes(key)) score *= 5;
-  if (score <= 20 && suppliedGrade && suppliedGrade !== expectedGrade(score)) {
-    score = gradeRepresentativeScore(suppliedGrade) ?? score;
-  }
-
-  const finalScore = clampScore(score, fallback);
+  const raw = source.score ?? source.value ?? source.total;
+  const score = typeof raw === "number" || (typeof raw === "string" && raw.trim()) ? Number(raw) : NaN;
+  const valid = Number.isFinite(score) && score >= 0 && score <= 100;
+  // The source contract is explicitly 0-100. Never guess another scale or inflate a score based on a letter grade.
+  const finalScore = clampScore(valid ? score : fallback, fallback);
 
   return {
     score: finalScore,
     grade: expectedGrade(finalScore),
-    headline: text(source.headline || source.headlineJudgement, `${key} score normalised from the supplied forensic JSON.`),
+    headline: valid ? text(source.headline || source.headlineJudgement, `${key} score normalised from the supplied forensic JSON.`)
+      : `${key} score derived from the original route evidence because the supplied score was invalid or missing.`,
   };
 }
 
