@@ -21,7 +21,8 @@ Audit exactly four primary objectives:
 Also assess dynamic keyword strategy and high-value cross-objective opportunities.
 
 Rules:
-- KDP publication, editions, pricing, sales, revenue, orders and royalties are out of scope. Website-owned ebook discovery and external link/CTA continuity are in scope as cross-objective journey checks, not sales metrics. Never recommend exports or account changes for KDP.
+- KDP publication, editions, pricing, sales, revenue, orders and royalties are out of scope. Website-owned ebook discovery and external link/CTA continuity are in scope as
+cross-objective journey checks, not sales metrics. Never recommend exports or account changes for KDP.
 - Use only supplied repository/live evidence. Never invent analytics, traffic, sales, search volume, conversion rates, browser behaviour or files.
 - Plain British English. Direct language. No corporate filler.
 - Prefer exact routes, files, elements and observed evidence.
