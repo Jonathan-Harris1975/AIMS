@@ -66,6 +66,10 @@ export async function synthesiseAuditSections(request, { sections, system, user,
     if (keys.every(key => Object.hasOwn(combined, key))) continue;
     try {
     const sectionSystem = typeof system === 'function' ? system(keys) : system;
+    // Reuse already validated decisions without repeating the full prior sections.
+    const prior = JSON.stringify({ scorecard: combined.scorecard, synthesisState: combined.synthesisState,
+      verdict: combined.councilVerdict?.overallDiagnosis,
+      findings: (Array.isArray(combined.masterIssueLedger) ? combined.masterIssueLedger : []).slice(0, 8).map(row => ({ findingId: row.findingId, title: row.title, classification: row.classification, sourceFindingIds: row.sourceFindingIds })) });
     const raw = await request('auditFinalReport', {
       ...options, section: `${options.section || 'monthly-final'}-${name}`, maxRetries: 0,
       reasoning: { effort: 'none', exclude: true }, response_format: {type:'json_object'},
@@ -73,7 +77,7 @@ export async function synthesiseAuditSections(request, { sections, system, user,
         {role:'system',content:sectionSystem + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
           '. Other report sections are produced separately. Keep narrative fields below 40 words and prioritisation tables to 8 aggregated rows. ' +
           'Preserve all required specialist seats. Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
-        {role:'user',content:user},
+        {role:'user',content:user + (prior.length > 2 && prior.length <= 5000 ? '\nPrior validated section context (reconcile with original source facts; do not contradict without an explicit evidence reason): ' + prior : '')},
       ],
     });
     const value = parse(raw);
