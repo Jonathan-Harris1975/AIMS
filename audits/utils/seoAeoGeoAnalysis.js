@@ -381,11 +381,6 @@ function expectedGrade(score) {
   return "F";
 }
 
-function gradeRepresentativeScore(grade) {
-  const key = String(grade || "").trim().toUpperCase().slice(0, 1);
-  return { A: 92, B: 84, C: 74, D: 64, F: 49 }[key];
-}
-
 function scoreFromRows(payload, selector, denominator) {
   const routes = asArray(payload?.allRoutes).filter((route) => {
     const state = String(route.coverageState || "");
@@ -1053,21 +1048,17 @@ function buildDeterministicFallback(payload, firstError, repairError) {
 
 function normaliseScoreBlock(block, key, fallback) {
   const source = isPlainObject(block) ? block : {};
-  let score = Number(source.score ?? source.value ?? source.total);
-  const suppliedGrade = String(source.grade || "").trim().toUpperCase().slice(0, 1);
-
-  if (!Number.isFinite(score)) score = fallback;
-  if (score <= 20 && score > 0 && ["seo", "aeo", "geo"].includes(key)) score *= 5;
-  if (score <= 20 && suppliedGrade && suppliedGrade !== expectedGrade(score)) {
-    score = gradeRepresentativeScore(suppliedGrade) ?? score;
-  }
-
-  const finalScore = clampScore(score, fallback);
+  const raw = source.score ?? source.value ?? source.total;
+  const score = typeof raw === "number" || (typeof raw === "string" && raw.trim()) ? Number(raw) : NaN;
+  const valid = Number.isFinite(score) && score >= 0 && score <= 100;
+  // The source contract is explicitly 0-100. Never guess another scale or inflate a score based on a letter grade.
+  const finalScore = clampScore(valid ? score : fallback, fallback);
 
   return {
     score: finalScore,
     grade: expectedGrade(finalScore),
-    headline: text(source.headline || source.headlineJudgement, `${key} score normalised from the supplied forensic JSON.`),
+    headline: valid ? text(source.headline || source.headlineJudgement, `${key} score normalised from the supplied forensic JSON.`)
+      : `${key} score derived from the original route evidence because the supplied score was invalid or missing.`,
   };
 }
 
