@@ -742,7 +742,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
              { maxTokens: 2200, temperature: 0.25 });
 
       const citedReferences = Array.isArray(resolvedDraftCall.parsed?.evidenceSourceReferences)
-        ? [...new Set(resolvedDraftCall.parsed.evidenceSourceReferences.map(String))]
+        ? [...new Set(resolvedDraftCall.parsed.evidenceSourceReferences.map((reference) => safeEvidenceReference(String(reference))).filter(Boolean))]
         : [];
       const evidenceByPromptReference = new Map();
       const ambiguousPromptReferences = new Set();
