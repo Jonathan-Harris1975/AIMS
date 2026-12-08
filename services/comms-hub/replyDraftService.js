@@ -4,7 +4,7 @@ import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
 import { isSocialChannel } from "./domain/channels.js";
 import { assertConversationReplyAllowed, autonomousInboundTurn, inboundNoReplyRequested } from "./domain/replySafety.js";
-import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages } from "./domain/businessHours.js";
+import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
 
@@ -81,8 +81,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     ? `auto-inbound-reply:${conversation.id}:${inboundMessageId}`
     : `ai-draft:${draft.id}`;
 
-  const shouldDelayInitialEmail = !scheduledDelivery && conversation.channel === 'email' && context.config?.emailInitialReplyDelayEnabled && !hasOutboundMessages(conversation);
-  const shouldDelayFormReply = !scheduledDelivery && conversation.channel === 'form' && context.config?.formReplyDelayEnabled && !hasOutboundMessages(conversation);
+  const immediateAcceptanceTest = acceptanceTestReply(conversation, typeof context.now === 'function' ? context.now() : new Date());
+  const shouldDelayInitialEmail = !immediateAcceptanceTest && !scheduledDelivery && conversation.channel === 'email' && context.config?.emailInitialReplyDelayEnabled && !hasOutboundMessages(conversation);
+  const shouldDelayFormReply = !immediateAcceptanceTest && !scheduledDelivery && conversation.channel === 'form' && context.config?.formReplyDelayEnabled && !hasOutboundMessages(conversation);
   if (shouldDelayInitialEmail || shouldDelayFormReply) {
     const policy = businessHoursPolicy(context.config);
     const targetDueAt = delayedBusinessReplyAt({
