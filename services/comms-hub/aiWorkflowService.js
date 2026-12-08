@@ -40,6 +40,7 @@ import {
   scanConversationPromptInjection,
   scanModelOutputSecurity,
   scanPromptInjection,
+  rejectedEvidenceSecurity,
   validateOutboundUrls,
 } from "./domain/promptSecurity.js";
 
@@ -600,10 +601,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       // It cannot reach the model, and must not turn an innocent sender into
       // a security incident. All instruction/secret/tool/encoded attacks
       // still require security review, as does any injection in the transcript.
-      const evidenceInjectionDetected = rejectedEvidence.some((item) =>
-        !item.reasons.length || item.reasons.some((reason) => reason !== "remote_content_exfiltration_markup"));
-      const evidenceMarkupDiscarded = rejectedEvidence.some((item) =>
-        item.reasons.length > 0 && item.reasons.every((reason) => reason === "remote_content_exfiltration_markup"));
+      const { requiresReview: evidenceInjectionDetected, markupDiscarded: evidenceMarkupDiscarded } = rejectedEvidenceSecurity(rejectedEvidence);
       run.metadata.security = {
         ...run.metadata.security,
         evidencePromptInjectionDetected: evidenceInjectionDetected,
