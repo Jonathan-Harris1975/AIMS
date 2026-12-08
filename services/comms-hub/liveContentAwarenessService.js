@@ -154,7 +154,7 @@ export async function buildLiveContentContext(conversation, options = {}) {
     now,
     maximumItems: Math.max(1, Math.min(8, Number(options.maximumItems || 4))),
   });
-  const quiz = normaliseQuiz(zernioState, now);
+  // Global editorial quiz state is not conversation state. Only expose it\n  // when this turn actually asks for or answers a quiz.\n  const quiz = options.smartContext?.memory?.quiz?.active === true\n    ? normaliseQuiz(zernioState, now) : Object.freeze({ available: false });
   const currentDate = londonDate(now);
   const mode = exactPost ? "exact_social_post"
     : quiz.available && quiz.phase !== "recent" ? "current_quiz"
