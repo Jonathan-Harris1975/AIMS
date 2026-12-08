@@ -1,7 +1,6 @@
 const providers = {
   searchConsole: ["google-search-console", { clicks: "count", impressions: "count" }],
   analytics: ["site-analytics", { sessions: "count", conversionEvents: "count" }],
-  sales: ["sales-export", { orders: "count" }],
   fieldCoreWebVitals: ["crux-field-export", { lcpMsP75: "ms", inpMsP75: "ms", clsP75: "cls" }],
 };
 const noDataStatuses = ["missing", "invalid", "unavailable", "not_configured"];
