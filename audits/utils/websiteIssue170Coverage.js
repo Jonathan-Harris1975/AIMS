@@ -61,7 +61,8 @@ function staticProjection(staticXml, live) {
     // website generator for optional YYYY-MM-DD lastmod values.
     if (current) {
       return date ? block.replace(current[0], () => current[1] + date + current[3])
-        : block.replace(/^[ \t]*<lastmod>[^<]+<\/lastmod>\r?\n/m, "");
+        : block.replace(/^[ \t]*<lastmod>[^<]+<\/lastmod>\r?\n/m, "")
+          .replace(current[0], "");
     }
     return date ? block.replace(/^( +)(<\/url>)$/m, "$1  <lastmod>" + date + "</lastmod>\n$1$2") : block;
   });

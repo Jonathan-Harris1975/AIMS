@@ -178,6 +178,66 @@ test("build-generated static dates pass only with a matching deployed checksum",
   assert.equal(unavailable.rows.find((row) => row.id === "W170-12").status, "not_verified");
 });
 
+test("an inline governed lastmod with no live date is dropped from the projected checksum", async () => {
+  const staticXml = '<?xml version="1.0"?><urlset>'
+    + `<url><loc>${site}/</loc><lastmod>2026-01-01</lastmod></url>`
+    + "</urlset>";
+  const liveXml = '<?xml version="1.0"?><urlset>'
+    + `<url><loc>${site}/</loc></url>`
+    + "</urlset>";
+  const projected = staticXml.replace(/<lastmod>[^<]+<\/lastmod>/g, "");
+  const matchingSha = createHash("sha256").update(projected).digest("hex");
+  const staleSha = createHash("sha256").update(staticXml).digest("hex");
+
+  const checklist = acceptance.rules.filter((r) => r.issueText)
+    .map((r) => "- [ ] " + r.issueText).join("\n");
+  let checksumSha = matchingSha;
+  const fetchImpl = async (url) => {
+    if (url === issueApi) {
+      return Response.json({
+        number: 170, state: "open", updated_at: "2026-11-19T01:00:00Z", body: checklist,
+      });
+    }
+    if (url === site + "/blog/posts.json") {
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200, headers: { "x-blog-manifest-source": "r2" },
+      });
+    }
+    if (url === site + "/sitemap.xml") {
+      return new Response(liveXml, {
+        status: 200,
+        headers: {
+          "x-blog-sitemap-source": "r2",
+          "x-blog-posts-in-sitemap": "0",
+        },
+      });
+    }
+    if (url === site + "/release.json") {
+      return Response.json({
+        branch: "main", deployment: "cloudflare-pages", commit_sha: deployedSha,
+      });
+    }
+    if (url === site + "/config/crawler-checksums.json") {
+      return Response.json({ files: { "sitemap.xml": {
+        url: site + "/sitemap.xml", sha256: checksumSha,
+      } } });
+    }
+    if (url === staticSitemap) return new Response(staticXml);
+    throw Error("Unexpected fetch: " + url);
+  };
+
+  // Correct projection drops the inline lastmod; deployed checksum matches.
+  let coverage = await buildWebsiteIssue170Coverage({ fetchImpl });
+  assert.equal(coverage.rows.find((row) => row.id === "W170-12").status, "passed");
+
+  // Retaining the stale inline lastmod must fail the deployed-checksum gate.
+  checksumSha = staleSha;
+  coverage = await buildWebsiteIssue170Coverage({ fetchImpl });
+  const sitemap = coverage.rows.find((row) => row.id === "W170-12");
+  assert.equal(sitemap.status, "failed");
+  assert.match(sitemap.reason, /do not match the deployed build checksum/);
+});
+
 test("bad dates and missing R2 rows are not excused by generated static dates", async () => {
   for (const options of [{ staticDate: "2026-02-30" }, { staticDate: "2026-11-16", sitemapMissing: true }]) {
     const coverage = await buildWebsiteIssue170Coverage({ fetchImpl: mockFetch(options) });
