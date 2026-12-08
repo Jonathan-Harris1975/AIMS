@@ -15,7 +15,15 @@ export class CommsHubRepository {
     this.d1 = d1;
   }
 
+  async resolvePrimaryEmailContactId(email, fallbackId) {
+    if (!email) return fallbackId;
+    const result = await this.d1.query("SELECT id FROM comms_hub_contacts WHERE primary_email = ?", [email]);
+    return rows(result)[0]?.id || fallbackId;
+  }
+
   async persistJotformIntake(intake) {
+    const contactId = await this.resolvePrimaryEmailContactId(intake.contact.email, intake.contactId);
+    intake = { ...intake, contactId };
     const sourceMetadata = json({
       provider: "jotform",
       formId: intake.formId,
@@ -34,8 +42,8 @@ export class CommsHubRepository {
           VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET
             primary_email = COALESCE(NULLIF(excluded.primary_email, ''), comms_hub_contacts.primary_email),
-            display_name = COALESCE(NULLIF(excluded.display_name, ''), comms_hub_contacts.display_name),
-            phone = COALESCE(NULLIF(excluded.phone, ''), comms_hub_contacts.phone),
+            display_name = COALESCE(NULLIF(comms_hub_contacts.display_name, ''), excluded.display_name),
+            phone = COALESCE(NULLIF(comms_hub_contacts.phone, ''), excluded.phone),
             updated_at = excluded.updated_at`,
         params: [
           intake.contactId,
