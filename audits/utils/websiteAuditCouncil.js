@@ -188,12 +188,6 @@ function esc(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
-function clamp(value, min, max, fallback = null) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, Math.round(n)));
-}
-
 function mobileQualityScoreOutOfTen(value) {
   return authoritativeScore(value, 100);
 }
@@ -257,7 +251,6 @@ function compactDigital(report = {}) {
     route: row?.route,
     file: row?.file,
     salesLinks: arr(row?.salesLinks).slice(0, 6),
-    hasPriceSignal: row?.hasPriceSignal,
     hasProofSignal: row?.hasProofSignal,
     hasSampleSignal: row?.hasSampleSignal,
   }));
@@ -644,7 +637,7 @@ function buildTargetAssessment(scorecard) {
   return {
     target,
     areas,
-    belowTarget: areas.filter((row) => row.score !== null && row.score < target).map((row) => row.key),
+    belowTarget: areas.filter((row) => row.score !== null && !row.meetsTarget).map((row) => row.key),
     unscored: areas.filter((row) => row.score === null).map((row) => row.key),
     overallMeetsTarget: areas.length > 0 && areas.every((row) => row.score !== null && row.meetsTarget),
   };
@@ -823,8 +816,7 @@ function deterministicFinding(item, stageKey, index) {
 function deterministicFallback(stageReports, errorMessage) {
   const compact = compactWebsiteAuditInputs(stageReports);
   const health = evaluateWebsiteAuditStageHealth(stageReports);
-  const mobileScorable = compact.mobileUx.status === "completed" && compact.mobileUx.mobileQualityScore !== null
-    && compact.mobileUx.mobileQualityScore !== undefined && Number.isFinite(Number(compact.mobileUx.mobileQualityScore));
+  const mobileScorable = compact.mobileUx.status === "completed" && authoritativeScore(compact.mobileUx.mobileQualityScore, 100) !== null;
   const numericScore = (value) => {
     if (value && typeof value === "object") value = value.score ?? value.value;
     if (value === null || value === undefined || (typeof value === "string" && !value.trim())) return null;
