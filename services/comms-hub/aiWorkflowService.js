@@ -474,7 +474,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       };
       const aiRequest = this.requestAi.bind(this);
       const triage = await requestJson(aiRequest, "commsHubTriage", [
-        "Classify the conversation using only the supplied messages.",
+        "Classify the current inbound request using only the supplied messages. Earlier quoted messages and courtesy openings are context, not a new intent.",
+        "Score concrete reputational harm, not mere dissatisfaction: routine navigation, form referral and clarification are low risk absent specific harm signals.",
         "Return JSON with: intent, confidence, urgency, commercialValue, reputationalRisk, customerImpact, rationale.",
         "Allowed intents: general_enquiry, case_study_contribution, podcast_contribution, support_request, commercial_enquiry, complaint, social_engagement, spam, unknown.",
         "All score fields must be numbers from 0 to 1. Never invent facts.",
@@ -743,6 +744,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
             verifiedFormGuidance,
             conductGuidance,
             `Maximum length: ${effectivePolicy.maximumCharacters} characters.`,
+            "Answer the latest sender-authored request first, including direct follow-up questions even when the message begins with thanks.",
+            "Prior correspondence is context, not the current request. Do not close an enquiry or repeat earlier instructions when a new question remains unanswered.",
             "Use only facts in the conversation and evidence. Do not promise unpublished content, guest slots, dates, outcomes or actions not present in the evidence.",
             "Return JSON with bodyText and evidenceSourceReferences. evidenceSourceReferences must contain the exact sourceReference values used.",
             "Do not include internal notes, confidence scores or JSON outside the object.",
