@@ -34,7 +34,10 @@ industries|specialise|specialises|specialism|specialisms|expertise|professional 
 ]);
 
 function textOf(message) {
-  return sanitiseUntrustedText(`${message?.subject || ""}\n${message?.body_text || message?.body || ""}`, 8000).trim();
+  const body = String(message?.body_text || message?.body || "");
+  const authored = message?.direction === "outbound" ? body : body
+    .split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n").split(/\n(?:On .{0,250}wrote:|-----Original Message-----)/i)[0];
+  return sanitiseUntrustedText(authored || message?.subject || "", 8000).trim();
 }
 
 function usefulMessages(conversation) {
@@ -120,6 +123,7 @@ function socialPostContextAvailable(conversation, liveContent = {}) {
 
 function clarificationQuestion({ kind, family, channel }) {
   const publicComment = isSocialCommentChannel(channel);
+  if (kind === "vague_involvement") return "Are you interested in contributing a case study, contributing to the podcast, or discussing another way to collaborate?";
   if (kind === "missing_reference") return publicComment ? "What are you referring to here?" : "What are you referring to when you say that?";
   if (kind === "missing_choice") return "Which options are you choosing between?";
   if (kind === "missing_price_subject") return "What would you like the price or cost for?";
@@ -156,6 +160,10 @@ export function buildConversationalIntelligence(conversation, { liveContent = {}
   } else if (["assistant_identity", "assistant_capabilities"].includes(family)) {
     // CogniPal identity/capability questions have deterministic answers and do
     // not need an extra clarification round-trip.
+  } else if (!prior.available && /\b(?:get involved|be involved|take part)\b/i.test(latest) &&
+      !/\b(?:podcast|case stud(?:y|ies)|newsletter|article|project|research|event|volunteer|sponsor|partnership)\b/i.test(latest)) {
+    clarificationRequired = true;
+    ambiguityKind = "vague_involvement";
   } else if (VAGUE_HELP.test(latest) && !containsSpecificObject(latest)) {
     clarificationRequired = true;
     ambiguityKind = "vague_help";
@@ -208,6 +216,9 @@ export function buildConversationalIntelligence(conversation, { liveContent = {}
       clarificationRequired = true;
       ambiguityKind = "missing_reference";
     }
+  } else if (prior.available && /\b(?:this|that|it|the same)\s+(?:book|ebook|course|service|form)\b/i.test(latest)) {
+    contextResolved = true;
+    resolvedQuery = resolvedWithPrior(prior, latest);
   } else if (hasQuestion(latest) && latest.length < 18 && !containsSpecificObject(latest)) {
     clarificationRequired = true;
     ambiguityKind = "underspecified_question";
