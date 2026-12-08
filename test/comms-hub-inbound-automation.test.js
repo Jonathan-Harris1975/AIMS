@@ -117,3 +117,16 @@ test("inbound automation failure is converted into a durable delayed retry", asy
   assert.equal(scheduled[0].payload.triggerMessageId, "msg-retry");
   assert.match(scheduled[0].idempotencyKey, /cnv-retry:msg-retry/);
 });
+
+test("explicit no-reply instruction stops automation before analysis and provider delivery", async () => {
+  const context = {
+    config: { aiEnabled: true, autonomousRepliesEnabled: true },
+    repository: { async getConversation(id) { return { id, channel: "email", metadata: { accountKey: "info" },
+      messages: [{ id: "no-reply", direction: "inbound", body_text: "This is a controlled test. Please do not send an automatic reply." }] }; } },
+    aiWorkflowService: { async analyseConversation() { assert.fail("must not analyse or draft"); } },
+    governanceService: { async attemptAutonomousReply() { assert.fail("must not send"); } },
+  };
+  const result = await runInboundConversationAutomation({ context, conversationId: "cnv-no-reply" });
+  assert.equal(result.reason, "inbound_no_reply_requested");
+  assert.equal(result.skipped, true);
+});
