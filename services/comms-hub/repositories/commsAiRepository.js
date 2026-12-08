@@ -69,6 +69,25 @@ export class CommsAiRepository {
         bundle.summary.summary, json(bundle.summary.unresolvedActions), json(bundle.summary.sourceMessageIds), json(bundle.summary.sourceLinks || []),
         bundle.summary.nextAction || null, bundle.run.id, bundle.completedAt],
     });
+    // New analysis supersedes only unapproved reply drafts. Preserve approved,
+    // sent, moderation and workflow decisions, including their audit history.
+    if (bundle.approval && bundle.approval.targetType === "reply_draft" && bundle.approval.actionType === "send_reply") {
+      statements.push({
+        sql: `UPDATE comms_hub_reply_drafts SET status = 'rejected', updated_at = ?
+          WHERE conversation_id = ? AND status = 'pending_approval' AND approval_id IN (
+            SELECT id FROM comms_hub_approvals WHERE conversation_id = ?
+            AND target_type = 'reply_draft' AND action_type = 'send_reply'
+            AND status = 'pending' AND id != ?
+          )`,
+        params: [bundle.completedAt, bundle.run.conversationId, bundle.run.conversationId, bundle.approval.id],
+      }, {
+        sql: `UPDATE comms_hub_approvals SET status = 'expired', decided_by = 'system:analysis-supersession',
+          decision_reason = 'Superseded by a newer reply draft; not an approval or rejection by the owner.',
+          decided_at = ? WHERE conversation_id = ? AND target_type = 'reply_draft'
+          AND action_type = 'send_reply' AND status = 'pending' AND id != ?`,
+        params: [bundle.completedAt, bundle.run.conversationId, bundle.approval.id],
+      });
+    }
     if (bundle.approval) {
       statements.push({
         sql: `INSERT OR IGNORE INTO comms_hub_approvals
