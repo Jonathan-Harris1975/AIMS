@@ -376,3 +376,15 @@ test("Jotform attachment ingestion records a failed status when secure storage i
   assert.equal(statuses.at(-1).status, "ingest_failed");
   assert.equal(statuses.at(-1).metadata.code, "attachment_scanner_unconfigured");
 });
+
+test("verified Web Contact restores missing metadata only for exact configured identity fields", () => {
+  const intake = buildJotformIntake({
+    formId: "260281179574362", submissionId: "900009", route: COMMS_HUB_FORM_ROUTES["260281179574362"],
+    submission: { answers: { "3": { text: "E-Mail", answer: "person@example.com" },
+      "6": { text: "Name", answer: "Jane Person" }, "7": { text: "Message", answer: "Hello" } } },
+    now: new Date("2026-12-08T21:00:00Z"),
+  });
+  assert.equal(intake.contact.email, "person@example.com");
+  assert.equal(intake.contact.name, "Jane Person");
+  assert.equal(intake.message.bodyText, "Message: Hello");
+});
