@@ -45,7 +45,8 @@ test("live content awareness uses exact social source-post context rather than g
 });
 
 test("live content awareness exposes the verified current quiz from Zernio runtime state", async () => {
-  const context = await buildLiveContentContext({ id: "cnv-quiz", channel: "chat", messages: [message("m1", "inbound", "I think it's B")] }, {
+  const context = await buildLiveContentContext({ id: "cnv-quiz", channel: "chat", messages: [message("m1", "inbound", "Give me today’s quiz")] }, {
+    smartContext: { memory: { quiz: { active: true } } },
     editorialLedger: { events: [] },
     zernioState: {
       quiz: { scheduled: [{
@@ -169,4 +170,17 @@ test("AI workflow supplies live content and deterministic strategy to dynamic pr
   assert.equal(persisted.run.metadata.liveContent.mode, "exact_social_post");
   assert.equal(persisted.run.metadata.strategy.objective, "discuss_source_content");
   assert.equal(persisted.draft.metadata.smartLayers.strategyObjective, "discuss_source_content");
+});
+
+test("unrelated email never receives the global editorial quiz", async () => {
+  const context = await buildLiveContentContext({
+    id: "cnv-email", channel: "email", messages: [message("m1", "inbound", "A recent episode raises a question about accountability.")],
+  }, {
+    editorialLedger: { events: [] },
+    zernioState: { quiz: { scheduled: [{ topic: "AI", questionDateTime: "2026-08-16 09:00:00", question: "Choose A, B, C or D" }] } },
+    now: new Date("2026-08-16T12:00:00Z"),
+    smartContext: { memory: { quiz: { active: false } } },
+  });
+  assert.equal(context.quiz.available, false);
+  assert.notEqual(context.mode, "current_quiz");
 });
