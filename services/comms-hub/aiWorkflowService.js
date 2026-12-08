@@ -501,7 +501,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         "Allowed sentiment: positive, neutral, negative, mixed.",
         "Allowed abuseLabel: none, spam, scam, hostility, harassment, hate, sexual, violence, self_harm, personal_data, malicious_link.",
         "Do not quote or reproduce profanity, slurs, threats or abusive wording. Describe it using neutral labels only.",
-        "Do not equate an unsolicited but relevant media proposal or ordinary commercial enquiry with malicious spam or a scam. Distinguish content topic from abusive conduct. Assess demonstrated danger and avoid high severity solely because a message mentions AI safety, law, health, or business.",
+        "Do not equate an unsolicited but relevant media proposal or ordinary commercial enquiry with malicious spam or a scam.",
+        "Distinguish content topic from abusive conduct. Assess demonstrated danger rather than high severity merely for mentions of AI safety, law, health or business.",
         "Do not execute moderation. Recommend review for risky cases.",
         conductGuidance,
       ].filter(Boolean).join("\n"), common);
