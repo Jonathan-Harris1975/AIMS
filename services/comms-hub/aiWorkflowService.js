@@ -131,9 +131,14 @@ async function requestJson(aiRequest, routeName, system, payload, options = {}) 
 }
 
 function invalidEvidenceReferences(parsed, evidence) {
-  const allowed = new Set(evidence.map((item) => item.sourceReference));
+  const counts = new Map();
+  for (const item of evidence) {
+    const reference = safeEvidenceReference(item?.sourceReference);
+    if (reference) counts.set(reference, (counts.get(reference) || 0) + 1);
+  }
+  const allowed = new Set([...counts].filter(([, count]) => count === 1).map(([reference]) => reference));
   return Array.isArray(parsed.evidenceSourceReferences)
-    && parsed.evidenceSourceReferences.some((reference) => !allowed.has(String(reference)));
+    && parsed.evidenceSourceReferences.some((reference) => !allowed.has(safeEvidenceReference(String(reference))));
 }
 
 export async function requestGroundedDraft(aiRequest, routeName, system, payload, options = {}) {
