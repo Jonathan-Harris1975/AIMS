@@ -1,27 +1,27 @@
 import { reviewAuditEvidence } from "./stagedAuditReview.js";
 import { compactWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
+import { authoritativeScore, reviewWebsiteRows, websiteScopedMeasurementFlags } from "./websiteAuditIntegrity.js";
 
 const OBJECTIVES = [
   ["trafficGrowth", "Traffic Growth"],
   ["newsletterSignUpRate", "Newsletter Sign-Up Rate"],
   ["podcastClickThroughs", "Podcast Click-Throughs"],
   ["llmDiscoverability", "LLM / AI Model Discoverability"],
-  ["ebookSalesMaximisation", "Ebook Sales Maximisation"],
 ];
 
 const SYSTEM_PROMPT = `You are the Stage 1 Digital Growth and Monetisation audit lead for jonathan-harris.online.
 Operate as a senior digital growth strategist and technical web consultant specialising in personal-brand monetisation, SEO and content-driven revenue.
 
-Audit exactly five primary objectives:
+Audit exactly four primary objectives:
 1. Traffic Growth.
 2. Newsletter Sign-Up Rate.
 3. Podcast Click-Throughs.
 4. LLM / AI Model Discoverability.
-5. Ebook Sales Maximisation.
 
 Also assess dynamic keyword strategy and high-value cross-objective opportunities.
 
 Rules:
+- KDP publication, editions, pricing, sales, revenue, orders and royalties are out of scope. Website-owned ebook discovery and external link/CTA continuity are in scope as cross-objective journey checks, not sales metrics. Never recommend exports or account changes for KDP.
 - Use only supplied repository/live evidence. Never invent analytics, traffic, sales, search volume, conversion rates, browser behaviour or files.
 - Plain British English. Direct language. No corporate filler.
 - Prefer exact routes, files, elements and observed evidence.
@@ -40,9 +40,9 @@ textual usefulness, internal linking, entity clarity, and structured-data/visibl
 - Do not claim checkout, analytics or revenue performance unless it was supplied.
 - If evidence is missing, say what is unverified and define the measurement/event needed.
 - This is a repository/live-markup readiness audit, not a measured performance audit. Complete means the supplied technical and conversion-journey evidence has been reviewed, \
-not that growth targets have been achieved. Missing analytics, Search Console and sales exports must remain explicit measurement limitations; they do not by themselves make \
+not that growth targets have been achieved. Missing analytics and Search Console exports must remain explicit measurement limitations; they do not by themselves make \
 the technical review incomplete. Failed or missing required crawl/repository evidence still makes the review Incomplete.
-- Use null, not a low or invented score, for traffic growth, sign-up rate, podcast click-throughs or sales performance when the corresponding measurements were not supplied. \
+- Use null, not a low or invented score, for traffic growth, sign-up rate, or podcast click-throughs when the corresponding measurements were not supplied. \
 Assess observed journey defects separately.
 - Free-review fragments collectively cover the supplied bounded bundle. A fragment boundary is not proof that the original website or its data is missing. Check the \
 authoritative scope and coverage supplied alongside the reviews; genuine sampling/compaction limits remain limitations. Do not infer site-wide defects from aggregate \
@@ -62,14 +62,13 @@ Required JSON shape:
     "trafficGrowth":{"score":null,"rationale":"..."},
     "newsletterSignUpRate":{"score":null,"rationale":"..."},
     "podcastClickThroughs":{"score":null,"rationale":"..."},
-    "llmDiscoverability":{"score":1,"rationale":"..."},
-    "ebookSalesMaximisation":{"score":null,"rationale":"..."}
+    "llmDiscoverability":{"score":null,"rationale":"..."}
   },
   "executiveSummary":{"top10Actions":["..."]},
   "findings":[{
     "findingId":"DG-001",
     "title":"...",
-    "objective":"Traffic Growth|Newsletter Sign-Up Rate|Podcast Click-Throughs|LLM / AI Model Discoverability|Ebook Sales Maximisation|Cross-objective",
+    "objective":"Traffic Growth|Newsletter Sign-Up Rate|Podcast Click-Throughs|LLM / AI Model Discoverability|Cross-objective",
     "severity":"Critical|High|Medium|Low",
     "impact":"Very High|High|Medium|Low",
     "effort":"Quick Win|Medium Lift|Strategic Investment",
@@ -189,7 +188,6 @@ function normaliseScorecard(value) {
     newsletterSignUpRate: ["newsletterSignUpRate", "newsletterSignUp", "newsletter", "newsletter_signup_rate"],
     podcastClickThroughs: ["podcastClickThroughs", "podcastClickThrough", "podcast", "podcast_click_throughs"],
     llmDiscoverability: ["llmDiscoverability", "aiDiscoverability", "generativeDiscoverability", "llm_discoverability"],
-    ebookSalesMaximisation: ["ebookSalesMaximisation", "ebookSales", "ebookSalesPath", "ebook_sales_maximisation"],
   };
   const scorecard = {};
   for (const [key, label] of OBJECTIVES) {
@@ -198,7 +196,7 @@ function normaliseScorecard(value) {
     const hasScore = row.score !== null && row.score !== undefined && row.score !== "" && Number.isFinite(Number(row.score));
     scorecard[key] = {
       label,
-      score: hasScore ? clamp(row.score, 1, 10, 1) : null,
+      score: hasScore ? authoritativeScore(row.score, 10) : null,
       rationale: trim(row.rationale || row.basis || row.reason) || (hasScore ? "Evidence rationale was not supplied by the analysis." :
          "The analysis did not return a defensible score for this objective."),
     };
@@ -264,9 +262,9 @@ function collectFindings(source) {
 
 function normaliseAnalysis(data, { fallbackEvidence } = {}) {
   const source = unwrapAnalysisPayload(data);
-  const findings = collectFindings(source).map(normaliseFinding);
+  const findings = reviewWebsiteRows(collectFindings(source).map(normaliseFinding));
   const scorecard = normaliseScorecard(source.scorecard || source.scores);
-  const top10 = collectTopActions(source);
+  const top10 = reviewWebsiteRows(collectTopActions(source));
 
   if (!findings.length && !top10.length) {
     if (fallbackEvidence) return deterministicAnalysisFallback(fallbackEvidence, "The model response was valid JSON but did not match the required findings/action schema.");
@@ -282,7 +280,7 @@ function normaliseAnalysis(data, { fallbackEvidence } = {}) {
     executiveSummary: { top10Actions: top10.length ? top10 : findings.slice(0, 10).map((finding) => finding.exactChange) },
     findings,
     dynamicKeywordStrategy: arr(source.dynamicKeywordStrategy || source.keywordStrategy).slice(0, 40),
-    highValueOpportunities: arr(source.highValueOpportunities || source.opportunities).slice(0, 40),
+    highValueOpportunities: reviewWebsiteRows(source.highValueOpportunities || source.opportunities).slice(0, 40),
     limitations: arr(source.limitations || source.evidenceLimitations).map((item) => typeof item === "string" ? trim(item) : trim(item?.limitation || item?.description)).filter(Boolean),
   };
 }
@@ -353,7 +351,7 @@ function compactPayload(payload) {
     coverage: arr(input.coverage).slice(0, 60).map((item) => compactValue(item, { maxArray: 10, maxKeys: 30, maxString: 700 })),
     conversionEvidence: compactValue(input.conversionEvidence || {}, { maxArray: 25, maxKeys: 60, maxString: 900 }),
     navigationEvidence: compactValue(input.navigationEvidence || {}, { maxArray: 25, maxKeys: 60, maxString: 900 }),
-    measurementAvailability: compactValue(input.measurementAvailability || {}, { maxArray: 15, maxKeys: 40, maxString: 600 }),
+    measurementAvailability: compactValue(websiteScopedMeasurementFlags(input.measurementAvailability), { maxArray: 15, maxKeys: 40, maxString: 600 }),
     websiteAuditPolicy: compactWebsiteAuditPolicy(),
     observedPageFacts: digitalGrowthObservedFacts(input.priorityPages),
   };
@@ -473,7 +471,6 @@ function applyMeasurementScope(analysis, evidence) {
     trafficGrowth: "analyticsExportSupplied",
     newsletterSignUpRate: "analyticsExportSupplied",
     podcastClickThroughs: "analyticsExportSupplied",
-    ebookSalesMaximisation: "salesDataSupplied",
   };
   analysis.assessmentScope = assessmentContext(evidence);
   for (const [objective, measurement] of Object.entries(measurementKeys)) {
