@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import express from "express";
-import { requestDedupe } from "../shared/utils/requestDedupe.js";
+import { getRequestIdempotencyKey, requestDedupe } from "../shared/utils/requestDedupe.js";
 import { getAsyncServiceRouteJobFresh, startAsyncServiceRouteJob } from "../shared/utils/asyncServiceRouteJobs.js";
 import { fetchAccountInfo, fetchReportsCatalog } from "./engine/kdpAccount.ts";
 import { analyzeBookMetadata } from "./engine/kdpAnalyze.ts";
@@ -117,7 +117,7 @@ function categorySpecs(value) {
   return result;
 }
 
-function startJob(req, res, lane, runner, payload = {}) {
+function startJob(req, res, lane, runner, payload = {}, { reuseTerminal = false } = {}) {
   return startAsyncServiceRouteJob({
     service: "kdp",
     lane,
@@ -126,6 +126,7 @@ function startJob(req, res, lane, runner, payload = {}) {
     statusBasePath: ASYNC_STATUS_BASE,
     runner,
     metadata: { route: `/kdp/${lane}` },
+    reuseTerminal,
   }).then((job) => res.status(202).json(job)).catch((error) => sendError(res, error, `Could not start KDP ${lane} job.`));
 }
 
@@ -457,11 +458,20 @@ router.post("/audit/session/catalog", requestDedupe("kdp:audit-catalog"), asyncR
 router.post("/audit/session/bookshelf", requestDedupe("kdp:audit-bookshelf"), asyncRoute(async (req, res) =>
   startJob(req, res, "audit-bookshelf", async () => ({ ok: true, books: await listBookshelf() }))));
 
-router.post("/audit/metadata/sync", requestDedupe("kdp:metadata-sync"), asyncRoute(async (req, res) => startJob(req, res, "audit-metadata-sync", async () => {
-  const cache = await syncAllBookMetadata();
-  const snapshotRef = await persistKdpMetadata(cache);
-  return { ok: true, syncedAt: cache.syncedAt, count: cache.books.length, stats: cache.stats || null, snapshotRef };
-})));
+// Keep scheduler retries pollable. Generic request dedupe returned HTTP 202
+// without a session ID even when the original scan had already failed.
+router.post("/audit/metadata/sync", asyncRoute(async (req, res) => {
+  const runKey = getRequestIdempotencyKey(req);
+  const sessionId = runKey
+    ? `kdp-audit-metadata-sync-${crypto.createHash("sha256").update(runKey).digest("hex")}`
+    : req.body?.sessionId;
+  return startJob(req, res, "audit-metadata-sync", async () => {
+    const cache = await syncAllBookMetadata();
+    const snapshotRef = await persistKdpMetadata(cache);
+    if (!snapshotRef) return { ok: false, reason: "metadata_snapshot_incomplete" };
+    return { ok: true, syncedAt: cache.syncedAt, count: cache.books.length, stats: cache.stats || null, snapshotRef };
+  }, { sessionId }, { reuseTerminal: Boolean(sessionId) });
+}));
 
 router.post("/audit/metadata/sync/:titleId/:format", requestDedupe("kdp:metadata-sync-single"), asyncRoute(async (req, res) => startJob(req, res, "audit-metadata-sync-single", async () => {
   const titleId = requiredString(req.params.titleId, "titleId", 120);
