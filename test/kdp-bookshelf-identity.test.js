@@ -246,3 +246,35 @@ for (const movedLink of [false, true]) {
     assert.deepEqual(visit, [initial, later, initial])
   })
 }
+
+
+test('Bookshelf waits for a delayed empty reload to hydrate at the verified next URL', async () => {
+  const initial = 'https://kdp.amazon.com/en_US/bookshelf';
+  const later = initial + '?page=2';
+  let url = initial, index = 0, reloaded = false, clicks = 0;
+  const page = {
+    url: () => url,
+    locator: () => ({ first: () => ({
+      count: async () => index === 1 ? 0 : 1,
+      getAttribute: async () => '?page=2',
+      click: async () => { clicks++; },
+    }) }),
+    reload: async () => { reloaded = true; index = -1; },
+    waitForFunction: async () => {
+      assert.equal(reloaded, true);
+      assert.equal(url, later);
+      index = 1;
+    },
+  };
+  const result = await collectBookshelfRefsViaBrowser(page, {
+    scanPage: async () => index === -1 ? { bookshelfRows: 0, titleIds: [], refs: [] } : pageScan(index),
+    navigate: async (_, target) => {
+      url = target;
+      if (target === later) throw Object.assign(new Error('navigation timeout'), { name: 'TimeoutError' });
+    },
+    throttle: async () => {},
+  });
+  assert.equal(result.pagesScanned, 2);
+  assert.equal(result.refs.length, 2);
+  assert.equal(clicks, 0);
+});
