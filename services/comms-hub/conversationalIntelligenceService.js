@@ -33,16 +33,21 @@ industries|specialise|specialises|specialism|specialisms|expertise|professional 
   ["ai_expertise", /\b(?:artificial intelligence|\bai\b|machine learning|automation|agent|agents|llm|llms|technology|tech)\b/i],
 ]);
 
-function textOf(message) {
+function textOf(message, channel) {
   const body = String(message?.body_text || message?.body || "");
   const authored = message?.direction === "outbound" ? body : body
     .split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n").split(/\n(?:On .{0,250}wrote:|-----Original Message-----)/i)[0];
-  return sanitiseUntrustedText(authored || message?.subject || "", 8000).trim();
+  const subject = String(message?.subject || "").trim();
+  // Preserve non-email semantics and meaningful email subjects. A question in
+  // the subject is part of the current request, even with a short courtesy body.
+  const subjectQuestion = /\?/.test(subject) && containsSpecificObject(subject);
+  const text = channel !== "email" || subjectQuestion ? [subject, authored].filter(Boolean).join("\n") : authored || subject;
+  return sanitiseUntrustedText(text, 8000).trim();
 }
 
 function usefulMessages(conversation) {
   return (conversation?.messages || [])
-    .map((message) => ({ ...message, _text: textOf(message) }))
+    .map((message) => ({ ...message, _text: textOf(message, conversation?.channel) }))
     .filter((message) => message._text);
 }
 
