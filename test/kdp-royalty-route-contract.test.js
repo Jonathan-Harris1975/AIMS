@@ -15,3 +15,14 @@ test('print production is also polled by a real async session on recovery retrie
   assert.doesNotMatch(source, /router\.post\("\/print\/production\/run", requestDedupe\(/);
   assert.match(source, /startJob\(req, res, "print-production"/);
 });
+
+test('scheduled metadata sync reuses a pollable session with bounded terminal recovery', () => {
+  const source = readFileSync(new URL('../services/kdp/operations.js', import.meta.url), 'utf8');
+  const route = source.slice(source.indexOf('router.post("/audit/metadata/sync",'),
+    source.indexOf('router.post("/audit/metadata/sync/:titleId/:format",'));
+  assert.match(route, /"\/audit\/metadata\/sync", asyncRoute\(/);
+  assert.match(route, /getRequestIdempotencyKey\(req\)/);
+  assert.match(route, /createHash\("sha256"\)\.update\(runKey\)\.digest\("hex"\)/);
+  assert.match(route, /\{ sessionId \}, \{ reuseTerminal: Boolean\(sessionId\) \}/);
+  assert.match(route, /if \(!snapshotRef\) return \{ ok: false, reason: "metadata_snapshot_incomplete" \}/);
+});

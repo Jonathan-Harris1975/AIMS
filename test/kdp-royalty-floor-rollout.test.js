@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { KdpClientError } from '../services/kdp/engine/kdpClient.ts';
 import { KdpGuardedPricePreflightError } from '../services/kdp/engine/kdpPricingUpdate.ts';
 import { buildRoyaltyFloorPlan, reconcileRoyaltyFloor } from '../services/kdp/royaltyFloorRollout.js';
 
@@ -179,7 +180,23 @@ test('live royalty preflight failure records a failed report without publishing'
   assert.equal(result.ok, false);
   assert.equal(result.status, 'preflight_failed');
   assert.equal(result.kdpWritesPerformed, false);
+  assert.equal(result.preflightStep, 'read_snapshot');
   assert.equal(h.saved.get('pricing/royalty-floor/latest.json').failureStage, 'signed_in_metadata_plan');
+  assert.equal(h.events.includes('publish'), false);
+});
+
+test('royalty preflight retains the authenticated refresh failure code without logging provider text', async () => {
+  const h = harness();
+  h.deps.snapshot = async () => null;
+  h.deps.refreshSnapshot = async () => {
+    throw new KdpClientError('private browser text', 'bookshelf_pagination_stalled');
+  };
+  const result = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(result.preflightStep, 'refresh_authenticated_snapshot');
+  assert.equal(result.errorCode, 'bookshelf_pagination_stalled');
+  assert.equal(result.kdpWritesPerformed, false);
+  assert.deepEqual(h.saved.get('pricing/royalty-floor/latest.json'), result);
+  assert.doesNotMatch(JSON.stringify(result), /private browser text/);
   assert.equal(h.events.includes('publish'), false);
 });
 
