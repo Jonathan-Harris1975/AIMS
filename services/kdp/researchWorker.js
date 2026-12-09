@@ -2,7 +2,9 @@ import { claimDurableLease, releaseDurableLease } from "../shared/utils/durableL
 import { getObjectAsText, putPrivateJson, parseR2Reference, listObjects } from "../shared/utils/r2-client.js";
 import { hasDurableStateEnv } from "../shared/utils/durableStateEnv.js";
 import { listKdpEbooks } from "./catalogue.js";
-import { readKdpAuditReport, readKdpMetadataSnapshot } from "./storage.js";
+import { readKdpAuditReport, readKdpMetadataSnapshot, persistKdpMetadata } from "./storage.js";
+import { syncAllBookMetadata } from "./engine/kdpMetadata.ts";
+import { isCompleteKdpMetadataSnapshot } from "./engine/metadataStore.ts";
 import { discoverBookResearch } from "./researchDiscovery.js";
 import { captureCompetitorEvidence } from "./researchEvidence.js";
 import { draftOptimisation } from "./optimisationProposal.js";
@@ -75,6 +77,14 @@ function batchSize(env) {
 const MAX_TECHNICAL_ATTEMPTS_PER_BOOK = 2;
 const METADATA_RETRY_MS = 4 * 3600000;
 const MAX_METADATA_ATTEMPTS = 4;
+const SHARED_METADATA_RETRY_MS = 30 * 60_000;
+const SHARED_METADATA_MAX_AGE_MS = 8 * 3600000;
+
+function usableMetadata(snapshot, now) {
+  const stamp = Date.parse(snapshot?.syncedAt || "");
+  return isCompleteKdpMetadataSnapshot(snapshot) && Number.isFinite(stamp) &&
+    stamp <= +now && +now - stamp <= SHARED_METADATA_MAX_AGE_MS;
+}
 const VERIFIED_UPDATE = new Set(["publication_verified", "catalogue_updated", "website_pending", "complete"]);
 const TERMINAL_UPDATE_FAILURE = new Set(["conflict", "expired", "needs_attention", "price_cooldown"]);
 const OBSERVED_UPDATE_STAGES = new Set([...VERIFIED_UPDATE, ...TERMINAL_UPDATE_FAILURE,
@@ -82,7 +92,7 @@ const OBSERVED_UPDATE_STAGES = new Set([...VERIFIED_UPDATE, ...TERMINAL_UPDATE_F
 
 function metadataRetryReason(proposal) {
   const blocked = proposal?.status === "blocked" ? proposal.reason : null;
-  return ["kdp_identity_unmatched", "kdp_identity_ambiguous", "metadata_stale", "live_listing_unverified"].includes(blocked)
+  return ["kdp_identity_unmatched", "kdp_identity_ambiguous", "metadata_stale", "metadata_snapshot_unavailable", "live_listing_unverified"].includes(blocked)
     ? blocked : null;
 }
 
@@ -164,7 +174,7 @@ export async function runResearchTick({
   writeState = (state) => putPrivateJson("kdp", KEY, state),
   archive = (week, state) => putPrivateJson("kdp", `research/weekly/${week}.json`, state),
   getAudit = latestAudit, getBooks = listKdpEbooks, discover = discoverBookResearch, captureEvidence = captureCompetitorEvidence,
-  getMetadata = readKdpMetadataSnapshot, draft = draftOptimisation, queueUpdate = queueOptimisation, updateTick = runOptimisationUpdates,
+  getMetadata = readKdpMetadataSnapshot, refreshMetadata = syncAllBookMetadata, saveMetadata = persistKdpMetadata, draft = draftOptimisation, queueUpdate = queueOptimisation, updateTick = runOptimisationUpdates,
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
   const started = now();
@@ -230,6 +240,42 @@ export async function runResearchTick({
       state.completed = false;
       await persist();
     }
+    // The authenticated browser engine owns the distributed account lease.
+    // A shared snapshot outage must never exhaust individual title budgets.
+    let checkedMetadata;
+    let metadataChecked = false;
+    const ensureMetadata = async () => {
+      if (metadataChecked) return checkedMetadata;
+      metadataChecked = true;
+      try {
+        const cached = await getMetadata();
+        if (usableMetadata(cached, now())) {
+          checkedMetadata = cached;
+          delete state.sharedMetadataRecovery;
+          return cached;
+        }
+        if (+now() < Date.parse(state.sharedMetadataRecovery?.nextRetryAt || "")) return null;
+        // Persist the cooldown before browser access, including across restarts.
+        state.sharedMetadataRecovery = { status: "refreshing", nextRetryAt: new Date(+now() + SHARED_METADATA_RETRY_MS).toISOString() };
+        await persist();
+        const refreshed = await refreshMetadata();
+        if (!usableMetadata(refreshed, now())) throw Object.assign(new Error("Incomplete metadata"), { code: "metadata_snapshot_incomplete" });
+        const ref = await saveMetadata(refreshed);
+        const stored = await getMetadata();
+        if (!ref || !usableMetadata(stored, now()) || stored.syncedAt !== refreshed.syncedAt) {
+          throw Object.assign(new Error("Metadata persistence not verified"), { code: "metadata_snapshot_persistence_unverified" });
+        }
+        checkedMetadata = stored;
+        delete state.sharedMetadataRecovery;
+        await persist();
+        return stored;
+      } catch (error) {
+        state.sharedMetadataRecovery = { status: "unavailable", failure: researchFailureDetail(error, "shared_metadata_refresh"),
+          nextRetryAt: new Date(+now() + SHARED_METADATA_RETRY_MS).toISOString() };
+        await persist();
+        return null;
+      }
+    };
     // Do not rerun search or competitor capture for a title whose saved evidence
     // was blocked only by identity/metadata. Prior completed weekly records are
     // migrated in place, including the original evidence and exact ebook IDs.
@@ -250,8 +296,16 @@ export async function runResearchTick({
       } else {
         try {
           if (!pendingProposal) {
+            const metadata = await ensureMetadata();
+            if (!metadata) {
+              entry.reason = "metadata_snapshot_unavailable";
+              entry.nextRetryAt = state.sharedMetadataRecovery?.nextRetryAt || new Date(+now() + SHARED_METADATA_RETRY_MS).toISOString();
+              await persist();
+              const summary = summariseState(state);
+              return { status: "optimisation_blocked", week, cycle, ...summary,
+                sharedMetadataRecovery: state.sharedMetadataRecovery, proposalCounts: countProposals(state.results) };
+            }
             entry.attempts += 1;
-            const metadata = await getMetadata();
             entry.stage = "proposal_running";
             await persist();
             const markets = entry.research.competitorEvidence?.markets || {};
@@ -404,8 +458,9 @@ export async function runResearchTick({
             : null;
         }
         if (!result.optimisation) {
-          const metadata = await getMetadata();
-          result.optimisation = await draft(book, draftResearch, metadata, { now: now(), liveListing });
+          const metadata = await ensureMetadata();
+          result.optimisation = metadata ? await draft(book, draftResearch, metadata, { now: now(), liveListing })
+            : { status: "blocked", reason: "metadata_snapshot_unavailable" };
           await persist(); // retain a paid proposal before attempting the queue
         }
       } catch (error) {
@@ -419,8 +474,12 @@ export async function runResearchTick({
       seedMetadataRetries(state, now());
       const recovery = state.metadataRecovery[book.ebookId];
       if (recovery?.attempts === 0) {
-        recovery.attempts = 1;
-        recovery.nextRetryAt = new Date(+now() + METADATA_RETRY_MS).toISOString();
+        if (recovery.reason === "metadata_snapshot_unavailable") {
+          recovery.nextRetryAt = state.sharedMetadataRecovery?.nextRetryAt || new Date(+now() + SHARED_METADATA_RETRY_MS).toISOString();
+        } else {
+          recovery.attempts = 1;
+          recovery.nextRetryAt = new Date(+now() + METADATA_RETRY_MS).toISOString();
+        }
       }
       state.inProgress = null;
       state.cursor = book.ebookId;
