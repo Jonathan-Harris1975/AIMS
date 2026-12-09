@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import {
   assessRenderedVideoQaPublication,
   buildRenderedVideoQaPrompt,
@@ -7,6 +8,7 @@ import {
   evaluateRenderedVideoAudioTechnical,
   normaliseRenderedVideoQa,
   renderedVideoSampleTimes,
+  reviewRenderedVideo,
 } from "../services/blotato/utils/renderedVideoQa.js";
 
 test("the observed 40.87 second vertical render passes technical duration QA", () => {
@@ -108,4 +110,41 @@ test("finished-video review samples and scores the early payoff without inventin
   assert.match(prompt, /generic worker at a desk/);
   assert.match(prompt, /3–15 seconds: look for a visually distinct consequence/);
   assert.match(prompt, /Do not infer actual motion between stills/);
+});
+
+test("finished-video QA times out when a media body stalls after headers", async (context) => {
+  const originalTimeout = process.env.BLOTATO_RENDERED_QA_DOWNLOAD_TIMEOUT_MS;
+  const originalFallback = process.env.BLOTATO_RENDERED_QA_INFRASTRUCTURE_FALLBACK;
+  const originalEnabled = process.env.BLOTATO_RENDERED_QA_ENABLED;
+  process.env.BLOTATO_RENDERED_QA_DOWNLOAD_TIMEOUT_MS = "350";
+  process.env.BLOTATO_RENDERED_QA_INFRASTRUCTURE_FALLBACK = "true";
+  process.env.BLOTATO_RENDERED_QA_ENABLED = "true";
+  let requestReached = false;
+  const server = createServer((_request, response) => {
+    requestReached = true;
+    response.writeHead(200, { "Content-Type": "video/mp4" });
+    response.write(Buffer.from([0, 0, 0, 0]));
+  });
+  context.after(() => {
+    server.closeAllConnections();
+    server.close();
+    for (const [key, original] of [
+      ["BLOTATO_RENDERED_QA_DOWNLOAD_TIMEOUT_MS", originalTimeout],
+      ["BLOTATO_RENDERED_QA_INFRASTRUCTURE_FALLBACK", originalFallback],
+      ["BLOTATO_RENDERED_QA_ENABLED", originalEnabled],
+    ]) {
+      if (original === undefined) delete process.env[key];
+      else process.env[key] = original;
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const result = await reviewRenderedVideo({ mediaUrl: `http://127.0.0.1:${server.address().port}/stalled.mp4` });
+  assert.equal(requestReached, true);
+  assert.equal(result.pass, false);
+  assert.equal(result.skipped, true);
+  assert.equal(result.reason, "qa_deadline_exceeded");
+  assert.deepEqual(result.hardDefects, ["missing_rendered_video_qa_evidence"]);
 });

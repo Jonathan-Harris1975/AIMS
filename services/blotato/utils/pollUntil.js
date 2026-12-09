@@ -58,10 +58,7 @@ export async function pollUntil({
   let consecutivePendingErrors = 0;
   let attemptsUsed = 0;
 
-  const throwIfDurationExceeded = () => {
-    const elapsedMs = Math.max(0, now() - startedAt);
-    if (safeMaxDurationMs > 0 && elapsedMs >= safeMaxDurationMs) {
-      throw buildPollingError(`${label} exceeded the polling wall-clock limit`, "blotato-poll-duration-exceeded", {
+  const durationError = () => buildPollingError(`${label} exceeded the polling wall-clock limit`, "blotato-poll-duration-exceeded", {
         latest,
         latestPendingError,
         startedAt,
@@ -71,6 +68,27 @@ export async function pollUntil({
         maxAttempts: safeMaxAttempts,
         consecutivePendingErrors,
       });
+  const remainingDuration = () => safeMaxDurationMs - Math.max(0, now() - startedAt);
+  const throwIfDurationExceeded = () => {
+    if (safeMaxDurationMs > 0 && remainingDuration() <= 0) throw durationError();
+  };
+  const boundedWait = (ms) => wait(safeMaxDurationMs > 0 ? Math.min(ms, Math.max(0, remainingDuration())) : ms);
+  const boundedRun = async () => {
+    if (!(safeMaxDurationMs > 0)) return run();
+    throwIfDurationExceeded();
+    const controller = new AbortController();
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const error = durationError();
+          reject(error);
+          controller.abort(error);
+        }, remainingDuration());
+      });
+      return await Promise.race([deadline, Promise.resolve().then(() => run({ signal: controller.signal }))]);
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -78,11 +96,12 @@ export async function pollUntil({
     throwIfDurationExceeded();
     attemptsUsed = attempt;
     try {
-      latest = await run();
+      latest = await boundedRun();
+      throwIfDurationExceeded();
       latestPendingError = null;
       consecutivePendingErrors = 0;
     } catch (error) {
-      if (!isPendingError?.(error)) throw error;
+      if (error?.code === "blotato-poll-duration-exceeded" || !isPendingError?.(error)) throw error;
       latestPendingError = error;
       latest = error?.details || latest;
       consecutivePendingErrors += 1;
@@ -110,7 +129,7 @@ export async function pollUntil({
         });
       }
 
-      await wait(safeIntervalMs);
+      await boundedWait(safeIntervalMs);
       continue;
     }
 
@@ -125,7 +144,7 @@ export async function pollUntil({
     if (progressEvery > 0 && attempt % progressEvery === 0) {
       onProgress?.("still_waiting", { label, attempt, maxAttempts: safeMaxAttempts, status: status || "unknown" });
     }
-    await wait(safeIntervalMs);
+    await boundedWait(safeIntervalMs);
   }
 
   throwIfDurationExceeded();
@@ -138,11 +157,12 @@ export async function pollUntil({
     throwIfDurationExceeded();
 
     try {
-      latest = await run();
+      latest = await boundedRun();
+      throwIfDurationExceeded();
       latestPendingError = null;
       consecutivePendingErrors = 0;
     } catch (error) {
-      if (!isPendingError?.(error)) throw error;
+      if (error?.code === "blotato-poll-duration-exceeded" || !isPendingError?.(error)) throw error;
       latestPendingError = error;
       latest = error?.details || latest;
       consecutivePendingErrors += 1;

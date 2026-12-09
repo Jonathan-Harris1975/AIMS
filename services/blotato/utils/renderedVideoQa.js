@@ -15,6 +15,8 @@ const DEFAULT_MAX_SECONDS = Number(process.env.BLOTATO_RENDERED_MAX_SECONDS || 5
 const DEFAULT_THRESHOLD = Math.min(70, Number(process.env.BLOTATO_RENDERED_QA_THRESHOLD) || 70);
 const DEFAULT_FRAME_COUNT = Math.max(4, Math.min(12, Number(process.env.BLOTATO_RENDERED_QA_FRAMES || 8)));
 const DEFAULT_MAX_BYTES = Math.max(10_000_000, Number(process.env.BLOTATO_RENDERED_QA_MAX_BYTES || 120_000_000));
+const MEDIA_PROCESS_TIMEOUT_MS = 60_000;
+const REVIEW_TIMEOUT_MS = 600_000;
 const RENDERED_VIDEO_QA_SCHEMA = Object.freeze({
   type: "object",
   additionalProperties: false,
@@ -133,22 +135,22 @@ export function evaluateAudioSignal(log = "", durationSeconds = 0) {
   return { pass: defects.length === 0, silentSeconds, meanDb: mean && Number.isFinite(Number(mean[1])) ? Number(mean[1]) : null, defects };
 }
 
-async function probeAudioSignal(filePath, durationSeconds) {
+async function probeAudioSignal(filePath, durationSeconds, signal) {
   const { stderr } = await execFileAsync("ffmpeg", [
     "-hide_banner", "-nostats", "-i", filePath, "-map", "0:a:0",
     "-vn", "-af", "silencedetect=noise=-45dB:d=1,volumedetect", "-f", "null", "-",
-  ], { maxBuffer: 2_000_000, timeout: 60_000 });
+  ], { maxBuffer: 2_000_000, timeout: MEDIA_PROCESS_TIMEOUT_MS, signal });
   return evaluateAudioSignal(stderr, durationSeconds);
 }
 
-export async function probeRenderedVideo(filePath) {
+export async function probeRenderedVideo(filePath, { signal } = {}) {
   const { stdout } = await execFileAsync("ffprobe", [
     "-v", "error",
     "-print_format", "json",
     "-show_format",
     "-show_streams",
     filePath,
-  ], { maxBuffer: 5_000_000 });
+  ], { maxBuffer: 5_000_000, timeout: MEDIA_PROCESS_TIMEOUT_MS, signal });
   const payload = JSON.parse(stdout);
   const video = (payload.streams || []).find((stream) => stream.codec_type === "video") || {};
   const audioStreams = (payload.streams || []).filter((stream) => stream.codec_type === "audio");
@@ -170,19 +172,29 @@ export async function probeRenderedVideo(filePath) {
   };
 }
 
-async function downloadVideo(mediaUrl, filePath, { maxBytes = DEFAULT_MAX_BYTES } = {}) {
-  const { fetchWithTimeout } = await import("../../shared/http-client.js");
-  const response = await fetchWithTimeout(mediaUrl, {
-    timeout: Number(process.env.BLOTATO_RENDERED_QA_DOWNLOAD_TIMEOUT_MS || 120_000),
-    headers: { accept: "video/mp4,video/*;q=0.9,*/*;q=0.1" },
+async function downloadVideo(mediaUrl, filePath, { maxBytes = DEFAULT_MAX_BYTES, signal } = {}) {
+  const configuredTimeout = Number(process.env.BLOTATO_RENDERED_QA_DOWNLOAD_TIMEOUT_MS || 120_000);
+  const timeout = Number.isSafeInteger(configuredTimeout) && configuredTimeout > 0
+    ? Math.min(configuredTimeout, REVIEW_TIMEOUT_MS) : 120_000;
+  const downloadDeadline = AbortSignal.timeout(timeout);
+  const downloadSignal = signal ? AbortSignal.any([signal, downloadDeadline]) : downloadDeadline;
+  // Keep the abort signal attached until the final chunk, not just until headers.
+  const response = await fetch(mediaUrl, {
+    signal: downloadSignal,
+    headers: {
+      accept: "video/mp4,video/*;q=0.9,*/*;q=0.1",
+      "user-agent": "AI-management-suite/production (+https://jonathan-harris.online)",
+    },
   });
   if (!response.ok) {
+    await response.body?.cancel();
     const err = new Error(`Rendered video download failed with status ${response.status}`);
     err.statusCode = 502;
     throw err;
   }
   const declared = Number(response.headers.get("content-length") || 0);
   if (declared > maxBytes) {
+    await response.body?.cancel();
     const err = new Error(`Rendered video is too large for QA (${declared}/${maxBytes} bytes)`);
     err.statusCode = 413;
     throw err;
@@ -190,16 +202,22 @@ async function downloadVideo(mediaUrl, filePath, { maxBytes = DEFAULT_MAX_BYTES 
 
   const chunks = [];
   let total = 0;
-  for await (const chunk of response.body) {
-    total += chunk.length;
-    if (total > maxBytes) {
-      const err = new Error(`Rendered video exceeded QA download limit (${total}/${maxBytes} bytes)`);
-      err.statusCode = 413;
-      throw err;
+  try {
+    for await (const chunk of response.body) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        const err = new Error(`Rendered video exceeded QA download limit (${total}/${maxBytes} bytes)`);
+        err.statusCode = 413;
+        throw err;
+      }
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
+  } catch (error) {
+    downloadSignal.throwIfAborted();
+    throw error;
   }
-  await writeFile(filePath, Buffer.concat(chunks));
+  downloadSignal.throwIfAborted();
+  await writeFile(filePath, Buffer.concat(chunks), { signal: downloadSignal });
   return total;
 }
 
@@ -217,7 +235,7 @@ export function renderedVideoSampleTimes(durationSeconds, frameCount = DEFAULT_F
   return [...new Set([...early, ...later].map((time) => Number(time.toFixed(3))))];
 }
 
-async function createContactSheet(filePath, outputPath, { durationSeconds, frameCount = DEFAULT_FRAME_COUNT } = {}) {
+async function createContactSheet(filePath, outputPath, { durationSeconds, frameCount = DEFAULT_FRAME_COUNT, signal } = {}) {
   const times = renderedVideoSampleTimes(durationSeconds, frameCount);
   const columns = times.length <= 8 ? 4 : 6;
   const rows = Math.ceil(times.length / columns);
@@ -234,7 +252,7 @@ async function createContactSheet(filePath, outputPath, { durationSeconds, frame
       "-vf", "scale=360:640:force_original_aspect_ratio=decrease,pad=360:640:(ow-iw)/2:(oh-ih)/2",
       "-q:v", "3",
       framePath,
-    ], { maxBuffer: 10_000_000 });
+    ], { maxBuffer: 10_000_000, timeout: MEDIA_PROCESS_TIMEOUT_MS, signal });
   }
 
   await execFileAsync("ffmpeg", [
@@ -245,7 +263,7 @@ async function createContactSheet(filePath, outputPath, { durationSeconds, frame
     "-frames:v", "1",
     "-q:v", "3",
     outputPath,
-  ], { maxBuffer: 10_000_000 });
+  ], { maxBuffer: 10_000_000, timeout: MEDIA_PROCESS_TIMEOUT_MS, signal });
 }
 
 export function buildRenderedVideoQaPrompt({ pack = {}, article = {}, technical = {}, frameCount = DEFAULT_FRAME_COUNT } = {}) {
@@ -381,18 +399,19 @@ export async function reviewRenderedVideo({
   const enabled = boolEnv("BLOTATO_RENDERED_QA_ENABLED", true);
   if (!enabled) return { pass: true, skipped: true, reason: "disabled" };
 
+  const signal = AbortSignal.timeout(REVIEW_TIMEOUT_MS);
   const directory = await mkdtemp(path.join(process.env.APP_TMP_DIR || os.tmpdir(), "blotato-rendered-qa-"));
   const videoPath = path.join(directory, "render.mp4");
   const contactSheetPath = path.join(directory, "contact-sheet.jpg");
 
   try {
-    const downloadedBytes = await downloadVideo(mediaUrl, videoPath);
-    const metadata = await probeRenderedVideo(videoPath);
+    const downloadedBytes = await downloadVideo(mediaUrl, videoPath, { signal });
+    const metadata = await probeRenderedVideo(videoPath, { signal });
     const technical = evaluateRenderedVideoTechnical(metadata);
     const audioTechnical = evaluateRenderedVideoAudioTechnical(metadata);
     technical.audio = audioTechnical;
     technical.audioIntegrityScore = audioTechnical.audioIntegrityScore;
-    const audioSignal = audioTechnical.pass ? await probeAudioSignal(videoPath, metadata.durationSeconds) : null;
+    const audioSignal = audioTechnical.pass ? await probeAudioSignal(videoPath, metadata.durationSeconds, signal) : null;
     technical.audioSignal = audioSignal;
     technical.audioSemanticEvidence = "not-assessed";
     technical.captionSyncEvidence = "not-assessed";
@@ -422,7 +441,7 @@ export async function reviewRenderedVideo({
 
     const { resilientRequest, getProviderDiagnosticsForRoute } = await import("../../shared/utils/ai-service.js");
     const digest = createHash("sha256");
-    for await (const chunk of createReadStream(videoPath)) digest.update(chunk);
+    for await (const chunk of createReadStream(videoPath, { signal })) digest.update(chunk);
     const qaKey = qaFingerprint({ version: 3, route: "blotatoVisualQa", video: digest.digest("hex"), frameCount,
       prompt: buildRenderedVideoQaPrompt({ pack, article, technical, frameCount }), technical, schema: RENDERED_VIDEO_QA_SCHEMA,
       threshold: DEFAULT_THRESHOLD, models: getProviderDiagnosticsForRoute("blotatoVisualQa").configuredProviders,
@@ -430,13 +449,17 @@ export async function reviewRenderedVideo({
       providerPolicy: Object.entries(process.env).filter(([key]) => /^OPENROUTER_(PROVIDER_|SORT_BY|DATA_COLLECTION|SERVICE_TIER)/.test(key)) });
     const cached = visualQaCache.get(qaKey);
     if (cached) return cached;
-    await createContactSheet(videoPath, contactSheetPath, { durationSeconds: metadata.durationSeconds, frameCount });
-    const contactSheet = await readFile(contactSheetPath);
+    await createContactSheet(videoPath, contactSheetPath, { durationSeconds: metadata.durationSeconds, frameCount, signal });
+    const contactSheet = await readFile(contactSheetPath, { signal });
     const maxJsonAttempts = Math.max(1, Math.min(3, Number(process.env.BLOTATO_RENDERED_QA_JSON_ATTEMPTS || 2)));
     let lastQaError = null;
+    let result;
     for (let attempt = 1; attempt <= maxJsonAttempts; attempt += 1) {
+      signal.throwIfAborted();
+      let raw;
       try {
-        const raw = await resilientRequest("blotatoVisualQa", {
+        raw = await resilientRequest("blotatoVisualQa", {
+          signal,
           sessionId: `${sessionId}-json-${attempt}`,
           max_tokens: 1400,
           temperature: attempt === 1 ? 0.1 : 0,
@@ -451,36 +474,50 @@ export async function reviewRenderedVideo({
             ],
           }],
         });
-        const result = normaliseRenderedVideoQa(raw, { technical });
-        if (result.pass || !result.hardDefects.length && result.technical?.pass !== false) {
-          const audioQa = await reviewRenderedAudio({
-            videoPath, audioPath: path.join(directory, "audio.wav"), contactSheet, pack,
-            sampleTimes: renderedVideoSampleTimes(metadata.durationSeconds, frameCount),
-            sessionId: `${sessionId}-audio`, request: resilientRequest,
-          });
-          result.audioQa = audioQa;
-          technical.audioSemanticEvidence = audioQa.available ? "reviewed" : "unavailable";
-          technical.captionSyncEvidence = audioQa.available ? "sampled" : "unavailable";
-          if (audioQa.available) {
-            technical.audioIntegrityScore = Math.min(audioQa.narrationScore, audioQa.pronunciationScore, audioQa.voiceQualityScore);
-            result.voiceAudio = technical.audioIntegrityScore;
-            result.calibratedScore = calibratedVideoScore(result, technical);
-          }
-          if (!audioQa.pass) {
-            result.pass = false;
-            result.hardDefects.push(...audioQa.hardDefects);
-            result.defects.push(...audioQa.hardDefects);
-            if (!audioQa.available) {
-              result.skipped = true;
-              result.reason = "audio_qa_evidence_unavailable";
-            }
-          } else if (result.calibratedScore < result.threshold) result.pass = false;
-        }
-        if (!result.skipped) visualQaCache.put(qaKey, result);
-        return result;
+      } catch (error) {
+        signal.throwIfAborted();
+        // The model wrapper already handles transport retries/failover. Only a
+        // malformed or truncated model completion warrants another QA attempt.
+        if (!["AI_TRUNCATED_COMPLETION", "AI_INVALID_STRUCTURED_OUTPUT", "invalid_completion"].includes(error?.code)) throw error;
+        lastQaError = error;
+        continue;
+      }
+      signal.throwIfAborted();
+      try {
+        result = normaliseRenderedVideoQa(raw, { technical });
+        break;
       } catch (error) {
         lastQaError = error;
       }
+    }
+    if (result) {
+      if (result.pass || !result.hardDefects.length && result.technical?.pass !== false) {
+        const audioQa = await reviewRenderedAudio({
+          videoPath, audioPath: path.join(directory, "audio.wav"), contactSheet, pack,
+          sampleTimes: renderedVideoSampleTimes(metadata.durationSeconds, frameCount),
+          sessionId: `${sessionId}-audio`, request: resilientRequest, signal,
+        });
+        signal.throwIfAborted();
+        result.audioQa = audioQa;
+        technical.audioSemanticEvidence = audioQa.available ? "reviewed" : "unavailable";
+        technical.captionSyncEvidence = audioQa.available ? "sampled" : "unavailable";
+        if (audioQa.available) {
+          technical.audioIntegrityScore = Math.min(audioQa.narrationScore, audioQa.pronunciationScore, audioQa.voiceQualityScore);
+          result.voiceAudio = technical.audioIntegrityScore;
+          result.calibratedScore = calibratedVideoScore(result, technical);
+        }
+        if (!audioQa.pass) {
+          result.pass = false;
+          result.hardDefects.push(...audioQa.hardDefects);
+          result.defects.push(...audioQa.hardDefects);
+          if (!audioQa.available) {
+            result.skipped = true;
+            result.reason = "audio_qa_evidence_unavailable";
+          }
+        } else if (result.calibratedScore < result.threshold) result.pass = false;
+      }
+      if (!result.skipped) visualQaCache.put(qaKey, result);
+      return result;
     }
 
     if (boolEnv("BLOTATO_RENDERED_QA_INFRASTRUCTURE_FALLBACK", true)) {
@@ -502,7 +539,7 @@ export async function reviewRenderedVideo({
       return {
         pass: false,
         skipped: true,
-        reason: "qa_infrastructure_unavailable",
+        reason: signal.aborted || error?.name === "TimeoutError" ? "qa_deadline_exceeded" : "qa_infrastructure_unavailable",
         error: compact(error?.message || error, 500),
         score: null,
         threshold: DEFAULT_THRESHOLD,
