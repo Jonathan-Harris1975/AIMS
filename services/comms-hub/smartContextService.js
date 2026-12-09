@@ -203,7 +203,7 @@ function searchableBookText(book) {
     .toLowerCase();
 }
 
-function scoreBook(book, queryTokens, interests, style) {
+function scoreBook(book, queryTokens, interests, style, latest = "") {
   const haystack = searchableBookText(book);
   let score = 0;
   const reasons = [];
@@ -218,6 +218,11 @@ function scoreBook(book, queryTokens, interests, style) {
   }
   const audience = [book.audience, book.whoThisBookIsFor].filter(Boolean).join(" ").toLowerCase();
   const workplaceAudience = /\b(?:hr|human resources|managers?|team leaders?|workplace)\b/;
+  // HR is a two-letter audience identifier, deliberately handled outside tokenise.
+  if (/\b(?:hr|human resources)\b/i.test(latest) && /\b(?:hr|human resources)\b/.test(audience)) {
+    score += 12;
+    reasons.push("audience:human_resources");
+  }
   if (interests.includes("work") && workplaceAudience.test(audience)) {
     score += 6;
     reasons.push("audience:workplace");
@@ -251,7 +256,7 @@ function verifiedBookCandidates(conversation, interests, style, maximum = 3) {
   const queryTokens = tokenise(latest).slice(0, 40);
   const specificTokens = queryTokens.filter((token) => !BOOK_DISCOVERY_NOISE.has(token));
   const ranked = catalogue.books
-    .map((book) => ({ book, ...scoreBook(book, specificTokens, interests, style) }))
+    .map((book) => ({ book, ...scoreBook(book, specificTokens, interests, style, latest) }))
     .filter((item) => item.score >= 2)
     .sort((left, right) => right.score - left.score || left.book.title.localeCompare(right.book.title));
   if (ranked.length) return ranked.slice(0, maximum).map(toVerifiedBookCandidate);
