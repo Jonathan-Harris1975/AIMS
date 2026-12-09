@@ -13,9 +13,12 @@ export class KdpAuthError extends Error {
 }
 
 export class KdpClientError extends Error {
-  constructor(message: string) {
+  readonly code?: string
+
+  constructor(message: string, code?: string) {
     super(message)
     this.name = 'KdpClientError'
+    this.code = code
   }
 }
 

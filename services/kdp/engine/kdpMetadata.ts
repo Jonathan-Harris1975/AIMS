@@ -246,10 +246,10 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
   for (let pagesScanned = 1; pagesScanned <= 200; pagesScanned++) {
     const scan = await scanPage(page)
     const signature = scan.refs.map((r) => `${r.titleId}:${r.format}`).sort().join(',')
-    if (!signature || seen.has(signature)) throw new KdpClientError('KDP Bookshelf pagination did not advance; refusing an incomplete snapshot.')
+    if (!signature || seen.has(signature)) throw new KdpClientError('KDP Bookshelf pagination did not advance; refusing an incomplete snapshot.', 'bookshelf_pagination_repeated')
     const keys = normalizeRefs(scan.refs).map((r) => `${r.titleId}:${r.format}`)
     if (keys.some((key) => seenRefs.has(key))) {
-      throw new KdpClientError('KDP Bookshelf repeated a title/format across pages; refusing an incomplete snapshot.')
+      throw new KdpClientError('KDP Bookshelf repeated a title/format across pages; refusing an incomplete snapshot.', 'bookshelf_duplicate_reference')
     }
     keys.forEach((key) => seenRefs.add(key))
     seen.add(signature)
@@ -259,7 +259,7 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
     if (await next.count() === 0) {
       return { refs, bookshelfRows: totalRows, uniqueTitleIds: new Set(refs.map((r) => r.titleId)).size, pagesScanned }
     }
-    if (pagesScanned === 200) throw new KdpClientError('KDP Bookshelf exceeded the pagination limit.')
+    if (pagesScanned === 200) throw new KdpClientError('KDP Bookshelf exceeded the pagination limit.', 'bookshelf_pagination_limit')
     await throttle()
     // Prefer a verified same-origin Bookshelf page URL when KDP exposes one:
     // clicking its JS paginator can leave the rendered rows unchanged and hang.
@@ -355,7 +355,7 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
       const finalLocation = page.url() === currentUrl ? 'original' : nextUrl && page.url() === nextUrl.href ? 'next' : 'other'
       const finalRows = finalScan ? finalScan.bookshelfRows : 'unavailable'
       const finalRefs = finalScan ? finalScan.refs.length : 'unavailable'
-      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}; transition=${nextUrl ? 'verified-url' : 'control'}, location=${finalLocation}, beforeRefs=${scan.refs.length}, finalRows=${finalRows}, finalRefs=${finalRefs}`)
+      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}; transition=${nextUrl ? 'verified-url' : 'control'}, location=${finalLocation}, beforeRefs=${scan.refs.length}, finalRows=${finalRows}, finalRefs=${finalRefs}`, 'bookshelf_pagination_stalled')
     }
   }
   throw new KdpClientError('KDP Bookshelf scan did not complete.')
@@ -582,7 +582,7 @@ async function scanCompleteBookshelf(action: Page): Promise<BookshelfScan> {
 
 export function assertBookshelfCoverage(uniqueTitleIds: number, accountCount: number | null) {
   if (accountCount !== null && uniqueTitleIds < accountCount) {
-    throw new KdpClientError('KDP Bookshelf ended below the signed-in account catalogue count; refusing an incomplete inventory.')
+    throw new KdpClientError('KDP Bookshelf ended below the signed-in account catalogue count; refusing an incomplete inventory.', 'bookshelf_coverage_incomplete')
   }
 }
 
@@ -694,6 +694,7 @@ async function syncBooksFromRefs(
   if (skippedCount > 0 || books.length !== refs.length) {
     throw new KdpClientError(
       `KDP Bookshelf metadata sync was incomplete: ${books.length} of ${refs.length} title/format records read; previous snapshot retained.`,
+      'bookshelf_metadata_incomplete',
     )
   }
 

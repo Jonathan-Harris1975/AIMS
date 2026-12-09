@@ -139,7 +139,7 @@ test('Bookshelf timeout after a failed page transition reports a bounded identit
       scanPage: async p => pageScan(p.index),
       navigate: async () => {}, throttle: async () => {},
     }),
-    /Bookshelf pagination stalled after page 1/,
+    { code: 'bookshelf_pagination_stalled', message: /Bookshelf pagination stalled after page 1/ },
   );
   assert.equal(reloads, 0, 'click-only pagination must not reset to an unverified first page');
 });

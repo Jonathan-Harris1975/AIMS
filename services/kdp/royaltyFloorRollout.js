@@ -115,22 +115,28 @@ export async function reconcileRoyaltyFloor({
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
   let plan;
+  let preflightStep = 'read_catalogue';
   try {
     const books = await catalogue();
+    preflightStep = 'read_snapshot';
     const cached = await snapshot();
     try {
+      preflightStep = 'validate_snapshot';
       plan = buildRoyaltyFloorPlan(cached, books, +now());
     } catch (error) {
       if (dryRun) throw error;
+      preflightStep = 'refresh_authenticated_snapshot';
       const refreshed = await refreshSnapshot();
+      preflightStep = 'validate_refreshed_snapshot';
       plan = buildRoyaltyFloorPlan(refreshed, books, +now());
+      preflightStep = 'persist_snapshot';
       await persistSnapshot(refreshed);
     }
   } catch (error) {
     if (dryRun) throw error;
     const report = { ok: false, dryRun: false, status: 'preflight_failed',
-      failureStage: 'signed_in_metadata_plan', kdpWritesPerformed: false,
-      errorCode: String(error?.code || error?.name || 'unknown').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60),
+      failureStage: 'signed_in_metadata_plan', preflightStep, kdpWritesPerformed: false,
+      errorCode: errorCode(error),
       checkedAt: now().toISOString() };
     await save(REPORT_KEY, report);
     return report;
