@@ -228,6 +228,24 @@ async function collectBookshelfRefs(
   return collectBookshelfRefsViaBrowser(actionPage)
 }
 
+function visibleBookshelfPagination(page: Page) {
+  return page.locator('.a-pagination:visible')
+}
+
+async function bookshelfPageIsSelected(page: Page, pageNumber: number): Promise<boolean> {
+  const selected = visibleBookshelfPagination(page).locator('.a-selected')
+  return await selected.count() === 1 && (await selected.textContent())?.trim() === String(pageNumber)
+}
+
+async function findNumberedBookshelfPage(page: Page, currentPage: number) {
+  if (!await bookshelfPageIsSelected(page, currentPage)) return null
+  const targetPage = String(currentPage + 1)
+  const link = visibleBookshelfPagination(page).getByRole('link', { name: targetPage, exact: true })
+  if (await link.count() !== 1) return null
+  const href = await link.getAttribute('href')
+  return href === '#' || href === `#${targetPage}` ? link : null
+}
+
 /** Paginated Bookshelf scrape — fallback when API/HTML fetch do not return refs. */
 export async function collectBookshelfRefsViaBrowser(page: Page, {
   scanPage = scanCurrentBookshelfPage, navigate = kdpGoto, throttle = kdpThrottle,
@@ -277,11 +295,16 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
       } catch { return null }
     }
     const nextUrl = await verifiedNextUrl()
+    // In the fragment-only Bookshelf, Next can leave page one unchanged
+    // while the visible numbered control loads the requested page.
+    const nextHref = !nextUrl && typeof next.getAttribute === 'function' ? await next.getAttribute('href') : null
+    const numberedPage = nextHref === '#' || nextHref === '#next'
+      ? await findNumberedBookshelfPage(page, pagesScanned) : null
     try {
       if (nextUrl) {
         await navigate(page, nextUrl.href, { waitUntil: 'domcontentloaded', timeout: 45_000 })
       } else {
-        await next.click({ timeout: 15_000 })
+        await (numberedPage || next).click({ timeout: 15_000 })
       }
       await page.waitForFunction(`(() => {
         const scan = (${SCAN_BOOKSHELF_FN})()
@@ -289,11 +312,15 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
       })()`, undefined, { timeout: 18_000 })
       // The verified page signature is stronger than networkidle: KDP often
       // keeps background requests open indefinitely after rows have loaded.
+      if (numberedPage && !await bookshelfPageIsSelected(page, pagesScanned + 1)) {
+        throw new KdpClientError('KDP did not select the requested Bookshelf page.')
+      }
     } catch (error) {
       if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
       const observed = await scanPage(page)
       const observedSignature = observed.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
-      if (observedSignature !== signature && observed.refs.length > 0) continue
+      if (observedSignature !== signature && observed.refs.length > 0 &&
+          (!numberedPage || await bookshelfPageIsSelected(page, pagesScanned + 1))) continue
       if (nextUrl) {
         // A committed URL is not proof of advance: some Bookshelf paginators
         // render the old rows on a direct GET. Only click again after positively
@@ -355,7 +382,7 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
       const finalLocation = page.url() === currentUrl ? 'original' : nextUrl && page.url() === nextUrl.href ? 'next' : 'other'
       const finalRows = finalScan ? finalScan.bookshelfRows : 'unavailable'
       const finalRefs = finalScan ? finalScan.refs.length : 'unavailable'
-      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}; transition=${nextUrl ? 'verified-url' : 'control'}, location=${finalLocation}, beforeRefs=${scan.refs.length}, finalRows=${finalRows}, finalRefs=${finalRefs}`, 'bookshelf_pagination_stalled')
+      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}; transition=${nextUrl ? 'verified-url' : numberedPage ? 'numbered-control' : 'control'}, location=${finalLocation}, beforeRefs=${scan.refs.length}, finalRows=${finalRows}, finalRefs=${finalRefs}`, 'bookshelf_pagination_stalled')
     }
   }
   throw new KdpClientError('KDP Bookshelf scan did not complete.')

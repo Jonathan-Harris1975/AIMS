@@ -278,3 +278,42 @@ test('Bookshelf waits for a delayed empty reload to hydrate at the verified next
   assert.equal(result.refs.length, 2);
   assert.equal(clicks, 0);
 });
+
+for (const incorrectSelection of [false, true]) {
+  test(incorrectSelection ? 'fragment pagination rejects changed rows under the wrong selected number'
+    : 'Bookshelf navigates observed #next and numbered fragments without clicking generic Next', async () => {
+    let index = 0;
+    let selected = 1;
+    const numberedClicks = [];
+    const page = {
+      url: () => 'https://kdp.amazon.com/en_US/bookshelf',
+      locator: (selector) => selector === '.a-pagination:visible' ? {
+        locator: () => ({ count: async () => 1, textContent: async () => String(selected) }),
+        getByRole: (_role, { name, exact }) => ({
+          count: async () => exact && Number(name) === index + 2 ? 1 : 0,
+          getAttribute: async () => `#${name}`,
+          click: async () => {
+            numberedClicks.push(Number(name));
+            index++;
+            selected = incorrectSelection ? 4 : Number(name);
+          },
+        }),
+      } : { first: () => ({
+        count: async () => index < 3 ? 1 : 0,
+        getAttribute: async () => '#next',
+        click: async () => assert.fail('generic Next leaves the fragment-only page unchanged'),
+      }) },
+      waitForFunction: async () => {},
+    };
+    const result = collectBookshelfRefsViaBrowser(page, {
+      scanPage: async () => pageScan(index), navigate: async () => {}, throttle: async () => {},
+    });
+    if (incorrectSelection) {
+      await assert.rejects(result, { code: 'bookshelf_pagination_stalled', message: /transition=numbered-control/ });
+      assert.deepEqual(numberedClicks, [2]);
+    } else {
+      assert.equal((await result).pagesScanned, 4);
+      assert.deepEqual(numberedClicks, [2, 3, 4]);
+    }
+  });
+}
