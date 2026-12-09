@@ -33,7 +33,7 @@ const INTEREST_ALIASES = Object.freeze({
   transport: ["transport", "automotive", "aviation", "rail", "railway", "maritime", "formula 1", "f1"],
   media: ["journalism", "media", "social media", "film", "filmmaking", "music"],
   law: ["law", "legal", "lawyer", "regulation"],
-  work: ["jobs", "job", "workplace", "future of work", "career"],
+  work: ["jobs", "job", "workplace", "future of work", "career", "human resources", "hr team", "hr staff"],
   ethics: ["ethics", "bias", "fairness", "responsible ai", "governance"],
 });
 
@@ -171,11 +171,11 @@ function quizState(conversation) {
 
 function bookDiscoveryRequested(text, bookRecommendationPreference = "unspecified") {
   if (bookRecommendationPreference === "opted_out") return false;
-  if (bookRecommendationPreference === "welcome") return true;
+  // An earlier preference permits a recommendation but does not force one on unrelated later turns.
   const value = String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (/^(?:books?|ebooks?|e-books?)[?.!]*$/.test(value)) return true;
   return /\b(?:recommend(?: me)?|suggest(?: me)?|looking for|find me|what should i read|something to read)\b[\s\S]{0,80}\b(?:books?|e-?books?|reading)\b/.test(value)
-    || /\b(?:which|what|any)\s+(?:ai\s+)?(?:books?|e-?books?)\b/.test(value)
+    || /\b(?:which|what|any)\s+(?:(?:of (?:your|jonathan[’\']s|the)|ai|published|existing|practical|beginner|suitable|recommended)\s+){0,4}(?:books?|e-?books?)\b/.test(value)
     || /\b(?:do you have|have you got|is there|are there)\b[\s\S]{0,80}\b(?:books?|e-?books?)\b/.test(value)
     || /\b(?:books?|e-?books?)\s+(?:on|about|for|covering)\s+\S+/.test(value);
 }
