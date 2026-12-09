@@ -1,5 +1,6 @@
 import { publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
-import { buildContentMasterHtml, loadContentMasterSources, renderContentMasterPdf, runContentMasterCouncil } from "./contentMasterCouncil.js";
+import { CONTENT_MASTER_COUNCIL_MEMBERS, buildContentMasterHtml, loadContentMasterSources,
+  renderContentMasterPdf, runContentMasterCouncil } from "./contentMasterCouncil.js";
 import { runOnBrandAudit } from "./onBrandAudit.js";
 import { runZernioSocialPerformanceReport } from "./zernioSocialPerformance.js";
 import { runNewsletterAudit } from "./newsletterAudit.js";
@@ -222,7 +223,7 @@ export function getContentMasterAuditStatus() {
     retentionPolicy: "final-pdf-html-json-only",
     sourceRefreshRequired: true,
     sourceFreshnessLocked: true,
-    councilSeats: 36,
+    councilSeats: CONTENT_MASTER_COUNCIL_MEMBERS.length,
     rams: {
       schemaVersion: "rams-content/v1",
       featureFlag: "CONTENT_AUDIT_TRIGGER_RAMS",

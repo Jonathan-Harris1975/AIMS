@@ -1,10 +1,12 @@
 import test from "node:test";import assert from "node:assert/strict";import fs from "node:fs";
+import { getContentMasterAuditStatus } from "../audits/utils/contentMasterPipeline.js";
 const read=(p)=>fs.readFileSync(p,"utf8");
 test("content master audit has 42 seats and a final PDF HTML JSON contract", () => {
   const council = read("audits/utils/contentMasterCouncil.js");
   const pipeline = read("audits/utils/contentMasterPipeline.js");
   const members = JSON.parse(read("config/audit-councils.json")).councils.content.members;
   assert.equal(members.length, 42);
+  assert.equal(getContentMasterAuditStatus().councilSeats, members.length);
   for (const role of ["Podcast Keyword & Metadata Strategist", "Hashtag Strategy Lead", "AI Edge Newsletter Editorial Director"]) {
     assert.ok(members.some(member => member.role === role));
   }
