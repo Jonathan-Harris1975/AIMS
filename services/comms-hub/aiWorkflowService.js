@@ -567,7 +567,14 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         ? redactBadLanguageForAi(searchQueryBase, 8000)
         : searchQueryBase;
       const firstPartyEvidence = firstPartyBookEvidence(smartContext);
-      const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind || submissionOnlyAssessment);
+      // A deterministic catalogue recommendation uses the bundled authoritative
+      // records, not unrelated external search results. Scan every selected
+      // catalogue record and retain transcript, conduct and output checks.
+      const catalogueOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
+        && !conversationalIntelligence.deterministicResponseKind
+        && firstPartyEvidence.length > 0 && Boolean(verifiedBookDiscoveryDraft(smartContext, effectivePolicy));
+      const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind
+        || submissionOnlyAssessment || catalogueOnlyAssessment);
       const aiSearchEvidence = skipKnowledgeSearch
         ? []
         : await this.context.aiSearch.searchApproved(searchQuery, {
@@ -583,13 +590,14 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const officialEvidence = officialWebsiteEvidence(rawEvidence);
       run.metadata.brandGrounding = { required: brandGrounding.required, sourceOfTruth: brandGrounding.sourceOfTruth, officialWebsiteEvidenceCount: officialEvidence.length };
       run.metadata.knowledgeSearch = {
-        ...(this.context.aiSearch.lastSearchDiagnostics || {}),
+        ...(!skipKnowledgeSearch ? this.context.aiSearch.lastSearchDiagnostics || {} : {}),
         evidenceAvailable: rawEvidence.length > 0,
         firstPartyCatalogueEvidenceCount: firstPartyEvidence.length,
         aiSearchEvidenceCount: aiSearchEvidence.length,
         skippedForClarification: conversationalIntelligence.clarificationRequired,
         skippedForDeterministicResponse: Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind),
         skippedForSubmissionOnlyAssessment: submissionOnlyAssessment,
+        skippedForCatalogueOnlyAssessment: catalogueOnlyAssessment,
       };
       const rejectedEvidence = [];
       const evidence = rawEvidence.flatMap((item) => {

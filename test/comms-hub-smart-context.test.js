@@ -82,7 +82,7 @@ test("AI workflow treats the first-party book catalogue as authoritative evidenc
          smartMaximumBookCandidates: 3 },
       repository: { async getConversation() { return conversation; } },
       aiRepository: { async beginAiRun() {}, async persistAnalysisBundle(bundle) { persisted = bundle; }, async failAiRun() {} },
-      aiSearch: { lastSearchDiagnostics: { ok: true }, async searchApproved() { return []; } },
+      aiSearch: { lastSearchDiagnostics: { ok: true }, async searchApproved() { assert.fail("Verified catalogue should not request external search"); } },
     },
     aiRequest: async (routeName, options) => {
       captured.push({ routeName, options });
@@ -93,6 +93,8 @@ test("AI workflow treats the first-party book catalogue as authoritative evidenc
   assert.equal(captured.some((entry) => entry.routeName.startsWith("commsHubDraft")), false);
   assert.equal(persisted.run.metadata.smartContext.engagementMode, "book_discovery");
   assert.ok(persisted.run.metadata.knowledgeSearch.firstPartyCatalogueEvidenceCount >= 1);
+  assert.equal(persisted.run.metadata.knowledgeSearch.skippedForCatalogueOnlyAssessment, true);
+  assert.equal(persisted.run.metadata.knowledgeSearch.aiSearchEvidenceCount, 0);
   assert.equal(persisted.draft.provider, "aims-first-party-catalogue");
   assert.equal(persisted.draft.model, "verified-book-catalogue-v1");
   assert.match(persisted.draft.bodyText, /Artificial Intelligence in Logistics/i);
