@@ -388,3 +388,18 @@ test("verified Web Contact restores identity from exact configured textbox field
   assert.equal(intake.contact.name, "Jane Person");
   assert.equal(intake.message.bodyText, "Message: Hello");
 });
+
+test("Jotform intake shares the existing primary-email contact without combining conversations", async () => {
+  const d1 = new SqliteD1();
+  const repository = new CommsHubRepository(d1);
+  d1.query("INSERT INTO comms_hub_contacts (id, primary_email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    ["existing-email-contact", "person@example.com", "Existing name", "2026-07-31", "2026-07-31"]);
+  const intake = buildIntake();
+  assert.deepEqual(await repository.persistJotformIntake(intake), { duplicate: false });
+  const conversation = await repository.getConversation(intake.conversationId);
+  assert.equal(conversation.contact.id, "existing-email-contact");
+  assert.equal(conversation.contact.display_name, "Existing name");
+  assert.equal(conversation.messages.length, 1);
+  assert.deepEqual(await repository.persistJotformIntake(intake), { duplicate: true });
+  assert.equal(d1.query("SELECT COUNT(*) n FROM comms_hub_contacts").results[0].n, 1);
+});
