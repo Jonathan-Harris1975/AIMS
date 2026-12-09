@@ -5,6 +5,7 @@ import {
   beginJob,
   completeJob,
   failJob,
+  flushJobStoreWrites,
   getJob,
   getJobsByType,
   getPublicJobFresh,
@@ -44,6 +45,7 @@ import { looksLikePendingVideoError } from "./renderStatus.js";
 import { pollUntil } from "./pollUntil.js";
 import { buildVisualCreationRequest } from "./visualRequest.js";
 import { linkPaidRenderVisual, reservePaidRender } from "./creditGuard.js";
+import { claimDurableLease, releaseDurableLease, renewDurableLease } from "../../shared/utils/durableLease.js";
 import {
   claimPendingEditorialBriefs,
   editorialBriefFingerprint,
@@ -575,6 +577,10 @@ function findMediaUrl(value, depth = 0) {
 
 
 
+function renderPollDeadlineMs() {
+  return positiveIntEnv("BLOTATO_VIDEO_POLL_MAX_DURATION_MS", 1_800_000, 3_600_000);
+}
+
 async function awaitExistingBlotatoRender(visualId, apiKey, { initialVisual = null, usedTemplateId = null } = {}) {
   const maxAttempts = positiveIntEnv("BLOTATO_VIDEO_POLL_ATTEMPTS", 720, 2880);
   const intervalMs = positiveIntEnv("BLOTATO_VIDEO_POLL_INTERVAL_MS", 3000, 60_000);
@@ -583,7 +589,7 @@ async function awaitExistingBlotatoRender(visualId, apiKey, { initialVisual = nu
   try {
     completed = await pollUntil({
       label: "Blotato video render",
-      run: () => getVisualStatus(visualId, apiKey),
+      run: ({ signal } = {}) => getVisualStatus(visualId, apiKey, { signal }),
       extractStatus: extractVideoStatus,
       isDone: (status) => VIDEO_DONE_STATUSES.has(status),
       isDonePayload: (payload) => Boolean(findMediaUrl(payload)),
@@ -592,10 +598,10 @@ async function awaitExistingBlotatoRender(visualId, apiKey, { initialVisual = nu
       maxAttempts,
       intervalMs,
       finalGraceMs,
-      maxDurationMs: positiveIntEnv("BLOTATO_VIDEO_POLL_MAX_DURATION_MS", 1_800_000, 3_600_000),
+      maxDurationMs: renderPollDeadlineMs(),
       maxConsecutivePendingErrors: positiveIntEnv("BLOTATO_VIDEO_PENDING_ERROR_LIMIT", 120, 180),
       progressEvery: positiveIntEnv("BLOTATO_VIDEO_POLL_PROGRESS_EVERY", 30, 240),
-      onProgress: (kind, details) => info(`blotato.poll.${kind}`, details),
+      onProgress: (kind, details) => info(`blotato.poll.${kind}`, { visualId, ...details }),
     });
   } catch (error) {
     const safeDetails = sanitiseBlotatoFailure(error?.details || null);
@@ -630,6 +636,7 @@ async function awaitExistingBlotatoRender(visualId, apiKey, { initialVisual = nu
     throw err;
   }
 
+  info("blotato.video.render.confirmed", { visualId, templateId: usedTemplateId });
   return { completed, mediaUrl };
 }
 
@@ -1373,7 +1380,28 @@ async function publishAndWait({
 }
 
 
-async function publishPlatforms({
+function confirmedScheduleReceipt(item = {}) {
+  return item.confirmed === true && Boolean(trim(item.postSubmissionId || item.scheduleId));
+}
+
+export function retainedSchedulePosts(job = {}) {
+  // Only use provider receipts attached to this exact prior attempt's video.
+  const references = job.publicationReferences || job.result?.publicationReferences;
+  return (Array.isArray(references) ? references : [])
+    .filter((item) => item?.platform && confirmedScheduleReceipt(item))
+    .map((item) => ({
+      ...item,
+      status: { status: item.status || "scheduled" },
+      confirmationSource: item.confirmationSource || "retained-confirmed-receipt",
+      recoveredExistingSchedule: true,
+    }));
+}
+
+export function missingScheduledChannels(platforms, publishes) {
+  return platforms.filter((platform) => !publishes.some((item) => item?.platform === platform && confirmedScheduleReceipt(item)));
+}
+
+export async function publishPlatforms({
   platforms = [],
   pack,
   mediaUrl,
@@ -1382,53 +1410,50 @@ async function publishPlatforms({
   scheduledTime = null,
   scheduleRecoveryMode = false,
   recoveryScheduledTime = null,
+  retainedPosts = [],
+  retryPlatforms = null,
+  onConfirmed,
+  publishOne = publishAndWait,
 }) {
   const settled = [];
   const staggerMs = Number(process.env.BLOTATO_PUBLISH_STAGGER_MS || 2500);
   const sequential = parseBoolean(process.env.BLOTATO_PUBLISH_SEQUENTIAL, true);
+  const publish = async (platform) => {
+    const retained = retainedPosts.find((post) => post.platform === platform);
+    if (scheduledTime && retained) {
+      info("blotato.schedule.retained_confirmation", { platform, scheduleId: retained.scheduleId || null,
+        postSubmissionId: retained.postSubmissionId || null });
+      return retained;
+    }
+    if (scheduledTime && Array.isArray(retryPlatforms) && !retryPlatforms.includes(platform)) {
+      throw Object.assign(new Error(`Prior Blotato schedule outcome is unknown for ${platform}; refusing a duplicate`), {
+        statusCode: 409, submissionOutcome: "ambiguous",
+      });
+    }
+    const value = await publishOne({
+      platform, pack, mediaUrl, apiKey, channelPreflight, scheduledTime, scheduleRecoveryMode, recoveryScheduledTime,
+    });
+    if (scheduledTime && confirmedScheduleReceipt(value)) await onConfirmed?.(value);
+    return value;
+  };
 
-  if (!sequential) {
-    return Promise.allSettled(
-      platforms.map((platform) => publishAndWait({
-        platform,
-        pack,
-        mediaUrl,
-        apiKey,
-        channelPreflight,
-        scheduledTime,
-        scheduleRecoveryMode,
-        recoveryScheduledTime,
-      }))
-    );
-  }
-
+  if (!sequential) return Promise.allSettled(platforms.map(publish));
   for (const platform of platforms) {
     try {
-      const value = await publishAndWait({
-        platform,
-        pack,
-        mediaUrl,
-        apiKey,
-        channelPreflight,
-        scheduledTime,
-        scheduleRecoveryMode,
-        recoveryScheduledTime,
-      });
-      settled.push({ status: "fulfilled", value });
+      settled.push({ status: "fulfilled", value: await publish(platform) });
     } catch (reason) {
       settled.push({ status: "rejected", reason });
     }
     if (staggerMs > 0 && platform !== platforms.at(-1)) await sleep(Math.min(staggerMs, 60_000));
   }
-
   return settled;
 }
 
 function getDefaultPlatforms() {
-  return trim(process.env.BLOTATO_DEFAULT_CHANNELS, "instagram,youtube,tiktok,facebook")
+  return [...new Set(trim(process.env.BLOTATO_DEFAULT_CHANNELS, "instagram,youtube,tiktok,facebook")
     .split(",")
     .map((item) => item.trim().toLowerCase())
-    .filter(Boolean);
+    .filter(Boolean))];
 }
 
 function buildDefaults(laneSlug = DEFAULT_BLOTATO_SHORT_LANE) {
@@ -1574,6 +1599,8 @@ function jobHasPublicationEvidence(job = {}) {
     ...(Array.isArray(job.publicationReferences) ? job.publicationReferences : []),
     ...(Array.isArray(job.result?.publicationReferences) ? job.result.publicationReferences : []),
   ];
+  const failures = [...(Array.isArray(job.failedPublishes) ? job.failedPublishes : []),
+    ...(Array.isArray(job.result?.failedPublishes) ? job.result.failedPublishes : [])];
   return Boolean(
     job.postSubmissionId
       || job.result?.postSubmissionId
@@ -1582,6 +1609,7 @@ function jobHasPublicationEvidence(job = {}) {
       || job.result?.posts?.length
       || job.result?.publishes?.length
       || references.some((item) => item?.postSubmissionId || item?.scheduleId || item?.submissionOutcome === "ambiguous")
+      || failures.some((item) => item?.postSubmissionId || item?.publicationAttempted === true)
   );
 }
 
@@ -1618,24 +1646,28 @@ export function isReplaceableRenderedQualityFailure(job = {}) {
  * Provider submissions are reconciled before retry to prevent duplicates.
  */
 export function isRetryableRenderedPublishFailure(job = {}) {
-  if (job.status !== "failed") return false;
-  const phase = trim(job.phase).toLowerCase();
+  const failed = job.status === "failed";
+  const legacyPartial = job.status === "completed" && job.result?.partial === true;
+  if (!failed && !legacyPartial) return false;
+  const phase = legacyPartial ? "publish-failed" : trim(job.phase).toLowerCase();
   const prePublicationQaPhase = ["rendered-quality-review", "rendered-quality-failed"].includes(phase);
   // Rejected renders require a new quality-reviewed replacement, not handoff.
   if (phase === "rendered-quality-failed") return false;
-  if (!["rendered-quality-review", "rendered-quality-failed", "pre-publish", "publishing", "publish-failed"].includes(phase)) return false;
-  if (!job.videoId && !job.mediaUrl && !job.result?.visualId && !job.result?.mediaUrl) return false;
+  // A worker lost between starting a provider handoff and retaining outcomes
+  // cannot tell whether a post was accepted. Such a job must not replay.
+  if (!["rendered-quality-review", "publish-failed"].includes(phase)) return false;
+  if (!trim(job.videoId || job.result?.visualId) || !trim(job.mediaUrl || job.result?.mediaUrl)) return false;
   const qa = job.renderedVideoQa || job.result?.renderedVideoQa || {};
   if (!prePublicationQaPhase && (qa.technical?.pass === false || qa.hardDefects?.length || qa.skipped === true)) return false;
   if (!prePublicationQaPhase
     && !(qa.pass === true || qa.acceptedAfterSoftFailure === true || (qa.acceptedForScheduling === true && qa.skipped !== true))) return false;
   if (prePublicationQaPhase && jobHasPublicationEvidence(job)) return false;
 
-  const references = Array.isArray(job.publicationReferences) ? job.publicationReferences : [];
+  const references = job.publicationReferences || job.result?.publicationReferences || [];
   if (references.some((item) => item?.submissionOutcome === "ambiguous")) return false;
-  const failures = Array.isArray(job.failedPublishes) ? job.failedPublishes : [];
-  if (failures.some((item) => item?.submissionOutcome === "ambiguous")) return false;
-  if (failures.length && failures.some((item) => !["rejected", "reconciliation-unavailable"].includes(item?.submissionOutcome))) return false;
+  const failures = job.failedPublishes || job.result?.failedPublishes || [];
+  if (!prePublicationQaPhase && !failures.length) return false;
+  if (failures.some((item) => !["rejected", "provider-failed", "reconciliation-unavailable"].includes(item?.submissionOutcome))) return false;
 
   // This phase is reached before POST /v2/posts. Reusing the already-paid
   // render therefore cannot duplicate a social submission, irrespective of
@@ -1650,10 +1682,28 @@ export function isRetryableRenderedPublishFailure(job = {}) {
  * A provider timeout is not evidence that the paid visual failed. Retry only
  * its GET status lookup, never POST another render for this slot.
  */
+function renderDeadlineElapsed(job, now) {
+  const lastActivity = Date.parse(job.updatedAt || "");
+  return Number.isFinite(lastActivity) && now.getTime() - lastActivity >= renderPollDeadlineMs() + 120_000;
+}
+
+export function isStaleScheduledRender(job = {}, now = new Date()) {
+  if (job.status !== "running" || job.phase !== "video-rendering" || !trim(job.videoId)) return false;
+  if (!job.pack?.script || !job.source?.article || jobHasPublicationEvidence(job)) return false;
+  if (job.mediaUrl || job.result?.mediaUrl || job.renderedVideoQa) return false;
+  // Older deployments did not persist an owner lease. Only consider a known
+  // paid, strictly pre-publish visual after an entire poll budget plus grace.
+  return renderDeadlineElapsed(job, now);
+}
+
 export function isRetryablePendingRenderFailure(job = {}, now = new Date()) {
-  if (job.status !== "failed" || job.phase !== "video-rendering" || !job.videoId) return false;
+  const stale = isStaleScheduledRender(job, now);
+  // Claimed contributor briefs must retain their original claim and callback.
+  // The ordinary stale-render path has no authority to replace that claim.
+  if (stale && (job.editorialBriefIds?.length || job.editorialBriefFingerprint)) return false;
+  if ((!stale && job.status !== "failed") || job.phase !== "video-rendering" || !job.videoId) return false;
   if (jobHasPublicationEvidence(job)) return false;
-  const code = String(job.error?.code || "").trim();
+  const code = stale ? "blotato-poll-duration-exceeded" : String(job.error?.code || "").trim();
   if (!["blotato-poll-duration-exceeded", "blotato-poll-attempt-limit", "blotato-poll-provider-error-limit", "blotato-credit-visual-link-failed"].includes(code)) return false;
   // Give the second Friday continuity window one status-only attempt at
   // the original paid PM visuals, not permission to render another video.
@@ -1669,9 +1719,28 @@ export function isRetryablePendingRenderFailure(job = {}, now = new Date()) {
   return Math.max(1, Number(job.attempt || 1)) < maxAttempts;
 }
 
+export function scheduledRenderRecoveryState(job = {}, now = new Date()) {
+  if (isStaleScheduledRender(job, now)) {
+    if (job.editorialBriefIds?.length || job.editorialBriefFingerprint) return "editorial-brief-reconciliation-required";
+    return isRetryablePendingRenderFailure(job, now) ? "stale-paid-render" : "render-reconciliation-exhausted";
+  }
+  if (job.status === "running" && job.phase === "video-rendering") {
+    return renderDeadlineElapsed(job, now) ? "render-reconciliation-required" : "render-poll-active-or-recent";
+  }
+  if (job.status === "running" && renderDeadlineElapsed(job, now)
+    && ["video-create-requested", "pre-publish", "publishing"].includes(job.phase)) return "submission-reconciliation-required";
+  if ((job.publicationReferences || []).some((item) => item?.submissionOutcome === "ambiguous")
+    || job.error?.code === "blotato-schedule-reconciliation-unavailable") return "submission-reconciliation-required";
+  if (isRetryablePendingRenderFailure(job, now)) return "paid-render-reconciliation-pending";
+  return null;
+}
+
 function jobOwnsScheduledSlot(job = {}) {
-  if (["queued", "running", "completed"].includes(job.status)) return true;
+  if (job.status === "queued") return true;
+  if (job.status === "completed") return !isRetryableRenderedPublishFailure(job);
+  if (job.status === "running") return !isRetryablePendingRenderFailure(job);
   if (job.status !== "failed") return false;
+  if (job.phase === "video-create-requested" && job.error?.code !== "blotato-render-create-rejected") return true;
   if (isReplaceableRenderedQualityFailure(job)) return false;
   if (isRetryableRenderedPublishFailure(job)) return false;
   if (isRetryablePendingRenderFailure(job)) return false;
@@ -1774,6 +1843,34 @@ function resolveBlotatoScheduledTime(slot = "am", now = new Date(), scheduleDate
   return scheduled.toISOString();
 }
 
+async function requireOwnedSlotLease(lease) {
+  if (!lease) return;
+  let owned;
+  try {
+    owned = (await renewDurableLease(lease)).updated;
+  } catch (cause) {
+    throw Object.assign(new Error("Blotato could not verify the exact-slot execution lease", { cause }), {
+      statusCode: 503, code: "blotato-slot-lease-unavailable",
+    });
+  }
+  if (!owned) throw Object.assign(new Error("Blotato exact-slot execution lease is no longer owned"), {
+    statusCode: 409, code: "blotato-slot-lease-lost",
+  });
+}
+
+function scheduleReference(item) {
+  return {
+    platform: item.platform,
+    accountId: item.accountId || null,
+    postSubmissionId: item.postSubmissionId || null,
+    scheduleId: item.scheduleId || null,
+    scheduledTime: item.scheduledTime || null,
+    status: item.status?.status || item.status?.item?.status || null,
+    confirmed: confirmedScheduleReceipt(item),
+    confirmationSource: item.confirmationSource || null,
+  };
+}
+
 async function runPublishJobImpl({
   sessionId,
   articleSource,
@@ -1792,17 +1889,19 @@ async function runPublishJobImpl({
   failedRenderReplacement = null,
   failedPublishRecovery = null,
   pendingRenderRecovery = null,
+  slotLease = null,
 }) {
   const lane = requireShortLaneConfig(laneSlug);
   const keepAliveLabel = `blotato:${lane.slug}:${sessionId}`;
   const keepAliveEnabled = parseBoolean(process.env.BLOTATO_KEEPALIVE_ENABLED, true);
-  let publicationReferences = [];
+  let publicationReferences = (failedPublishRecovery?.retainedPosts || []).map(scheduleReference);
   let failedPublishes = [];
   let scheduledTime = null;
   let briefDispositionAttempted = false;
   if (keepAliveEnabled) startKeepAlive(keepAliveLabel, positiveIntEnv("BLOTATO_KEEPALIVE_INTERVAL_MS", 20_000, 120_000));
 
   try {
+    await requireOwnedSlotLease(slotLease);
     info("blotato.publish_now.job.start", { sessionId, lane: lane.slug, rssSource: articleSource.rssSource });
     const defaults = buildDefaults(lane.slug);
     if (templateIdOverride) {
@@ -1863,6 +1962,18 @@ async function runPublishJobImpl({
       requiredTopic,
     }) : null;
 
+    const existingVisualRecovery = failedPublishRecovery || pendingRenderRecovery;
+    if (existingVisualRecovery && !blotatoShortGate?.ok) {
+      // The paid visual was built from this exact script. A retry must not
+      // generate a new pack and then silently publish it with the old visual.
+      const advisoryStillAllowed = pack && existingVisualRecovery.preRenderAdvisoryApproved
+        && assessBlotatoQualityRetry(blotatoShortGate).publishable;
+      if (!advisoryStillAllowed) {
+        updateJob(lane.jobType, sessionId, { phase: "script-quality-failed", finalGate: blotatoShortGate, pack });
+        throw buildBlotatoGateError(blotatoShortGate || { score: 0, defects: ["The exact retained script pack is unavailable."] });
+      }
+    }
+
     if (blotatoShortGate?.ok) {
       qualityAttempts.push({
         attempt: "recovered",
@@ -1879,7 +1990,7 @@ async function runPublishJobImpl({
       });
     }
 
-    for (let qualityAttempt = 1; !blotatoShortGate?.ok && qualityAttempt <= maxQualityAttempts; qualityAttempt += 1) {
+    for (let qualityAttempt = 1; !existingVisualRecovery && !blotatoShortGate?.ok && qualityAttempt <= maxQualityAttempts; qualityAttempt += 1) {
       updateJob(lane.jobType, sessionId, {
         phase: "script-generation",
         channelPreflight,
@@ -2064,12 +2175,15 @@ async function runPublishJobImpl({
           reusedFromSessionId: failedPublishRecovery.sessionId,
         }
       : null;
-    const reusedVideo = recoveredPublishVideo || await reusableRenderedVideo(lane.jobType, articleSource.article, sessionId, {
+    const reusedVideo = recoveredPublishVideo || (!pendingRenderRecovery?.visualId
+      ? await reusableRenderedVideo(lane.jobType, articleSource.article, sessionId, {
         scheduleSlot,
         scheduleDate: activeScheduleDate,
         briefFingerprint,
-      });
+      })
+      : null);
     if (!reusedVideo && !pendingRenderRecovery?.visualId && scheduleSlot && activeScheduleDate) {
+      await requireOwnedSlotLease(slotLease);
       await refreshJobStoreFromState();
       const paidRenderCap = paidRenderDailyCap(paidRenderDate);
       const nextBudget = expectedCreditBudget(pack);
@@ -2098,6 +2212,11 @@ async function runPublishJobImpl({
         creditGuardReservationId: reservation.reservationId, creditGuardDate: paidRenderDate, creditBudget: nextBudget,
       });
     }
+    await requireOwnedSlotLease(slotLease);
+    if (!reusedVideo && !pendingRenderRecovery?.visualId && slotLease) {
+      updateJob(lane.jobType, sessionId, { phase: "video-create-requested" });
+      await flushJobStoreWrites({ throwOnError: true });
+    }
     const video = reusedVideo || (pendingRenderRecovery?.visualId
       ? await (async () => {
           updateJob(lane.jobType, sessionId, { phase: "video-rendering",
@@ -2115,6 +2234,7 @@ async function runPublishJobImpl({
             error.code = /linked to another visual/i.test(error?.message || "") ? "blotato-credit-visual-conflict" : "blotato-credit-visual-link-failed";
             throw error;
           }
+          await requireOwnedSlotLease(slotLease);
           const recovered = await awaitExistingBlotatoRender(pendingRenderRecovery.visualId, apiKey, {
             usedTemplateId: pendingRenderRecovery.templateId || templateId,
           });
@@ -2157,6 +2277,7 @@ async function runPublishJobImpl({
           templateResolution,
           channelPreflight,
         });
+        if (slotLease) await flushJobStoreWrites({ throwOnError: true });
         const existingReservation = getJob(lane.jobType, sessionId)?.creditGuardReservationId;
         if (activeScheduleDate) {
           // The provider has already accepted the paid render. If its durable
@@ -2177,7 +2298,14 @@ async function runPublishJobImpl({
           }
         }
       },
+    }).catch((error) => {
+      if (getJob(lane.jobType, sessionId)?.phase !== "video-create-requested") throw error;
+      const status = Number(error?.statusCode || 0);
+      if (status >= 400 && status < 500 && status !== 408) error.code = "blotato-render-create-rejected";
+      throw error;
     }));
+    // Fence the old worker before it can leave render polling for QA/posting.
+    await requireOwnedSlotLease(slotLease);
     updateJob(lane.jobType, sessionId, {
       phase: "rendered-quality-review",
       videoId: video.visualId,
@@ -2297,6 +2425,7 @@ async function runPublishJobImpl({
     // generation is done, but the scheduled submission still needs Blotato's
     // confirmation (see publishAndWait) before the job can be considered
     // handed off.
+    await requireOwnedSlotLease(slotLease);
     const publishPhase = scheduledTime ? { phase: "pre-publish" } : { phase: "publishing" };
     updateJob(lane.jobType, sessionId, {
       ...publishPhase,
@@ -2317,6 +2446,9 @@ async function runPublishJobImpl({
       renderedVideoQa,
     });
 
+    // A worker interrupted after this durable boundary is not a stale renderer:
+    // a provider POST might already have happened without a retained receipt.
+    if (slotLease) await flushJobStoreWrites({ throwOnError: true });
     const settledPublishes = await publishPlatforms({
       platforms,
       pack,
@@ -2326,16 +2458,21 @@ async function runPublishJobImpl({
       scheduledTime,
       scheduleRecoveryMode: Boolean(failedPublishRecovery),
       recoveryScheduledTime: failedPublishRecovery?.scheduledTime || null,
+      retainedPosts: failedPublishRecovery?.retainedPosts || [],
+      retryPlatforms: failedPublishRecovery?.retryPlatforms || null,
+      onConfirmed: async (item) => {
+        publicationReferences = [...publicationReferences.filter((ref) => ref.platform !== item.platform), scheduleReference(item)];
+        updateJob(lane.jobType, sessionId, { publicationReferences });
+        info("blotato.schedule.platform_confirmed", { sessionId, ...scheduleReference(item) });
+      },
     });
     const publishes = settledPublishes
       .filter((item) => item.status === "fulfilled")
       .map((item) => item.value);
     publicationReferences = publishes.map((item) => ({
-      platform: item.platform,
-      postSubmissionId: item.postSubmissionId || null,
-      scheduleId: item.scheduleId || null,
-      confirmed: scheduledTime ? Boolean(item.confirmed) : true,
-      confirmationSource: item.confirmationSource || null,
+      ...scheduleReference(item),
+      confirmed: !scheduledTime || confirmedScheduleReceipt(item),
+      ...(scheduledTime && !confirmedScheduleReceipt(item) ? { submissionOutcome: "ambiguous" } : {}),
     }));
     failedPublishes = settledPublishes
       .map((item, index) => ({ platform: platforms[index], result: item }))
@@ -2361,7 +2498,8 @@ async function runPublishJobImpl({
       })));
 
     updateJob(lane.jobType, sessionId, {
-      phase: failedPublishes.length ? "publish-partial" : "publish-confirmed",
+      phase: failedPublishes.length || (scheduledTime && missingScheduledChannels(platforms, publishes).length)
+        ? "publish-partial" : "publish-confirmed",
       scheduledTime,
       publicationReferences,
       failedPublishes,
@@ -2374,20 +2512,23 @@ async function runPublishJobImpl({
     // Confirmation can be optional outside production. Keep any such
     // unconfirmed hand-offs visible instead of reporting an assumed schedule.
     const unconfirmedPublishes = scheduledTime
-      ? publishes.filter((item) => item.confirmed === false).map((item) => ({ platform: item.platform, postSubmissionId: item.postSubmissionId }))
+      ? publishes.filter((item) => !confirmedScheduleReceipt(item)).map((item) => ({ platform: item.platform, postSubmissionId: item.postSubmissionId }))
       : [];
     if (unconfirmedPublishes.length) {
       warn("blotato.schedule.platform_unconfirmed", { sessionId, lane: lane.slug, unconfirmedPublishes });
     }
 
     const requireAllChannels = parseBoolean(process.env.BLOTATO_REQUIRE_ALL_CHANNELS, false);
-    if (!publishes.length || (requireAllChannels && failedPublishes.length)) {
+    // A scheduled slot is not complete until each expected channel has a
+    // provider confirmation plus a reference. Never accept an HTTP hand-off.
+    const missingScheduled = scheduledTime ? missingScheduledChannels(platforms, publishes) : [];
+    if (!publishes.length || missingScheduled.length || (requireAllChannels && failedPublishes.length)) {
       const err = new Error(
         !publishes.length
           ? scheduledTime
             ? "Blotato media rendered but no platform reached a confirmed scheduled state after retries and reconciliation"
             : "Blotato media rendered but no platform reached a confirmed published status after retries and polling"
-          : `Blotato publishing failed on required channels after retries: ${failedPublishes.map((item) => item.platform).join(", ")}`
+          : `Blotato did not confirm all required channels: ${(missingScheduled.length ? missingScheduled : failedPublishes.map((item) => item.platform)).join(", ")}`
       );
       err.statusCode = 502;
       err.failedPublishes = failedPublishes;
@@ -2429,7 +2570,8 @@ async function runPublishJobImpl({
         postSubmissionId: item.postSubmissionId,
         scheduleId: item.scheduleId || null,
         status,
-        confirmed: scheduledTime ? Boolean(item.confirmed) : true,
+        scheduledTime: item.scheduledTime || scheduledTime,
+        confirmed: !scheduledTime || confirmedScheduleReceipt(item),
         confirmationSource: item.confirmationSource || null,
         recoveredExistingSchedule: Boolean(item.recoveredExistingSchedule),
         target: item.target,
@@ -2515,6 +2657,10 @@ async function runPublishJobImpl({
     info(scheduledTime ? "blotato.schedule.job.complete" : "blotato.publish_now.job.complete", { sessionId, lane: lane.slug, platforms, scheduledTime });
     return result;
   } catch (error) {
+    // A superseded worker must not overwrite another attempt or release its
+    // editorial reservation (the exact slot uses the same session ID).
+    if (error?.code === "blotato-slot-lease-lost") throw error;
+    if (slotLease) await requireOwnedSlotLease(slotLease);
     if (editorialReservation) {
       if (publicationReferences.length) {
         try {
@@ -2569,7 +2715,8 @@ async function runPublishJobImpl({
       }
     }
     failJob(lane.jobType, sessionId, error, {
-      ...(failedPublishes.length ? { phase: "publish-failed" } : {}),
+      ...(failedPublishes.length || ["publish-partial", "publish-confirmed"].includes(getJob(lane.jobType, sessionId)?.phase)
+        ? { phase: "publish-failed" } : {}),
       scheduledTime,
       publicationReferences,
       failedPublishes,
@@ -2577,6 +2724,8 @@ async function runPublishJobImpl({
     });
     warn("blotato.publish_now.job.fail", {
       sessionId,
+      phase: getJob(lane.jobType, sessionId)?.phase || null,
+      code: error?.code || null,
       error: error?.message || String(error),
       statusCode: error?.statusCode || null,
       blotatoFailure: error?.blotatoFailure || null,
@@ -2587,43 +2736,69 @@ async function runPublishJobImpl({
   }
 }
 
+function duplicateSlotResult(req, lane, sessionId, job, reason) {
+  info("blotato.schedule.duplicate_prevented", { lane: lane.slug, sessionId, status: job?.status || null, reason });
+  return {
+    statusCode: 202,
+    started: false,
+    duplicatePrevented: true,
+    reason,
+    sessionId,
+    status: job?.status || "queued",
+    statusUrl: publicJobUrl(req, sessionId),
+    defaults: job?.defaults || buildDefaults(lane.slug),
+    rss: job?.rss || null,
+    job: toPublicJob(job),
+  };
+}
+
 export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_SHORT_LANE, options = {}) {
+  const lane = requireShortLaneConfig(laneSlug);
+  const slot = trim(options.scheduleSlot).toLowerCase();
+  if (!slot) return triggerPublishNowJobImpl(req, laneSlug, options);
+  const date = resolveBlotatoTargetDate(options.scheduleDate, new Date());
+  const existing = await findExistingScheduledSlotJob(lane.jobType, slot, date);
+  if (existing) return duplicateSlotResult(req, lane, existing.sessionId, existing,
+    existing.status === "completed" ? "same-daily-slot-already-completed" : "same-daily-slot-already-owned");
+
+  // Use the established ETag-protected lease so simultaneous MAST windows or
+  // runtimes cannot recover/publish the same paid visual concurrently.
+  const sessionId = createScheduledSessionId(lane.slug, slot, date);
+  const claim = await claimDurableLease({
+    namespace: "blotato-scheduled-slot", key: sessionId,
+    pendingTtlMs: renderPollDeadlineMs() + 10 * 60_000,
+    metadata: { lane: lane.slug, date, slot },
+  });
+  if (!claim.claimed) {
+    const job = await getPublicJobFresh(lane.jobType, sessionId);
+    return duplicateSlotResult(req, lane, sessionId, job, "same-daily-slot-lease-active");
+  }
+  let transferred = false;
+  try {
+    return await triggerPublishNowJobImpl(req, laneSlug, { ...options, scheduleDate: date }, {
+      slotLease: claim.lease, onStarted: () => { transferred = true; },
+    });
+  } finally {
+    if (!transferred) await releaseDurableLease(claim.lease);
+  }
+}
+
+async function triggerPublishNowJobImpl(req, laneSlug, options, { slotLease = null, onStarted } = {}) {
   const lane = requireShortLaneConfig(laneSlug);
   const scheduleSlot = trim(options.scheduleSlot).toLowerCase();
   const scheduleDate = scheduleSlot ? resolveBlotatoTargetDate(options.scheduleDate, new Date()) : null;
   let failedRenderReplacement = null;
   let failedPublishRecovery = null;
   let pendingRenderRecovery = null;
+  let staleRender = null;
   let startingReplacementRender = false;
   if (scheduleSlot) {
     const existing = await findExistingScheduledSlotJob(lane.jobType, scheduleSlot, scheduleDate);
-    if (existing) {
-      const publicJob = toPublicJob(existing);
-      const statusUrl = publicJobUrl(req, existing.sessionId);
-      info("blotato.schedule.duplicate_prevented", {
-        lane: lane.slug,
-        scheduleSlot,
-        scheduleDate,
-        existingSessionId: existing.sessionId,
-        existingStatus: existing.status,
-        existingPhase: existing.phase || null,
-        paidRenderPresent: Boolean(existing.videoId || existing.mediaUrl || existing.result?.visualId || existing.result?.mediaUrl),
-      });
-      return {
-        statusCode: 202,
-        started: false,
-        duplicatePrevented: true,
-        reason: existing.status === "completed" ? "same-daily-slot-already-completed" : "same-daily-slot-already-owned",
-        sessionId: existing.sessionId,
-        status: publicJob?.status || existing.status,
-        statusUrl,
-        defaults: existing.defaults || buildDefaults(lane.slug),
-        rss: existing.rss || null,
-        job: publicJob,
-      };
-    }
+    if (existing) return duplicateSlotResult(req, lane, existing.sessionId, existing,
+      existing.status === "completed" ? "same-daily-slot-already-completed" : "same-daily-slot-already-owned");
     const pending = await findRetryableScheduledRender(lane.jobType, scheduleSlot, scheduleDate);
     if (pending) {
+      staleRender = isStaleScheduledRender(pending) ? pending : null;
       failedRenderReplacement = resumableReplacementHistory(pending);
       pendingRenderRecovery = {
         sessionId: pending.sessionId,
@@ -2631,6 +2806,7 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
         dashboardUrl: pending.videoDashboardUrl || null,
         source: pending.source || null,
         pack: pending.pack || null,
+        preRenderAdvisoryApproved: pending.qualityRecovery?.acceptedAfterRetries === true,
         creditBudget: pending.creditBudget || null,
         templateId: pending.templateId || null,
         templateIdCandidates: pending.templateIdCandidates || [],
@@ -2645,7 +2821,7 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
       });
     }
     const retryablePublish = await findRetryableScheduledPublish(lane.jobType, scheduleSlot, scheduleDate);
-    if (retryablePublish) {
+    if (retryablePublish && !pendingRenderRecovery) {
       failedRenderReplacement = resumableReplacementHistory(retryablePublish);
       failedPublishRecovery = {
         sessionId: retryablePublish.sessionId,
@@ -2656,12 +2832,16 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
         attempt: Number(retryablePublish.attempt || 1),
         source: retryablePublish.source || null,
         rss: retryablePublish.rss || null,
-        pack: retryablePublish.pack || null,
+        pack: retryablePublish.pack || retryablePublish.result?.pack || null,
+        preRenderAdvisoryApproved: retryablePublish.qualityRecovery?.acceptedAfterRetries === true,
         creditBudget: retryablePublish.creditBudget || null,
         templateId: retryablePublish.templateId || null,
         templateIdCandidates: retryablePublish.templateIdCandidates || [],
         rejectedTemplateIds: retryablePublish.rejectedTemplateIds || [],
         renderedVideoQa: retryablePublish.renderedVideoQa || retryablePublish.result?.renderedVideoQa || null,
+        retainedPosts: retainedSchedulePosts(retryablePublish),
+        retryPlatforms: retryablePublish.phase === "rendered-quality-review" ? null
+          : (retryablePublish.failedPublishes || retryablePublish.result?.failedPublishes || []).map((item) => item.platform),
         reason: "rendered-video-ready-for-schedule-retry",
       };
       warn("blotato.schedule.failed_publish_recovery", {
@@ -2674,7 +2854,7 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
         attempt: failedPublishRecovery.attempt,
       });
     }
-    const replaceable = failedPublishRecovery
+    const replaceable = failedPublishRecovery || pendingRenderRecovery
       ? null
       : await findReplaceableScheduledRender(lane.jobType, scheduleSlot, scheduleDate);
     if (replaceable) {
@@ -2748,6 +2928,22 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
       defaults.templateAutoDiscovery = false;
     }
     defaults.publishMode = options.publishMode || "evening-lane";
+    if (staleRender) {
+      await requireOwnedSlotLease(slotLease);
+      await refreshJobStoreFromState();
+      const current = getJob(lane.jobType, staleRender.sessionId);
+      if (!isStaleScheduledRender(current || {}) || current.updatedAt !== staleRender.updatedAt || current.videoId !== staleRender.videoId) {
+        const owner = current || staleRender;
+        return duplicateSlotResult(req, lane, owner.sessionId, owner, "stale-render-changed-during-recovery");
+      }
+      failJob(lane.jobType, current.sessionId, {
+        code: "blotato-poll-duration-exceeded",
+        message: "Interrupted render poll; reconcile the same provider visual without creating another.",
+      }, { staleRenderRecoveredAt: new Date().toISOString() });
+      warn("blotato.schedule.stale_render_reclaimed", {
+        sessionId: current.sessionId, visualId: current.videoId, previousUpdatedAt: current.updatedAt,
+      });
+    }
     ({ started, job } = beginJob(lane.jobType, sessionId, {
       rss: buildRssSummary(articleSource),
       source: articleSource,
@@ -2762,7 +2958,8 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
       failedRenderReplacement,
       failedPublishRecovery,
       pendingRenderRecovery,
-      publicationReferences: [],
+      phase: pendingRenderRecovery ? "video-rendering" : "queued-for-preflight",
+      publicationReferences: (failedPublishRecovery?.retainedPosts || []).map(scheduleReference),
       failedPublishes: [],
       // Remove the rejected render from the active job before the daily cap is
       // evaluated. Its identity remains in failedRenderReplacement for audit.
@@ -2813,24 +3010,42 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
   const editorialContext = editorialBriefPromptContext(editorialBriefEntries);
   const requiredTopic = editorialBriefTopicSeed(editorialBriefEntries);
   const briefFingerprint = editorialBriefFingerprint(editorialBriefEntries);
-  const run = () => runPublishJob({
-    sessionId,
-    articleSource,
-    laneSlug: lane.slug,
-    editorialReservation,
-    editorialBriefEntries,
-    editorialContext,
-    requiredTopic,
-    briefFingerprint,
-    templateIdOverride: options.templateId || null,
-    publishMode: options.publishMode || "evening-lane",
-    creativeStyle: options.creativeStyle || "",
-    scheduleSlot: scheduleSlot || null,
-    scheduleDate,
-    failedRenderReplacement,
-    failedPublishRecovery,
-    pendingRenderRecovery,
-  });
+  onStarted?.();
+  const run = async () => {
+    try {
+      if (slotLease) await flushJobStoreWrites({ throwOnError: true });
+      return await runPublishJob({
+        sessionId,
+        articleSource,
+        laneSlug: lane.slug,
+        editorialReservation,
+        editorialBriefEntries,
+        editorialContext,
+        requiredTopic,
+        briefFingerprint,
+        templateIdOverride: options.templateId || null,
+        publishMode: options.publishMode || "evening-lane",
+        creativeStyle: options.creativeStyle || "",
+        scheduleSlot: scheduleSlot || null,
+        scheduleDate,
+        failedRenderReplacement,
+        failedPublishRecovery,
+        pendingRenderRecovery,
+        slotLease,
+      });
+    } finally {
+      if (slotLease) {
+        // Do not release the lease for another worker until terminal state and
+        // all provider receipts have reached durable storage.
+        try {
+          await flushJobStoreWrites({ throwOnError: true });
+          await releaseDurableLease(slotLease);
+        } catch (error) {
+          warn("blotato.schedule.slot_release_deferred", { sessionId, error: error?.message || String(error) });
+        }
+      }
+    }
+  };
   if (parseBoolean(process.env.BLOTATO_INLINE_PUBLISH_JOBS, false)) {
     await run();
   } else {
@@ -2845,7 +3060,10 @@ export async function triggerPublishNowJob(req = {}, laneSlug = DEFAULT_BLOTATO_
 export async function getPublishNowJob(sessionId) {
   for (const jobType of getShortLaneJobTypes()) {
     const job = await getPublicJobFresh(jobType, sessionId);
-    if (job) return job;
+    if (job) {
+      const state = scheduledRenderRecoveryState(job);
+      return state ? { ...job, renderRecoveryState: state } : job;
+    }
   }
   return null;
 }

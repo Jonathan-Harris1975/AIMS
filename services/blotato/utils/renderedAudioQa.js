@@ -79,13 +79,13 @@ export function normaliseRenderedAudioQa(raw, { expectedNarration = "", sampleTi
     captionSyncScore, captionObservations: checked, transcript, hardDefects: defects, method: "full-audio-and-timestamped-frame-samples" };
 }
 
-export async function reviewRenderedAudio({ videoPath, audioPath, contactSheet, sampleTimes, pack, sessionId, request }) {
+export async function reviewRenderedAudio({ videoPath, audioPath, contactSheet, sampleTimes, pack, sessionId, request, signal }) {
   const expectedNarration = (Array.isArray(pack?.scenes) ? pack.scenes.map((item) => item?.script || "").join(" ") : "") || pack?.script || "";
   try {
     await execFileAsync("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y", "-i", videoPath, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", audioPath,
-    ], { maxBuffer: 1_000_000, timeout: 60_000 });
-    const audio = await readFile(audioPath);
+    ], { maxBuffer: 1_000_000, timeout: 60_000, signal });
+    const audio = await readFile(audioPath, { signal });
     if (!audio.length || audio.length > 2_000_000) throw new Error("Audio evidence is empty or outside the bounded request size");
     const prompt = [
       "Review the actual audio and chronological contact sheet of a finished short. First transcribe only the audible narration verbatim.",
@@ -99,7 +99,7 @@ visual hook. Minor style preferences are not material defects.",
       "Frame timestamps (seconds): " + JSON.stringify(sampleTimes),
     ].join("\n");
     const raw = await request("blotatoAudioQa", {
-      sessionId, max_tokens: 1800, temperature: 0, maxRetries: 0, reasoning: { effort: "minimal" },
+      sessionId, signal, max_tokens: 1800, temperature: 0, maxRetries: 0, reasoning: { effort: "minimal" },
       response_format: strictJsonResponseFormat("blotato_rendered_audio_qa", schema),
       messages: [{ role: "user", content: [
         { type: "text", text: prompt },
@@ -107,8 +107,10 @@ visual hook. Minor style preferences are not material defects.",
         { type: "image_url", image_url: { url: "data:image/jpeg;base64," + contactSheet.toString("base64") } },
       ] }],
     });
+    signal?.throwIfAborted();
     return normaliseRenderedAudioQa(raw, { expectedNarration, sampleTimes });
   } catch (error) {
+    signal?.throwIfAborted();
     return { version: AUDIO_QA_VERSION, available: false, pass: false,
       hardDefects: ["Required rendered audio/caption evidence unavailable."], error: String(error?.message || error).slice(0, 300) };
   }

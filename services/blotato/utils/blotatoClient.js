@@ -1,4 +1,5 @@
-import { fetchWithTimeout } from "../../shared/http-client.js";
+import { setTimeout as wait } from "node:timers/promises";
+import { fetchTextWithTimeout } from "../../shared/http-client.js";
 
 const DEFAULT_BLOTATO_API_BASE = "https://backend.blotato.com/v2";
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -12,10 +13,10 @@ function positiveIntEnv(name, fallback, max = Number.POSITIVE_INFINITY) {
   return Math.min(Math.floor(parsed), max);
 }
 
-function sleep(ms) {
+function sleep(ms, signal) {
   const parsedMs = Number(ms);
   const safeMs = Number.isFinite(parsedMs) ? Math.min(MAX_SLEEP_MS, Math.max(0, Math.floor(parsedMs))) : 0;
-  return new Promise((resolve) => setTimeout(resolve, safeMs));
+  return wait(safeMs, undefined, { signal });
 }
 
 function isRetryableStatus(status) {
@@ -98,8 +99,7 @@ function addQueryParams(url, params = {}) {
   });
 }
 
-async function parseResponseBody(response) {
-  const text = await response.text();
+function parseResponseBody(text) {
   if (!text) return { json: null, text: "" };
   try {
     return { json: JSON.parse(text), text };
@@ -148,6 +148,7 @@ async function blotatoRequest(endpoint, {
   params,
   body,
   apiKey,
+  signal,
   timeoutMs = Number(process.env.BLOTATO_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
 } = {}) {
   const key = getBlotatoApiKey(apiKey);
@@ -157,6 +158,7 @@ async function blotatoRequest(endpoint, {
   let lastError;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    signal?.throwIfAborted();
     const url = new URL(joinEndpoint(endpoint));
     addQueryParams(url, params);
 
@@ -167,14 +169,15 @@ async function blotatoRequest(endpoint, {
     };
 
     try {
-      const response = await fetchWithTimeout(url.toString(), {
+      const { response, text } = await fetchTextWithTimeout(url.toString(), {
         method,
         timeout: timeoutMs,
+        signal,
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
 
-      const parsed = await parseResponseBody(response);
+      const parsed = parseResponseBody(text);
       if (!response.ok) {
         const err = makeBlotatoError({ response, parsed, endpoint });
         err.retryable = isSafeBlotatoRetry(method, response.status);
@@ -183,6 +186,7 @@ async function blotatoRequest(endpoint, {
 
       return parsed.json ?? { raw: parsed.text };
     } catch (error) {
+      signal?.throwIfAborted();
       lastError = error;
       const verb = String(method || "GET").toUpperCase();
       const networkRetryable = ["GET", "HEAD", "OPTIONS", "DELETE"].includes(verb) && isRetryableNetworkError(error);
@@ -194,7 +198,7 @@ async function blotatoRequest(endpoint, {
       // Blotato returns Retry-After on rate limits. Respect the provider's
       // window instead of hammering the same request with our shorter local backoff.
       const waitMs = Math.min(MAX_SLEEP_MS, Math.max(exponentialWaitMs, providerRetryAfterMs));
-      await sleep(waitMs);
+      await sleep(waitMs, signal);
     }
   }
 
@@ -258,7 +262,7 @@ export async function createVisual({
   });
 }
 
-export async function getVisualStatus(id, apiKey) {
+export async function getVisualStatus(id, apiKey, { signal } = {}) {
   const cleaned = trimString(id);
   if (!cleaned) {
     const err = new Error("visual id is required");
@@ -266,7 +270,7 @@ export async function getVisualStatus(id, apiKey) {
     throw err;
   }
 
-  return blotatoRequest(`videos/creations/${encodeURIComponent(cleaned)}`, { apiKey });
+  return blotatoRequest(`videos/creations/${encodeURIComponent(cleaned)}`, { apiKey, signal });
 }
 
 export async function deleteVisual(id, apiKey) {

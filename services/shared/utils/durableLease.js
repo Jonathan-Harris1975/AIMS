@@ -188,6 +188,7 @@ async function updateRemoteLease(lease, updater) {
     }
     if (!current.eTag) throw new Error(`Durable lease '${lease.namespace}:${lease.key}' cannot be updated without an ETag`);
     const next = updater(current.record);
+    if (!next) return { updated: false, reason: "lease-expired", existing: current.record };
     try {
       await putPrivateJson("metaSystem", lease.objectKey, next, { ifMatch: current.eTag });
       return { updated: true, record: next };
@@ -196,6 +197,25 @@ async function updateRemoteLease(lease, updater) {
     }
   }
   return { updated: false, reason: "lease-update-conflict" };
+}
+
+export async function renewDurableLease(lease) {
+  if (!lease?.objectKey || !lease?.ownerToken) return { updated: false, reason: "missing-lease" };
+  const update = (existing) => {
+    const now = Date.now();
+    if (existing.state !== "pending" || Number(existing.expiresAt || 0) <= now) return null;
+    return { ...existing, updatedAt: new Date(now).toISOString(), expiresAt: now + lease.pendingTtlMs };
+  };
+
+  if (lease.backend === "local") {
+    const existing = LOCAL_LEASES.get(lease.objectKey);
+    if (!existing || existing.ownerToken !== lease.ownerToken) return { updated: false, reason: "lease-no-longer-owned" };
+    const record = update(existing);
+    if (!record) return { updated: false, reason: "lease-expired", existing };
+    LOCAL_LEASES.set(lease.objectKey, record);
+    return { updated: true, record };
+  }
+  return updateRemoteLease(lease, update);
 }
 
 export async function completeDurableLease(lease, result = {}) {
@@ -242,6 +262,7 @@ export async function releaseDurableLease(lease, result = {}) {
 
 export default {
   claimDurableLease,
+  renewDurableLease,
   completeDurableLease,
   releaseDurableLease,
 };
