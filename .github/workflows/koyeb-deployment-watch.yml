@@ -122,10 +122,19 @@ jobs:
         run: |
           set -euo pipefail
           printf -v exec_command 'koyeb services exec %q node -- scripts/verifyHeadroomProduction.js' "$KOYEB_SERVICE"
-          output="$(script -q -e -c "$exec_command" /dev/null < /dev/null)"
-          printf '%s\n' "$output"
-          # Koyeb exec can return success even when the remote process exits nonzero.
-          grep -F '"event":"headroom.production.verified"' <<< "$output" > /dev/null
+          # The synthetic check is read-only. Permit transient exec transport failures
+          # and retain the probe output even when the remote command exits nonzero.
+          for attempt in 1 2 3; do
+            status=0
+            output="$(timeout 35s script -q -e -c "$exec_command" /dev/null < /dev/null)" || status=$?
+            printf '%s\n' "$output"
+            if [ "$status" -eq 0 ] && grep -Fq '"event":"headroom.production.verified"' <<< "$output"; then
+              exit 0
+            fi
+            printf 'Headroom verification attempt %s failed (exec status %s).\n' "$attempt" "$status" >&2
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
+          done
+          exit 1
       - name: Collect and verify OpenRouter Analytics from the deployed runtime
         continue-on-error: true
         timeout-minutes: 3

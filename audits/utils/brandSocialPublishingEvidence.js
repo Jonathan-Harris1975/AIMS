@@ -176,8 +176,11 @@ export function reconcilePublishingEvidence({ period, mast, operations, jobs, ze
   };
 }
 
-export async function loadPublishingEvidence(report, read = async key => JSON.parse(await getObjectAsBuffer("metasystem", key, { maxBytes: 16 * 1024 * 1024 }))) {
-  const states = await Promise.allSettled(Object.values(STATE_KEYS).map(read));
+export async function loadPublishingEvidence(report, read = async (key, options) => JSON.parse(await getObjectAsBuffer("metasystem", key, options))) {
+  // The operation store retains full asynchronous receipts. Give that bounded
+  // store its own allowance while keeping the smaller state reads capped.
+  const states = await Promise.allSettled(Object.entries(STATE_KEYS).map(([source, key]) =>
+    read(key, { maxBytes: (source === "operations" ? 64 : 16) * 1024 * 1024 })));
   const evidence = Object.fromEntries(Object.keys(STATE_KEYS).map((key, index) => [key, states[index].status === "fulfilled" ? states[index].value : null]));
   const result = reconcilePublishingEvidence({ ...evidence, period: report?.period, analytics: list(report?.rawRows) });
   return { ...result, sources: Object.fromEntries(Object.entries(evidence).map(([key, value]) => [key, value ? "available" : "unverified"])) };

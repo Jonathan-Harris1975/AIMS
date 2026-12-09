@@ -283,7 +283,16 @@ test("economy final sections are sequential and rebuild full coverage without mo
       assert.equal(route, "auditFinalReport");
       assert.deepEqual(options.reasoning, { effort: "none", exclude: true });
       assert.ok(options.max_tokens <= 10000);
-      const [, keys] = FINAL_SECTIONS[calls.length];
+      const [name, keys] = FINAL_SECTIONS[calls.length];
+      const system = options.messages[0].content;
+      assert.doesNotMatch(system, /MANDATORY TOP-LEVEL JSON KEYS|final JSON must support this report structure/);
+      assert.ok(system.includes(`Return ONLY these keys in this call: ${keys.join(", ")}.`));
+      if (name === "judgement") {
+        assert.match(system, /at most two sentences for each summary/);
+        assert.doesNotMatch(system, /Each ranked issue must include these keys/);
+      } else if (name === "findings") {
+        assert.match(system, /Each ranked issue must include these keys/);
+      }
       calls.push(options);
       await new Promise(resolve => setImmediate(resolve));
       active--;
@@ -384,6 +393,7 @@ test("website SEO audit retries only the truncated page annex and preserves the 
   };
   const prompt = buildUserPrompt(estate, [{ source: "allRoutes", offset: 24000, status: "reviewed" }]);
   assert.match(prompt, /"totalDiscoveredUrls": 227/);
+  assert.doesNotMatch(prompt, /"requiredTopLevelKeys"|"reportStructure"/);
   assert.match(prompt, /fragment starting or ending mid-record is not itself missing crawl evidence/);
   const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };
   const calls = [];

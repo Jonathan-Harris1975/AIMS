@@ -502,3 +502,21 @@ test('source-split monthly defects retain model findings and every deterministic
   assert.ok(partial.limitations.some(row=>row.includes('must be an array')));
   assert.ok(partial.confirmedDefectsLedger.some(row=>row.exactEvidence==='Title: Bad'));
 });
+
+test('monthly verdict receives a section-only request and recovers one truncated response', async () => {
+  const { buildOnBrandAuditMessages } = await import('../audits/utils/onBrandPrompts.js');
+  const { runMonthlyBrandSections } = await import('../audits/utils/onBrandAudit.js');
+  const evidence = { metadata: {} };
+  const messages = buildOnBrandAuditMessages({ evidence, sectioned: true });
+  assert.doesNotMatch(messages[1].content, /Required JSON contract|confirmedDefectsLedger/);
+  assert.match(messages[1].content, /requested section only/);
+  const calls = [];
+  await runMonthlyBrandSections({ sessionId: 'test-verdict', evidence, messages }, async (_route, options) => {
+    calls.push(options.section);
+    if (calls.length === 1) throw Object.assign(new Error('truncated at 8000 tokens'), { code: 'AI_TRUNCATED_COMPLETION' });
+    if (calls.length === 2) assert.match(options.messages[0].content, /at most 20 words/);
+    const keys = options.messages[0].content.match(/Produce ONLY these keys for this call: (.*?)\./)[1].split(', ');
+    return JSON.stringify(Object.fromEntries(keys.map(key => [key, key.endsWith('Defects') ? [] : {}])));
+  });
+  assert.deepEqual(calls.slice(0, 3), ['monthly-on-brand-verdict', 'monthly-on-brand-verdict-retry-truncated', 'monthly-on-brand-rss_feed-defects']);
+});

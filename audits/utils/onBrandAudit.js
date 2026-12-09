@@ -1,4 +1,4 @@
-import { reviewAuditEvidence, synthesiseAuditSections } from "./stagedAuditReview.js";
+import { retryTruncatedAuditSection, reviewAuditEvidence, synthesiseAuditSections } from "./stagedAuditReview.js";
 import { resilientRequest } from "../../services/shared/utils/ai-service.js";
 import { sanitizeSessionId } from "../../services/shared/utils/sessionId.js";
 import { buildAuditPrefix, buildLatestKey } from "./auditPaths.js";
@@ -539,7 +539,7 @@ async function runModelAudit({ sessionId, evidence, dryRun, monthlyReview = fals
       reviews: await reviewAuditEvidence(evidence, resilientRequest) }
     : evidence;
   const route = monthlyReview ? "auditFinalReport" : "onBrandAudit";
-  const messages = buildOnBrandAuditMessages({ evidence: modelEvidence });
+  const messages = buildOnBrandAuditMessages({ evidence: modelEvidence, sectioned: monthlyReview });
   if (monthlyReview) return runMonthlyBrandSections({messages, evidence, sessionId});
   let raw = "";
   try {
@@ -579,11 +579,17 @@ export async function runMonthlyBrandSections({messages, evidence, sessionId}, r
   const defectSources = {rssDefects:'rss_feed',socialDefects:'zernio_blog_social',podcastDefects:'podcast_transcript',pipelineDefects:'pipeline'};
   const assemble = value => normaliseOnBrandReport({...value, confirmedDefectsLedger:
     Object.keys(defectSources).flatMap(key => arr(value[key]))}, evidence);
+  const boundedRequest = retryTruncatedAuditSection(request);
   const configuration = {
     sections: [
-      ["verdict", ["auditCompletionState", "sessionId", "generatedAt", "window", "executiveVerdict", "sourceCoverage", "scorecard", "confirmedStrengths", "limitations"]],
+      ["verdict", ["auditCompletionState", "sessionId", "generatedAt", "window", "executiveVerdict", "sourceCoverage", "scorecard", "confirmedStrengths", "limitations"],
+        "Return a two-sentence executive verdict, at most three strengths and five evidence limitations. Use one coverage row per source. " +
+        "Use scorecard fields overallBrandFit, rssBrandFit, zernioBlogSocialBrandFit, podcastTranscriptBrandFit, titleQuality, spokenNaturalness, " +
+        "editorialAuthority, antiHypeControl and implementationReadiness. Record unsupported scores as null."],
       ...Object.entries(defectSources).map(([key, source]) => [`${source}-defects`, [key],
-        `Return ${key} as an array using the confirmedDefectsLedger row schema, only for sourceType ${source}. ` +
+        `Return at most eight aggregated ${key} rows only for sourceType ${source}. ` +
+        "Include issueId, sourceType, itemTitleOrId, severity, confidence, issueType, exactEvidence, whyItIsOffBrand, violatedRule, " +
+        "rootCauseLevel, exactRemediation, improvedExample and verificationMethod. " +
         "Do not repeat deterministicPreflight defects: the report builder retains every original deterministic row. " +
         "Group repeated observations by root cause. Keep each string under 120 characters except exactEvidence, which may use 240 characters. " +
         "Return an empty array only when no additional confirmed defect exists for this source."]),
@@ -604,14 +610,14 @@ export async function runMonthlyBrandSections({messages, evidence, sessionId}, r
     options: {sessionId, section:"monthly-on-brand", max_tokens:REPORT_MAX_TOKENS, temperature:REPORT_TEMPERATURE,
       timeoutMs:Number(process.env.ON_BRAND_AUDIT_TIMEOUT_MS || 90000)},
   };
-  try { return assemble(await synthesiseAuditSections(request, configuration)); }
+  try { return assemble(await synthesiseAuditSections(boundedRequest, configuration)); }
   catch (firstError) {
     // Repair only malformed unfinished sections. Provider failures retain a
     // partial report and never trigger a duplicate complete paid audit.
     let finalError = firstError;
     if (!firstError.code && firstError instanceof SyntaxError) {
       try {
-        return assemble(await synthesiseAuditSections(request, {
+        return assemble(await synthesiseAuditSections(boundedRequest, {
           ...configuration, previous:firstError.auditPartial || {},
           user:configuration.user + "\nThe unfinished section contained invalid JSON. Return valid compact JSON without repeating accepted sections.",
         }));
