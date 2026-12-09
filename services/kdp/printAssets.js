@@ -118,18 +118,46 @@ async function reflowTextPdf(text, file) {
   await renderPdf(html, file, W, H);
 }
 
-async function coverArt(book) {
-  const url = new URL(String(book.coverArtUrl || ""));
-  if (url.protocol !== "https:" || url.hostname !== "images.jonathan-harris.online") {
+export async function coverArt(book, fetchCover = fetch) {
+  const rawUrl = String(book.coverArtUrl || "");
+  const url = URL.canParse(rawUrl) ? new URL(rawUrl) : null;
+  if (url?.origin !== "https://images.jonathan-harris.online" || url.username || url.password) {
     throw new Error("Missing or untrusted existing book cover artwork.");
   }
-  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(20_000), redirect: "error" });
-  if (!response.ok) throw new Error("Existing book cover artwork could not be retrieved.");
-  const type = String(response.headers.get("content-type") || "").split(";")[0].toLowerCase();
-  if (!["image/jpeg", "image/png", "image/webp"].includes(type)) throw new Error("Unsupported existing cover MIME type.");
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (!bytes.length || bytes.length > COVER_LIMIT) throw new Error("Existing cover image is empty or exceeds 12 MiB.");
-  return { uri: "data:" + type + ";base64," + bytes.toString("base64"), sha256: digest(bytes) };
+  const signal = AbortSignal.timeout(20_000);
+  let response = await fetchCover(url, { signal, redirect: "manual" });
+  if ([301, 302, 303, 307, 308].includes(response.status)) {
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    const destination = location && URL.canParse(location, url) ? new URL(location, url) : null;
+    // The catalogue's publisher-controlled cover host redirects to its ImageKit account.
+    // ImageKit is shared infrastructure, so the origin alone is insufficient.
+    if (destination?.origin !== "https://ik.imagekit.io" || destination.username || destination.password ||
+        !destination.pathname.startsWith("/7lx48g355/") || /%(?:2f|5c|25)/i.test(destination.pathname)) {
+      throw new Error("Existing book cover artwork redirected outside the publisher's ImageKit account.");
+    }
+    response = await fetchCover(destination, { signal, redirect: "error" });
+  }
+  try {
+    if (!response.ok) throw new Error("Existing book cover artwork could not be retrieved.");
+    const type = String(response.headers.get("content-type") || "").split(";")[0].toLowerCase();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(type)) throw new Error("Unsupported existing cover MIME type.");
+    if (!response.body || Number(response.headers.get("content-length")) > COVER_LIMIT) {
+      throw new Error("Existing cover image is empty or exceeds 12 MiB.");
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > COVER_LIMIT) throw new Error("Existing cover image is empty or exceeds 12 MiB.");
+      chunks.push(chunk);
+    }
+    if (!size) throw new Error("Existing cover image is empty or exceeds 12 MiB.");
+    const bytes = Buffer.concat(chunks, size);
+    return { uri: "data:" + type + ";base64," + bytes.toString("base64"), sha256: digest(bytes) };
+  } finally {
+    if (response.body && !response.bodyUsed) await response.body.cancel();
+  }
 }
 
 async function renderCover(book, format, pages, art, file) {
