@@ -64,7 +64,8 @@ export class CommsHubFollowUpWorker {
           const conversation = await this.context.repository.getConversation(job.conversation_id);
           const latest = conversation?.messages?.findLast(message => ["inbound", "outbound"].includes(message.direction));
           // A fresh inbound turn takes precedence over an old scheduled follow-up.
-          if (!conversation || inboundNoReplyRequested(conversation) || latest?.direction === "inbound") {
+          const freshInbound = latest?.direction === "inbound";
+          if (!conversation || inboundNoReplyRequested(conversation) || (freshInbound && this.context.config.autonomousRepliesEnabled)) {
             const inbound = conversation && latest?.direction === "inbound" && !inboundNoReplyRequested(conversation)
               ? await runInboundConversationAutomation({ context: this.context, conversationId: job.conversation_id,
                 triggerMessageId: latest.id, actor: "follow-up-inbound-handoff", scheduleFollowUp: false })
@@ -78,7 +79,7 @@ export class CommsHubFollowUpWorker {
             continue;
           }
           const result = await this.context.aiWorkflowService.analyseConversation(job.conversation_id, {
-            operation: "follow_up",
+            operation: freshInbound ? "analyse" : "follow_up",
             scheduleFollowUp: false,
           });
           let delivery = null;
