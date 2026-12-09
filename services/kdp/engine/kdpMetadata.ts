@@ -303,6 +303,15 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
           if (committedNext && typeof page.reload === 'function') {
             await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 }).catch(() => null)
             if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+            // A DOMContentLoaded reload can precede hydration of the Bookshelf.
+            // Wait for genuinely different rows before abandoning this exact URL.
+            if (!(await scanPage(page)).refs.length) {
+              await page.waitForFunction(`(() => {
+                const scan = (${SCAN_BOOKSHELF_FN})()
+                return scan.refs.length > 0 && scan.refs.map(r => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
+              })()`, undefined, { timeout: 18_000 }).catch(() => null)
+            }
+            if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
             const reloaded = await scanPage(page)
             const afterReload = reloaded.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
             if (reloaded.refs.length > 0 && afterReload !== signature) continue
@@ -342,7 +351,11 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
           // Preserve the bounded preflight failure; never return partial rows.
         }
       }
-      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}`)
+      const finalScan = await scanPage(page).catch(() => null)
+      const finalLocation = page.url() === currentUrl ? 'original' : nextUrl && page.url() === nextUrl.href ? 'next' : 'other'
+      const finalRows = finalScan ? finalScan.bookshelfRows : 'unavailable'
+      const finalRefs = finalScan ? finalScan.refs.length : 'unavailable'
+      throw new KdpClientError(`KDP Bookshelf pagination stalled after page ${pagesScanned}; a complete signed-in inventory could not be verified. Cause: ${String((error as Error)?.name || 'timeout')}; transition=${nextUrl ? 'verified-url' : 'control'}, location=${finalLocation}, beforeRefs=${scan.refs.length}, finalRows=${finalRows}, finalRefs=${finalRefs}`)
     }
   }
   throw new KdpClientError('KDP Bookshelf scan did not complete.')
