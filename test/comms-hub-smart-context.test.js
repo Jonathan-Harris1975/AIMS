@@ -178,3 +178,21 @@ test("a podcast pitch mentioning a question is not a quiz session", () => {
   assert.equal(context.memory.quiz.active, false);
   assert.equal(context.memory.quiz.selectedAnswer, "");
 });
+
+test("published book suitability enquiry via contact form uses verified catalogue", () => {
+  const context = buildSmartConversationContext({ channel: "form", workflow: "contact_intake",
+    messages: [message("m1", "inbound", "Which published book would suit a non-technical HR team learning AI?")] });
+  assert.equal(context.engagementMode, "book_discovery");
+  assert.equal(context.memory.bookStyle, "beginner_accessible");
+  assert.ok(context.memory.interests.includes("work"));
+  assert.ok(context.verifiedBookCandidates.length > 0);
+  assert.ok(context.verifiedBookCandidates.every(book => book.sourceType === "first_party_catalogue"));
+});
+test("a previous book request does not turn a later unrelated enquiry into another recommendation", () => {
+  const context = buildSmartConversationContext({ channel: "email", workflow: "email_inbox", messages: [
+    message("m1", "inbound", "Please recommend a book about AI."),
+    message("m2", "outbound", "Here is a recommendation."),
+    message("m3", "inbound", "How do I contribute to the podcast?"),
+  ] });
+  assert.notEqual(context.engagementMode, "book_discovery");
+});
