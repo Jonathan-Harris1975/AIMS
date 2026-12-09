@@ -12,6 +12,11 @@ const audit = { mode: 'public', ok: true, complete: true, runId: 'audit-1',
   createdAt: '2026-11-16T12:00:00Z', completedAt: '2026-11-16T12:05:00Z' };
 const book = { ebookId: 1, asin: 'B012345678', title: 'A useful guide' };
 
+function completeMetadata(at = date) {
+  return { cacheVersion: 3, syncedAt: at.toISOString(), books: [{ asin: book.asin, titleId: 'A123456789012', format: 'kindle', syncedAt: at.toISOString() }],
+    stats: { complete: true, pagesScanned: 1, discoveredRefs: 1, syncedCount: 1, skippedCount: 0 } };
+}
+
 function setup(overrides = {}) {
   let saved = null;
   const events = [];
@@ -20,7 +25,9 @@ function setup(overrides = {}) {
     claim: async () => ({ claimed: true, lease: { backend: 'r2', token: 'test' } }),
     release: async () => { events.push('released'); },
     getAudit: async () => audit, getBooks: async () => [book],
-    getMetadata: async () => null,
+    getMetadata: async () => completeMetadata(),
+    refreshMetadata: async () => { throw new Error('unexpected refresh'); },
+    saveMetadata: async () => { throw new Error('unexpected persistence'); },
     readState: async () => saved && structuredClone(saved),
     writeState: async (state) => { saved = structuredClone(state); },
     archive: async () => {},
@@ -190,11 +197,12 @@ test('legacy completed identity hold migrates in place and retries saved researc
   let draftCalls = 0;
   const h = setup({
     now: () => time,
+    getMetadata: async () => completeMetadata(time),
     readState: async () => structuredClone(stored),
     writeState: async (state) => { stored = structuredClone(state); },
     discover: async () => assert.fail('legacy evidence may not be searched again'),
     captureEvidence: async () => assert.fail('legacy evidence may not be recaptured'),
-    getMetadata: async () => metadataAvailable ? { books: [{ asin: book.asin }] } : null,
+    getMetadata: async () => metadataAvailable ? completeMetadata(time) : null,
     draft: async (candidate, evidence, metadata) => {
       draftCalls++;
       assert.equal(candidate.asin, book.asin);
@@ -207,9 +215,9 @@ test('legacy completed identity hold migrates in place and retries saved researc
   assert.equal(first.status, 'optimisation_blocked');
   assert.equal(first.researchComplete, true);
   assert.equal(first.metadataRetriesPending, 1);
-  assert.equal(stored.metadataRecovery[book.ebookId].attempts, 1);
+  assert.equal(stored.metadataRecovery[book.ebookId].attempts, 0);
   assert.equal((await runResearchBatch({ tick: () => runResearchTick(h.options) })).ok, false);
-  assert.equal(draftCalls, 1);
+  assert.equal(draftCalls, 0);
   time = new Date('2026-11-18T12:05:00Z');
   metadataAvailable = true;
   const recovered = await runResearchTick(h.options);
@@ -217,7 +225,7 @@ test('legacy completed identity hold migrates in place and retries saved researc
   assert.equal(recovered.metadataRetriesPending, 0);
   assert.equal(recovered.verifiedPublications, 0);
   assert.equal(stored.results[0].update.status, 'unchanged');
-  assert.equal(draftCalls, 2);
+  assert.equal(draftCalls, 1);
 });
 
 test('saved approved recovery proposal survives queue failure and publication is separately verified', async () => {
@@ -308,4 +316,50 @@ test('confirmed Amazon publication survives website trouble and reporting retrie
   const second = await runResearchTick(h.options);
   assert.equal(second.verifiedPublications, 1);
   assert.equal(stored.results[0].update.observedStatus, 'catalogue_updated');
+});
+
+
+test('missing shared snapshot refreshes once, requires durable readback and resumes saved research', async () => {
+  let stored = legacyBlocked();
+  let snapshot = null;
+  let refreshes = 0;
+  const h = setup({
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    getMetadata: async () => snapshot,
+    refreshMetadata: async () => { refreshes++; return completeMetadata(); },
+    saveMetadata: async (value) => { snapshot = value; return 'r2://kdp/metadata/latest.json'; },
+    discover: async () => assert.fail('saved research must not be repeated'),
+    draft: async (_book, _research, metadata) => {
+      assert.equal(metadata, snapshot);
+      return { status: 'approved' };
+    },
+    queueUpdate: async () => ({ status: 'unchanged' }),
+  });
+  const result = await runResearchTick(h.options);
+  assert.equal(refreshes, 1);
+  assert.equal(result.metadataRetriesPending, 0);
+  assert.equal(result.verifiedPublications, 0);
+  assert.equal(stored.sharedMetadataRecovery, undefined);
+});
+
+test('failed snapshot readback defers title without consuming retry budget or repeating refresh', async () => {
+  let stored = legacyBlocked();
+  let refreshes = 0;
+  const h = setup({
+    readState: async () => structuredClone(stored),
+    writeState: async (state) => { stored = structuredClone(state); },
+    getMetadata: async () => null,
+    refreshMetadata: async () => { refreshes++; return completeMetadata(); },
+    saveMetadata: async () => 'r2://kdp/metadata/latest.json',
+    draft: async () => assert.fail('unverified snapshot must not be used'),
+  });
+  const result = await runResearchTick(h.options);
+  assert.equal(result.status, 'optimisation_blocked');
+  assert.equal(stored.metadataRecovery[1].attempts, 0);
+  assert.equal(stored.metadataRecovery[1].reason, 'metadata_snapshot_unavailable');
+  assert.equal(stored.sharedMetadataRecovery.failure.code, 'metadata_snapshot_persistence_unverified');
+  await runResearchTick(h.options);
+  assert.equal(refreshes, 1);
+  assert.equal(stored.metadataRecovery[1].attempts, 0);
 });
