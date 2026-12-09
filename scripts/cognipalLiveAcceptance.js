@@ -74,6 +74,13 @@ async function runScenario(browser, scenario) {
   const context = await browser.newContext();
   const evidence = { id: scenario.id, category: scenario.category, startedAt: new Date().toISOString(), turns: [] };
   try {
+    const sessionId = `ses-acceptance-${scenario.id}-${randomUUID()}`;
+    const visitorId = `vis-acceptance-${randomUUID()}`;
+    await context.addInitScript(({ sessionId, visitorId, origin }) => {
+      if (location.origin !== origin) return;
+      localStorage.setItem("jh:cognipal:session", sessionId);
+      localStorage.setItem("jh:cognipal:visitor", visitorId);
+    }, { sessionId, visitorId, origin });
     const page = await context.newPage();
     await page.goto(origin, { waitUntil: "domcontentloaded", timeout: 30000 });
     const launcher = page.getByRole("button", { name: "Open CogniPal web chat", exact: true });
@@ -82,14 +89,15 @@ async function runScenario(browser, scenario) {
     const reply = dialog.locator(".jh-cognipal__message--out .jh-cognipal__bubble > div:first-child");
     await reply.first().waitFor({ timeout: 10000 });
     evidence.sessionId = await page.evaluate(() => localStorage.getItem("jh:cognipal:session"));
+    if (evidence.sessionId !== sessionId) throw new Error("Controlled session identity not established");
     for (const [index, prompt] of scenario.turns.entries()) {
       const count = await reply.count();
       const input = dialog.getByRole("textbox", { name: "Message", exact: true });
       await input.fill(prompt);
-      const pending = page.waitForResponse(response =>
-        response.url() === origin + "/api/cognipal/message" && response.request().method() === "POST", { timeout: 20000 });
-      await dialog.getByRole("button", { name: "Send message", exact: true }).click();
-      const response = await pending;
+      const [response] = await Promise.all([page.waitForResponse(response =>
+        response.url() === origin + "/api/cognipal/message" && response.request().method() === "POST", { timeout: 20000 }),
+        dialog.getByRole("button", { name: "Send message", exact: true }).click(),
+      ]);
       const receipt = await response.json().catch(() => ({}));
       const record = { index, prompt, httpStatus: response.status(), messageId: receipt.messageId || null };
       evidence.turns.push(record);
