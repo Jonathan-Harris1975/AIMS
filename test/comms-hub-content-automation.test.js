@@ -58,7 +58,7 @@ test("verified Case Study and Podcast forms schedule one quality-routing action 
 
   const caseStudy = await service.scheduleVerifiedSubmission({ intake: intake("case_study") });
   const podcast = await service.scheduleVerifiedSubmission({ intake: intake("podcast_enquiry") });
-  assert.deepEqual(caseStudy.candidateLanes, ["blog", "social", "blotato_video", "zernio_mini_series"]);
+  assert.deepEqual(caseStudy.candidateLanes, ["blog", "social", "podcast", "blotato_video", "zernio_mini_series"]);
   assert.deepEqual(podcast.candidateLanes, ["podcast", "blog", "social", "blotato_video", "zernio_mini_series"]);
   assert.equal(scheduled[0].actionType, "content_automation");
   assert.equal(scheduled[0].maxAttempts, 8);
