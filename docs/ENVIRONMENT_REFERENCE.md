@@ -4,9 +4,9 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **546**
+- Runtime variables referenced in production code: **548**
 - Present in curated templates: **410**
-- Not present in curated templates: **136**
+- Not present in curated templates: **138**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
@@ -205,6 +205,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `CLOUDFLARE_PURGE_ALLOW_PUBLIC` | Yes | services/shared/middleware/suiteAuth.js:81 |
 | `CLOUDFLARE_PURGE_SHARED_SECRET` | Yes | services/shared/middleware/suiteAuth.js:68 |
 | `CLOUDFLARE_PURGE_TIMEOUT_MS` | Yes | services/cloudflare-purge/utils/purgeCloudflareCache.js:4 |
+| `COGNIPAL_ACCEPTANCE_IDS` | No | scripts/cognipalLiveAcceptance.js:123 |
+| `COGNIPAL_LIVE_ACCEPTANCE` | No | scripts/cognipalLiveAcceptance.js:122 |
 | `COMMS_HUB_AI_ENABLED` | Yes | services/comms-hub/routes/index.js:91 |
 | `COMMS_HUB_APPROVALS_ENFORCED` | Yes | services/comms-hub/routes/index.js:124 |
 | `COMMS_HUB_ATTACHMENT_SCANNER_TOKEN` | Yes | services/comms-hub/routes/index.js:129 |
