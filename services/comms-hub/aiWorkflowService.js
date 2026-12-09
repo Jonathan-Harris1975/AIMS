@@ -196,8 +196,15 @@ function firstPartyBookEvidence(smartContext = {}) {
 function conciseBookSummary(value, maximum = 260) {
   const text = String(value || "").replace(/\s+/g, " ").trim();
   if (text.length <= maximum) return text;
-  const clipped = text.slice(0, maximum - 1).replace(/\s+\S*$/, "").trim();
-  return `${clipped}.`;
+  // Keep complete source sentences rather than manufacturing a sentence ending.
+  const sentences = text.match(/[^.!?]+[.!?]+(?=\s|$)/g) || [];
+  let summary = "";
+  for (const sentence of sentences) {
+    const next = [summary, sentence.trim()].filter(Boolean).join(" ");
+    if (next.length > maximum) break;
+    summary = next;
+  }
+  return summary || `${text.slice(0, maximum - 1).replace(/\s+\S*$/, "").trim()}…`;
 }
 
 export function deterministicFormHandoffDraft(decision) {
