@@ -539,9 +539,44 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         && moderation.abuseLabel === "spam";
       if (spamSuppressed) run.metadata.automation = { outcome: "suppressed", reason: "high_confidence_spam", confidence: intent.confidence };
 
+      // A clear specialist contribution referral needs only the configured form
+      // registry. Retain normal review for risky, ambiguous or mixed requests.
+      const preliminaryForm = decideConversationJotform({
+        conversation, intent, summary: {}, smartContext, strategy, conduct, formRequests,
+        security: { promptInjectionDetected: promptInjection.detected }, config: this.context.config,
+      });
+      const latestRequest = conversationalIntelligence.latestText || "";
+      const explicitReferral = /\b(?:where|how)\s+(?:should|can|do)\s+(?:i|we)\s+(?:submit|contribute|send|apply)\b[^?!.]{0,80}\?\s*$/i.test(latestRequest)
+        && (latestRequest.match(/\?/g) || []).length === 1
+        && !/\b(?:and|also)\s+(?:what|why|when|where|how|can|could|is|are|will|would|tell|explain)\b/i.test(latestRequest);
+      const verifiedExplicitReferral = operation !== "follow_up" && !promptInjection.detected
+        && !conversationalIntelligence.deterministicResponseKind && explicitReferral
+        && ["case_study", "podcast_enquiry"].includes(preliminaryForm.formKey)
+        && preliminaryForm.selected && smartContext.memory?.linkPreference !== "no_links"
+        && ((preliminaryForm.formKey === "case_study" && intent.intent === "case_study_contribution")
+          || (preliminaryForm.formKey === "podcast_enquiry" && intent.intent === "podcast_contribution"))
+        && intent.confidence >= 0.9 && intent.reputationalRisk < 0.2
+        && moderation.severity < 0.2 && moderation.abuseLabel === "none"
+        && !strategy.humanReviewRequired && !smartContext.escalation?.required
+        && Boolean(deterministicFormHandoffDraft(preliminaryForm));
+      // For a fresh, single-turn website chat that meets all referral gates,
+      // the configured route is the evidence. Do not allow a model to invent
+      // a missing dependency merely because retrieval has not happened yet.
+      const registrySummary = verifiedExplicitReferral && conversation.channel === "chat"
+        && conversation.messages.length === 1 && transcript.length === 1 && transcript[0].direction === "inbound"
+        ? {
+            summary: "Visitor requests the configured specialist contribution form.",
+            unresolvedActions: [],
+            sourceMessageIds: [transcript[0].id],
+            nextAction: "Provide the approved specialist form.",
+            followUpNeeded: false, followUpReason: "", followUpHours: 0,
+          } : null;
       const summaryCall = spamSuppressed ? {
         parsed: {},
         result: { content: "{}", providerId: "aims-spam-suppression", model: "deterministic-no-reply-v1" },
+      } : registrySummary ? {
+        parsed: registrySummary,
+        result: { content: JSON.stringify(registrySummary), providerId: "aims-form-orchestration", model: "deterministic-registry-summary-v1" },
       } : await requestJson(aiRequest, "commsHubSummary", [
         "Summarise the current conversation state without adding facts.",
         "Return JSON with: summary, unresolvedActions, sourceMessageIds, nextAction, followUpNeeded, followUpReason, followUpHours.",
@@ -591,25 +626,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const catalogueOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
         && !conversationalIntelligence.deterministicResponseKind
         && firstPartyEvidence.length > 0 && Boolean(verifiedBookDiscoveryDraft(smartContext, effectivePolicy));
-      // A clear specialist contribution referral needs only the configured form
-      // registry. Retain normal review for risky, ambiguous or mixed requests.
-      const preliminaryForm = decideConversationJotform({
-        conversation, intent, summary, smartContext, strategy, conduct, formRequests,
-        security: { promptInjectionDetected: promptInjection.detected }, config: this.context.config,
-      });
-      const latestRequest = conversationalIntelligence.latestText || "";
-      const explicitReferral = /\b(?:where|how)\s+(?:should|can|do)\s+(?:i|we)\s+(?:submit|contribute|send|apply)\b[^?!.]{0,80}\?\s*$/i.test(latestRequest)
-        && (latestRequest.match(/\?/g) || []).length === 1
-        && !/\b(?:and|also)\s+(?:what|why|when|where|how|can|could|is|are|will|would|tell|explain)\b/i.test(latestRequest);
-      const formOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
-        && !conversationalIntelligence.deterministicResponseKind && explicitReferral
-        && ["case_study", "podcast_enquiry"].includes(preliminaryForm.formKey)
-        && preliminaryForm.selected && smartContext.memory?.linkPreference !== "no_links"
-        && ["case_study_contribution", "podcast_contribution"].includes(intent.intent)
-        && intent.confidence >= 0.9 && intent.reputationalRisk < 0.2
-        && moderation.severity < 0.2 && moderation.abuseLabel === "none"
-        && !strategy.humanReviewRequired && !smartContext.escalation?.required
-        && summary.unresolvedActions.length === 0 && Boolean(deterministicFormHandoffDraft(preliminaryForm));
+      const formOnlyAssessment = verifiedExplicitReferral && summary.unresolvedActions.length === 0;
       const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind
         || submissionOnlyAssessment || catalogueOnlyAssessment || formOnlyAssessment);
       const aiSearchEvidence = skipKnowledgeSearch
@@ -636,6 +653,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         skippedForSubmissionOnlyAssessment: submissionOnlyAssessment,
         skippedForCatalogueOnlyAssessment: catalogueOnlyAssessment,
         skippedForFormOnlyAssessment: formOnlyAssessment,
+        usedAuthoritativeFormSummary: Boolean(registrySummary),
       };
       const rejectedEvidence = [];
       const evidence = rawEvidence.flatMap((item) => {
