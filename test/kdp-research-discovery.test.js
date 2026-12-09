@@ -111,7 +111,7 @@ test("Amazon blocks disable competitor pricing without starving the metadata res
     R2_BUCKET_META_SYSTEM: "test" };
   let saved = null, searches = 0, reviews = 0;
   const options = {
-    updateTick: async () => ({}), now: () => date, env, getMetadata: async () => null, readState: async () => saved && structuredClone(saved),
+    updateTick: async () => ({}), now: () => date, env, getMetadata: async () => ({ cacheVersion: 3, syncedAt: date.toISOString(), books: [{ asin: 'B012345678', titleId: 'A123456789012', format: 'kindle', syncedAt: date.toISOString() }], stats: { complete: true, pagesScanned: 1, discoveredRefs: 1, syncedCount: 1, skippedCount: 0 } }), readState: async () => saved && structuredClone(saved),
     writeState: async (s) => { saved = structuredClone(s); }, archive: async () => {},
     getAudit: async () => ({ ok: true, complete: true, mode: "public", runId: "1", createdAt: "2026-10-26T12:00:00Z", completedAt: "2026-10-26T12:10:00Z" }),
     getBooks: async () => [{ ebookId: 1, asin: "B012345678" }],
