@@ -352,8 +352,8 @@ test("live F01 explicit case study referral uses configured registry without ext
   const responses = {
     commsHubTriage: { intent: "case_study_contribution", confidence: .99, urgency: .05, commercialValue: .1, reputationalRisk: .01, customerImpact: .05, rationale: "referral" },
     commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: .99, severity: 0, rationale: "safe", recommendedAction: "reply" },
-    commsHubSummary: { summary: "Visitor requests submission route.", unresolvedActions: [], sourceMessageIds: [convo.messages[0].id],
-      nextAction: "Provide case study form", followUpNeeded: false, followUpReason: "", followUpHours: 0 },
+    commsHubSummary: { summary: "Visitor requests submission route.", unresolvedActions: ["A verified submission route is not available in the supplied official-website evidence."], sourceMessageIds: [convo.messages[0].id],
+      nextAction: "Tell the visitor that no submission address or form can be verified", followUpNeeded: false, followUpReason: "", followUpHours: 0 },
   };
   const service = new CommsHubAiWorkflowService({
     context: {
@@ -364,7 +364,10 @@ test("live F01 explicit case study referral uses configured registry without ext
       aiRepository: { async beginAiRun() {}, async persistAnalysisBundle(bundle) { persisted = bundle; }, async failAiRun() {} },
       aiSearch: { async searchApproved() { assert.fail("Explicit specialist form referral must not request unrelated external evidence"); } },
     },
-    aiRequest: async route => ({ content: JSON.stringify(responses[route]), providerId: "test", model: "test", routeKey: route }),
+    aiRequest: async route => {
+      assert.notEqual(route, "commsHubSummary", "A verified single-turn referral must not depend on a model summary");
+      return { content: JSON.stringify(responses[route]), providerId: "test", model: "test", routeKey: route };
+    },
   });
   const result = await service.analyseConversation(convo.id, { scheduleFollowUp: false });
   assert.equal(result.responseIntelligence.formDecision.formKey, "case_study");
@@ -372,4 +375,6 @@ test("live F01 explicit case study referral uses configured registry without ext
   assert.match(persisted.draft.bodyText, /https:\/\/form\.jotform\.com\/262063136008044/);
   assert.doesNotMatch(persisted.draft.bodyText, /260281179574362/);
   assert.equal(persisted.run.metadata.knowledgeSearch.skippedForFormOnlyAssessment, true);
+  assert.equal(persisted.run.metadata.knowledgeSearch.usedAuthoritativeFormSummary, true);
+  assert.equal(persisted.draft.provider, "aims-form-orchestration");
 });
