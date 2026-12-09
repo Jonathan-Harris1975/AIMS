@@ -31,10 +31,11 @@ function listNames(values = []) {
   return values.map((value) => typeof value === "string" ? value : value?.sourceType).filter(Boolean).join(", ") || "None";
 }
 
-export function buildOnBrandAuditMessages({ evidence }) {
+export function buildOnBrandAuditMessages({ evidence, sectioned = false }) {
   const metadata = evidence?.metadata || {};
   const evidenceJson = JSON.stringify(evidence || {}, null, 2);
-  const userPrompt = `Perform a complete on-brand audit of the supplied Jonathan Harris ecosystem evidence.
+  const userPrompt = `${sectioned ? "Review the supplied brand evidence for the requested section only." :
+    "Perform a complete on-brand audit of the supplied Jonathan Harris ecosystem evidence."}
 
 Audit window:
 ${metadata.windowStart || "Not verified from supplied evidence"} to ${metadata.windowEnd || "Not verified from supplied evidence"}
@@ -214,7 +215,7 @@ ${evidenceJson}`;
 
   return [
     { role: "system", content: SYSTEM_PROMPT },
-    { role: "user", content: userPrompt },
+    { role: "user", content: sectioned ? userPrompt.replace(/\nFor each issue:\n[\s\S]*?\nRequired JSON contract:\n[\s\S]*?(?=\nRules:)/, "") : userPrompt },
   ];
 }
 

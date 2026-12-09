@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   AUDIT_COUNCILS, applyCouncilVerification, hasCanonicalCouncilSeats, isExactCouncilPath, verifyCouncilIndependently,
 } from "../audits/utils/auditCouncilGovernance.js";
-import { reconcilePublishingEvidence } from "../audits/utils/brandSocialPublishingEvidence.js";
+import { loadPublishingEvidence, reconcilePublishingEvidence } from "../audits/utils/brandSocialPublishingEvidence.js";
 
 test("all production councils use canonical governed identities and explicit evidence states", () => {
   const { website, content, brandSocial } = AUDIT_COUNCILS.councils;
@@ -106,4 +106,17 @@ test("Friday preparation and weekly series receipts are attributed to the origin
   assert.equal(slots["mini-series-5"].status, "failed");
   assert.equal(slots["mini-series-5"].platforms[0].published, "unverified");
   assert.ok(!slots["zernio-sunday"] && !slots["zernio-blog-social"]);
+});
+
+test("publishing audit admits the live-size operations ledger within a dedicated read limit", async () => {
+  const observedBytes = 35587283;
+  const limits = {};
+  const report = await loadPublishingEvidence({}, async (key, options) => {
+    limits[key] = options.maxBytes;
+    if (key.endsWith("/operation-window-state.json") && observedBytes > options.maxBytes) throw new Error("R2 read limit");
+    return {};
+  });
+  assert.equal(report.sources.operations, "available");
+  assert.equal(limits["state/operation-window-state.json"], 64 * 1024 * 1024);
+  assert.equal(limits["state/mast/scheduler-state.json"], 16 * 1024 * 1024);
 });

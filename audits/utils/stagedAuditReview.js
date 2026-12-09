@@ -58,6 +58,23 @@ export async function reviewAuditEvidence(sources, request) {
   return reviews;
 }
 
+// A completed section stays checkpointed. Reattempt only the truncated response,
+// using the same provider routing and token cap.
+export function retryTruncatedAuditSection(request) {
+  return async (route, options) => {
+    try {
+      return await request(route, options);
+    } catch (error) {
+      if (error?.code !== "AI_TRUNCATED_COMPLETION") throw error;
+      const messages = options.messages.map(message => message.role === "system"
+        ? { ...message, content: message.content + "\nRetry only the requested keys. Use at most 20 words per narrative field, " +
+          "no evidence dumps, and at most three grouped rows per list. Preserve all required seats and cite exact evidence anchors." }
+        : message);
+      return request(route, { ...options, section: `${options.section}-retry-truncated`, messages });
+    }
+  };
+}
+
 // Keep council output sections independently within the economy model budget.
 // Only declared keys can enter the combined report; source evidence is reviewed
 // once and reused, while all paid calls remain sequential with no hidden retry.
@@ -79,7 +96,7 @@ export async function synthesiseAuditSections(request, { sections, system, user,
       messages: [
         {role:'system',content:sectionSystem + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
           '. Other report sections are produced separately. Keep narrative fields below 40 words and prioritisation tables to 8 aggregated rows. ' +
-          'Preserve all required specialist seats. Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
+          'Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
         {role:'user',content:user + (prior.length > 2 && prior.length <= 5000 ? '\nPrior validated section context (reconcile with original source facts; ' +
           'do not contradict without an explicit evidence reason): ' + prior : '')},
       ],
