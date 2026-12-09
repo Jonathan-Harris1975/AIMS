@@ -480,7 +480,11 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         "Return JSON with: intent, confidence, urgency, commercialValue, reputationalRisk, customerImpact, rationale.",
         "Allowed intents: general_enquiry, case_study_contribution, podcast_contribution, support_request, commercial_enquiry, complaint, social_engagement, spam, unknown.",
         "All score fields must be numbers from 0 to 1. Never invent facts.",
-        formProcessing?.digest ? "The verified form type supplies the purpose of the submission. A relevant contribution is not spam merely because it is an example, has no measurable claims, or includes publication restrictions. Retain abuse, scam, and security review for actual evidence of risk." : "",
+        formProcessing?.digest ? [
+          "The verified form type supplies the purpose of the submission.",
+          "A relevant contribution is not spam merely because it is an example, has no measurable claims, or includes publication restrictions.",
+          "Retain abuse, scam, and security review for actual evidence of risk.",
+        ].join(" ") : "",
         smartGuidance,
         conversationalGuidance,
         liveContentGuidance,
