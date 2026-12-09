@@ -45,6 +45,8 @@ export function compactWebsiteAuditPolicy() {
   return {
     schemaVersion: p.schemaVersion,
     minimumTargetScore: p.minimumTargetScore,
+    councilRegistry: p.councilRegistry,
+    publicJourneyAssurance: p.publicJourneyAssurance,
     delegatedAuditFamilies: p.delegatedAuditFamilies,
     websiteAuditIncludedRoutes: p.websiteAuditIncludedRoutes,
     forms: p.forms,

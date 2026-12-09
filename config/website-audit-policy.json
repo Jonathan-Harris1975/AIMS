@@ -2,6 +2,13 @@
   "schemaVersion": "website-audit-policy/v2",
   "website": "https://jonathan-harris.online",
   "minimumTargetScore": 8.5,
+  "councilRegistry": "config/audit-councils.json",
+  "publicJourneyAssurance": {
+    "includeAffiliateDisclosureAndDestination": true,
+    "checkRenderedJourneyFromEntryToConfirmation": true,
+    "includeJotformAndElfsightFallbacks": true,
+    "separateObservedBehaviourFromBusinessOutcomes": true
+  },
   "delegatedAuditFamilies": [
     {
       "name": "Blog",

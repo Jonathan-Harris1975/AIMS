@@ -185,7 +185,7 @@ test("OpenRouter mandatory-reasoning errors retry with explicit low effort", asy
 test("AIMS newsletter delivery uses the D1 audience and persists an exactly-once hand-off", async () => {
   const audience = await source("services/newsletter/audience/d1Audience.js");
   const delivery = await source("services/newsletter/delivery/aimsDelivery.js");
-  const ops = await source("services/ops/index.js");
+  const ops = await source("services/ops/operationWindows.js");
   assert.match(audience, /getAudienceReadiness/);
   assert.match(audience, /newsletter_suppressions/);
   assert.match(delivery, /OneComMailClient/);

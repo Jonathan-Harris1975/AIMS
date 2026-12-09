@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
 import { info, warn } from "../../../logger.js";
 import { LANE_CONFIG, QUIZ_CONFIG, EBOOK_CONFIG, BLOG_RSS_CONFIG, PODCAST_PROMO_CONFIG, MINI_SERIES_CONFIG, ZERNIO_POST_MAX_CHARACTERS, ZERNIO_PROFILE_NAME_GENERAL,
-   ZERNIO_PROFILE_NAME_EBOOKS, ZERNIO_DEFAULT_DRY_RUN, ZERNIO_CROSSPOST_DEDUPE_HOURS, DEFAULT_TIMEZONE, ZERNIO_QUEUE_GUARD_LOOKBACK_PAGES, getZernioRequiredPlatforms,
+   ZERNIO_EBOOK_POST_DAYS, ZERNIO_PROFILE_NAME_EBOOKS, ZERNIO_DEFAULT_DRY_RUN, ZERNIO_CROSSPOST_DEDUPE_HOURS, DEFAULT_TIMEZONE, ZERNIO_QUEUE_GUARD_LOOKBACK_PAGES, getZernioRequiredPlatforms,
       getZernioAccountId, normaliseZernioAccountId, shouldValidateZernioTargetAccounts } from "./config.js";
 import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPromoPrompt, buildMiniSeriesResearchPrompt, buildMiniSeriesThemePrompt, buildMiniSeriesPostPrompt,
    buildAccountVariant } from "./prompts.js";
@@ -576,11 +576,7 @@ async function reviewPhase5GateOrThrow({ gate, post, featuredBook, dayKey, label
   throw err;
 }
 
-const EBOOK_POST_DAYS = [
-  { key: "tuesday", offset: 1, publishTimeKey: "tuesdayPublishTime" },
-  { key: "thursday", offset: 3, publishTimeKey: "thursdayPublishTime" },
-  { key: "saturday", offset: 5, publishTimeKey: "saturdayPublishTime" },
-];
+
 
 
 function isJsonModelError(error) {
@@ -2900,6 +2896,7 @@ infrastructure grounded in this part's evidence.",
           artworkStatus: item.artworkStatus,
           artworkWarning: item.artworkWarning || null,
           zernioResponse: scheduling.zernioResponse,
+          targeting: scheduling.targeting || null,
           scheduleVerification: scheduling.scheduleVerification || null,
           scheduleAttempt: round,
         });
@@ -3309,7 +3306,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const posts = {};
 
-  for (const dayConfig of EBOOK_POST_DAYS) {
+  for (const dayConfig of ZERNIO_EBOOK_POST_DAYS) {
     const dayKey = dayConfig.key;
     const publishDate = addDays(weekStartDate, dayConfig.offset);
     let scheduledDateTime = resolveEbookScheduledDateTime(options, dayKey, publishDate);

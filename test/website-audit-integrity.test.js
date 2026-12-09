@@ -55,7 +55,8 @@ test("source IDs prevent misleading actions from bypassing filters and group rep
       { findingId: "C-2", title: "Verify another navigation symptom", sourceFindingIds: ["MUX-002"], classification: "manual_review" },
       { findingId: "C-3", title: "Fix target sizing", sourceFindingIds: ["MUX-003"], classification: "code_fix",
         confidence: "Confirmed", affectedPaths: ["assets/css/site.css"], evidence: ["Observed target sizing"],
-        exactRemediation: "Set the observed undersized control to its required size" },
+        fixClass: "css_fix", exactRemediation: "Set the observed undersized control to its required size",
+        acceptanceCriterion: "The primary control reaches 44 CSS px", verificationMethod: "Rerun the rendered control-size test" },
     ],
   }, stages);
   assert.deepEqual(result.topActions.map(row => row.actionId), ["A-2"]);

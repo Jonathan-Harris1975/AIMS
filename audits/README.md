@@ -10,7 +10,7 @@
 
 ## Purpose
 
-Owns the unified website audit pipeline (Digital Growth -> SEO/AEO/GEO -> rendered Mobile UX -> 24-seat council -> PDF/HTML/JSON -> cleanup -> RAMS), while also retaining standalone source-audit routes, the local on-brand audit and monthly Zernio social-performance reporting.
+Owns the unified website audit pipeline (Digital Growth -> SEO/AEO/GEO -> rendered Mobile UX -> 27-seat council -> PDF/HTML/JSON -> cleanup -> RAMS), while also retaining standalone source-audit routes, the local on-brand audit and monthly Zernio social-performance reporting.
 
 ## Routes
 
@@ -140,7 +140,7 @@ The council combines the latest on-brand and Zernio social-performance reports i
 Set `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL=true` to run it automatically after the monthly social-performance report. Leave false to run it as a separate monthly service.
 ### Unified Website Audit Council and RAMS handoff
 
-The former standalone SEO/AEO/GEO and Mobile UX councils are retired. Their evidence now feeds the single 24-seat website council inside `websiteAuditCouncil.js`. The source audit callbacks only resume the AIMS parent pipeline; they do not launch separate councils.
+The former standalone SEO/AEO/GEO and Mobile UX councils are retired. Their evidence now feeds the single 27-seat website council inside `websiteAuditCouncil.js`. The source audit callbacks only resume the AIMS parent pipeline; they do not launch separate councils.
 
 The retained website report set is exactly PDF, HTML and JSON. AIMS dispatches RAMS pipeline `website` with the exact final JSON R2 key, waits for RAMS acceptance, and only then verifies and deletes the temporary evidence prefix.
 
@@ -149,7 +149,7 @@ The final report also carries the compact website policy and a `targetAssessment
 
 ### Unified Content Editorial Audit and RAMS handoff
 
-`POST /audits/content-master/run` consolidates the latest AIMS-owned on-brand, Zernio/social-performance, newsletter, podcast-episode, podcast-transcript and brand-social evidence into one 36-seat editorial council. The board covers overall content quality, Zernio social, Blotato shorts, ebook conversion, dynamic/static hashtags, weekly blog, blog social, podcast transcript engagement, podcast keywords and AI Edge newsletter quality.
+`POST /audits/content-master/run` consolidates the latest AIMS-owned on-brand, Zernio/social-performance, newsletter, podcast-episode, podcast-transcript and brand-social evidence into one 42-seat editorial council. The board covers overall content quality, Zernio social, Blotato shorts, ebook conversion, dynamic/static hashtags, weekly blog, blog social, podcast transcript engagement, podcast keywords and AI Edge newsletter quality.
 
 The permanent output contract is exactly `content-audit.pdf`, `content-audit.html` and `content-audit.json` under `audits/content-master/YYYY-MM/<session>/`, plus the standard `audits/content-master/latest.json` pointer. The JSON uses remediation contract `rams-content/v1` and a five-total-attempt targeted-repair policy. RAMS dispatch uses `CONTENT_AUDIT_TRIGGER_RAMS=true` and hands the exact final JSON key to RAMS `POST /rebuild/content/run` with retry and idempotency protection.
 
@@ -221,3 +221,21 @@ The sitemap requirement is checked independently against the production R2 blog 
 Non-passing entries are added to `council.masterIssueLedger` as `manual_review` with no inferred source paths and forwarded to RAMS in the normal exact-key handoff. The monthly audit may be **complete as an audit execution** while `issue170Coverage.acceptanceComplete` is false. Site-wide 10/10 and target attainment are blocked until all requirements are evidenced, and the existing trusted admission, deployment, accessibility, manual review, and field performance protections still apply.
 
 The acceptance register and probes are implemented in `audits/utils/websiteIssue170Coverage.js`, tested in `test/website-issue-170-coverage.test.js` and included in the Website council report renderer.
+
+
+### Production council governance
+
+`config/audit-councils.json` is the versioned register for the 27 website, 42 content editorial and 13 brand/social seats. The repository QA council has a separate charter in
+`.council/council.md`. The register defines each seat's remit, evidence, applicability, authority, remediation permissions and escalation. In scoped reports, `unverified`
+means evidence is missing or inadequate. `not_applicable` requires positive scope evidence for a conditional seat.
+
+Website and content synthesis use the existing free evidence route and economy final route. Exact seat identities, substantive unique notes and evidence references are
+validated before acceptance. One additional bounded review on the existing free evidence route independently challenges each proposed synthesis. An unsupported or
+unavailable verdict holds the handoff. Only repairs supported by original findings, exact paths, an allowed fix class, deterministic acceptance and independent approval
+are eligible for RAMS. Other findings require human review or remain guidance. The existing RAMS status reconciliation checks the exact run, merge and regression
+and production evidence before the audit is marked complete.
+
+The brand/social report uses the shared brand principles and 13 roles. Its publishing audit reads retained private MAST and AIMS receipts and reconciles the target
+day in Europe/London. Friday advance work and weekly-series parts retain their original publication dates. The report lists creation or render, exact-platform scheduling
+and matched independent publication evidence. HTTP 202, duplicate flags and exhausted retention cannot substantiate publishing. The audit labels current-config
+projections and incomplete historical coverage. Brand/social findings remain guidance or manual review.
