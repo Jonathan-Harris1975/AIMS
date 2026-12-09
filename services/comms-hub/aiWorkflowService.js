@@ -598,7 +598,9 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         security: { promptInjectionDetected: promptInjection.detected }, config: this.context.config,
       });
       const latestRequest = conversationalIntelligence.latestText || "";
-      const explicitReferral = /\b(?:where|how)\b[^?]{0,100}\b(?:submit|contribute|send|apply)\b/i.test(latestRequest);
+      const explicitReferral = /\b(?:where|how)\s+(?:should|can|do)\s+(?:i|we)\s+(?:submit|contribute|send|apply)\b[^?!.]{0,80}\?\s*$/i.test(latestRequest)
+        && (latestRequest.match(/\?/g) || []).length === 1
+        && !/\b(?:and|also)\s+(?:what|why|when|where|how|can|could|is|are|will|would|tell|explain)\b/i.test(latestRequest);
       const formOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
         && !conversationalIntelligence.deterministicResponseKind && explicitReferral
         && ["case_study", "podcast_enquiry"].includes(preliminaryForm.formKey)
