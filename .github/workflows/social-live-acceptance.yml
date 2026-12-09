@@ -33,6 +33,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Virtual social channel acceptance
         run: node --test test/comms-hub-social-all-channels.test.js
+      # Readiness is configuration evidence only; no provider delivery is asserted.
       - name: Deployed social readiness (read only)
         run: |
           node --input-type=module <<'JS'
