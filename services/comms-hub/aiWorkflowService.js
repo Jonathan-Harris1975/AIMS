@@ -23,7 +23,7 @@ import { buildConversationStrategy, conversationStrategyPromptGuidance } from ".
 import { buildSmartResponseIntelligence, smartResponsePromptGuidance } from "./smartResponseIntelligenceService.js";
 import { classifyBrandGrounding, officialWebsiteEvidence, brandGroundingPromptGuidance, normaliseCogniPalBrandIdentity, unverifiedBrandFallback } from "./brandGroundingService.js";
 import { buildConversationalIntelligence, conversationalIntelligencePromptGuidance, deterministicConversationalDraft } from "./conversationalIntelligenceService.js";
-import { formPromptGuidance } from "./formOrchestrationService.js";
+import { decideConversationJotform, formPromptGuidance } from "./formOrchestrationService.js";
 import { formProcessingForAi, formProcessingPromptGuidance, isSubmissionOnlyPodcastAssessment } from "./formProcessingService.js";
 import { primaryHoldReason } from "./domain/autonomyOutcome.js";
 import {
@@ -218,10 +218,28 @@ export function deterministicFormHandoffDraft(decision) {
 }
 
 function verifiedBookDiscoveryDraft(smartContext = {}, policy = {}) {
-  if (smartContext.engagementMode !== "book_discovery") return null;
-  const candidates = (smartContext.verifiedBookCandidates || []).slice(0, 2);
+  if (!["book_discovery", "book_reference"].includes(smartContext.engagementMode)) return null;
+  const candidates = (smartContext.verifiedBookCandidates || []).slice(0, smartContext.bookCatalogue?.singleRequested ? 1 : 2);
   if (!candidates.length) return null;
   const includeLinks = smartContext.memory?.linkPreference !== "no_links";
+  if (smartContext.engagementMode === "book_reference") {
+    const book = candidates[0];
+    const description = [book.audience, book.summary].filter(Boolean).join(" ");
+    if (!description) return null;
+    const beginner = /\b(?:beginners?|non-technical|non technical|plain English)\b/i.test(description);
+    const bodyText = beginner
+      ? `Yes, ${book.title} is suitable for non-technical readers and beginners. ${conciseBookSummary(book.summary || book.audience, 260)}`
+      : `The catalogue describes ${book.title} as follows: ${conciseBookSummary(description, 260)} I cannot confirm beginner suitability beyond that description.`;
+    return Object.freeze({ bodyText, evidenceSourceReferences: Object.freeze([book.bookUrl]) });
+  }
+  if (smartContext.bookCatalogue?.singleRequested) {
+    const book = candidates[0];
+    const summary = conciseBookSummary(book.summary || book.audience, 260);
+    return Object.freeze({
+      bodyText: `I'd recommend ${book.title}.${summary ? " " + summary : ""}${includeLinks ? "\n" + book.bookUrl : ""}`,
+      evidenceSourceReferences: Object.freeze([book.bookUrl]),
+    });
+  }
   const interests = smartContext.memory?.interests || [];
   const broad = Boolean(smartContext.bookCatalogue?.broadDiscovery);
   const intro = broad
@@ -573,8 +591,27 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const catalogueOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
         && !conversationalIntelligence.deterministicResponseKind
         && firstPartyEvidence.length > 0 && Boolean(verifiedBookDiscoveryDraft(smartContext, effectivePolicy));
+      // A clear specialist contribution referral needs only the configured form
+      // registry. Retain normal review for risky, ambiguous or mixed requests.
+      const preliminaryForm = decideConversationJotform({
+        conversation, intent, summary, smartContext, strategy, conduct, formRequests,
+        security: { promptInjectionDetected: promptInjection.detected }, config: this.context.config,
+      });
+      const latestRequest = conversationalIntelligence.latestText || "";
+      const explicitReferral = /\b(?:where|how)\s+(?:should|can|do)\s+(?:i|we)\s+(?:submit|contribute|send|apply)\b[^?!.]{0,80}\?\s*$/i.test(latestRequest)
+        && (latestRequest.match(/\?/g) || []).length === 1
+        && !/\b(?:and|also)\s+(?:what|why|when|where|how|can|could|is|are|will|would|tell|explain)\b/i.test(latestRequest);
+      const formOnlyAssessment = operation !== "follow_up" && !promptInjection.detected
+        && !conversationalIntelligence.deterministicResponseKind && explicitReferral
+        && ["case_study", "podcast_enquiry"].includes(preliminaryForm.formKey)
+        && preliminaryForm.selected && smartContext.memory?.linkPreference !== "no_links"
+        && ["case_study_contribution", "podcast_contribution"].includes(intent.intent)
+        && intent.confidence >= 0.9 && intent.reputationalRisk < 0.2
+        && moderation.severity < 0.2 && moderation.abuseLabel === "none"
+        && !strategy.humanReviewRequired && !smartContext.escalation?.required
+        && summary.unresolvedActions.length === 0 && Boolean(deterministicFormHandoffDraft(preliminaryForm));
       const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind
-        || submissionOnlyAssessment || catalogueOnlyAssessment);
+        || submissionOnlyAssessment || catalogueOnlyAssessment || formOnlyAssessment);
       const aiSearchEvidence = skipKnowledgeSearch
         ? []
         : await this.context.aiSearch.searchApproved(searchQuery, {
@@ -598,6 +635,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         skippedForDeterministicResponse: Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind),
         skippedForSubmissionOnlyAssessment: submissionOnlyAssessment,
         skippedForCatalogueOnlyAssessment: catalogueOnlyAssessment,
+        skippedForFormOnlyAssessment: formOnlyAssessment,
       };
       const rejectedEvidence = [];
       const evidence = rawEvidence.flatMap((item) => {

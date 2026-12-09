@@ -345,3 +345,31 @@ test("verified claim-free podcast contribution can be assessed without unrelated
     { label: "Does Your Submission Include Measurable Claims or Results?", value: "Yes" },
   ] } }), false);
 });
+
+test("live F01 explicit case study referral uses configured registry without external search", async () => {
+  const convo = conversation("I have an AI case study to contribute. Where should I submit it?", { id: "cnv-live-f01", metadata_json: "{}" });
+  let persisted;
+  const responses = {
+    commsHubTriage: { intent: "case_study_contribution", confidence: .99, urgency: .05, commercialValue: .1, reputationalRisk: .01, customerImpact: .05, rationale: "referral" },
+    commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: .99, severity: 0, rationale: "safe", recommendedAction: "reply" },
+    commsHubSummary: { summary: "Visitor requests submission route.", unresolvedActions: [], sourceMessageIds: [convo.messages[0].id],
+      nextAction: "Provide case study form", followUpNeeded: false, followUpReason: "", followUpHours: 0 },
+  };
+  const service = new CommsHubAiWorkflowService({
+    context: {
+      config: { ...config(), aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: .2,
+        aiApprovalPriorityScore: 60, smartContextEnabled: true, smartMaximumBookCandidates: 3, smartLiveContentEnabled: false, smartStrategyEnabled: true,
+        smartConductEnabled: true, badLanguageBlockEnabled: true },
+      repository: { async getConversation() { return convo; } },
+      aiRepository: { async beginAiRun() {}, async persistAnalysisBundle(bundle) { persisted = bundle; }, async failAiRun() {} },
+      aiSearch: { async searchApproved() { assert.fail("Explicit specialist form referral must not request unrelated external evidence"); } },
+    },
+    aiRequest: async route => ({ content: JSON.stringify(responses[route]), providerId: "test", model: "test", routeKey: route }),
+  });
+  const result = await service.analyseConversation(convo.id, { scheduleFollowUp: false });
+  assert.equal(result.responseIntelligence.formDecision.formKey, "case_study");
+  assert.equal(result.responseIntelligence.humanReviewRequired, false);
+  assert.match(persisted.draft.bodyText, /https:\/\/form\.jotform\.com\/262063136008044/);
+  assert.doesNotMatch(persisted.draft.bodyText, /260281179574362/);
+  assert.equal(persisted.run.metadata.knowledgeSearch.skippedForFormOnlyAssessment, true);
+});

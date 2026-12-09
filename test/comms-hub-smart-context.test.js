@@ -207,3 +207,53 @@ test("learning AI at work does not imply an education-sector enquiry", () => {
   assert.ok(!context.memory.interests.includes("education"));
   assert.equal(context.verifiedBookCandidates[0]?.title, "AI Literacy for the Modern Workplace");
 });
+
+test("live M01 resolves the earlier primary recommendation and respects no links", async () => {
+  const convo = {
+    id: "cnv_live_m01", channel: "chat", provider: "coginpal", workflow: "website_chat", status: "open", subject: "Website chat",
+    messages: [
+      message("m1", "inbound", "I'm a non-technical HR manager. Which book should I read?"),
+      message("m2", "outbound", "These are the strongest matches:\n1. AI Literacy for the Modern Workplace\n2. AI Agents for Everyday Work"),
+      message("m3", "inbound", "Is that book suitable for beginners? No links."),
+    ],
+  };
+  const initial = buildSmartConversationContext({ ...convo, messages: convo.messages.slice(0, 1) });
+  assert.equal(initial.bookCatalogue.singleRequested, true);
+  assert.equal(initial.verifiedBookCandidates[0].title, "AI Literacy for the Modern Workplace");
+  const context = buildSmartConversationContext(convo);
+  assert.equal(context.engagementMode, "book_reference");
+  assert.equal(context.memory.linkPreference, "no_links");
+  assert.equal(context.verifiedBookCandidates.length, 1);
+  assert.equal(context.verifiedBookCandidates[0].title, "AI Literacy for the Modern Workplace");
+  let persisted;
+  const responses = {
+    commsHubTriage: { intent: "general_enquiry", confidence: .99, urgency: .05, commercialValue: .05, reputationalRisk: .01, customerImpact: .05, rationale: "suitability" },
+    commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: .99, severity: 0, rationale: "safe", recommendedAction: "reply" },
+    commsHubSummary: { summary: "Visitor asks about beginner suitability.", unresolvedActions: [], sourceMessageIds: ["m3"], nextAction: "Answer", followUpNeeded: false },
+  };
+  const service = new CommsHubAiWorkflowService({
+    context: {
+      config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: .2, aiApprovalPriorityScore: 60, smartContextEnabled: true,
+        smartMaximumBookCandidates: 3, smartLiveContentEnabled: false },
+      repository: { async getConversation() { return convo; } },
+      aiRepository: { async beginAiRun() {}, async persistAnalysisBundle(bundle) { persisted = bundle; }, async failAiRun() {} },
+      aiSearch: { async searchApproved() { assert.fail("Verified previous book should not require external search"); } },
+    },
+    aiRequest: async route => ({ content: JSON.stringify(responses[route]), providerId: "test", model: "test", routeKey: route }),
+  });
+  await service.analyseConversation(convo.id, { scheduleFollowUp: false });
+  assert.match(persisted.draft.bodyText, /AI Literacy for the Modern Workplace/);
+  assert.match(persisted.draft.bodyText, /Yes,.*(?:beginners|non-technical)/i);
+  assert.doesNotMatch(persisted.draft.bodyText, /https?:\/\/|AI Agents for Everyday Work/);
+  assert.equal(persisted.run.metadata.knowledgeSearch.skippedForCatalogueOnlyAssessment, true);
+  assert.equal(persisted.run.metadata.knowledgeSearch.aiSearchEvidenceCount, 0);
+});
+
+test("book reference resolution does not select a title from an ambiguous earlier list", () => {
+  const context = buildSmartConversationContext({ channel: "chat", workflow: "website_chat", messages: [
+    message("m1", "inbound", "What books are available on AI?"),
+    message("m2", "outbound", "1. AI Literacy for the Modern Workplace\n2. AI Agents for Everyday Work"),
+    message("m3", "inbound", "Is that book suitable for beginners? No links."),
+  ] });
+  assert.notEqual(context.engagementMode, "book_reference");
+});
