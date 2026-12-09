@@ -174,7 +174,8 @@ export async function runResearchTick({
   writeState = (state) => putPrivateJson("kdp", KEY, state),
   archive = (week, state) => putPrivateJson("kdp", `research/weekly/${week}.json`, state),
   getAudit = latestAudit, getBooks = listKdpEbooks, discover = discoverBookResearch, captureEvidence = captureCompetitorEvidence,
-  getMetadata = readKdpMetadataSnapshot, refreshMetadata = syncAllBookMetadata, saveMetadata = persistKdpMetadata, draft = draftOptimisation, queueUpdate = queueOptimisation, updateTick = runOptimisationUpdates,
+  getMetadata = readKdpMetadataSnapshot, refreshMetadata = syncAllBookMetadata, saveMetadata = persistKdpMetadata,
+  draft = draftOptimisation, queueUpdate = queueOptimisation, updateTick = runOptimisationUpdates,
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
   const started = now();
