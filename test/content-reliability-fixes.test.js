@@ -95,11 +95,12 @@ test("Blotato finished duration and visual QA are applied before publishing", as
 
 test("operation windows generate the newsletter independently before gating delivery", async () => {
   const ops = await readFile(new URL("../services/ops/index.js", import.meta.url), "utf8");
-  assert.match(ops, /newsletter-generate.*\/newsletter\/generate/);
-  assert.match(ops, /newsletter-readiness.*newsletter-generate/);
-  assert.match(ops, /newsletter-send.*newsletter-readiness/);
+  const windows = await readFile(new URL("../services/ops/operationWindows.js", import.meta.url), "utf8");
+  assert.match(windows, /newsletter-generate.*\/newsletter\/generate/);
+  assert.match(windows, /newsletter-readiness.*newsletter-generate/);
+  assert.match(windows, /newsletter-send.*newsletter-readiness/);
   assert.match(ops, /booleanEnv\("AIMS_OPERATION_NEWSLETTER_ENABLED", true\)/);
-  assert.doesNotMatch(ops, /newsletter-generate.*"rss-rewrite"/);
+  assert.doesNotMatch(windows, /newsletter-generate.*"rss-rewrite"/);
   assert.match(ops, /operation-dependency-not-ready/);
 });
 
@@ -305,6 +306,7 @@ test("social providers are production schedule-only and the weekday window owns 
   const ops = await readFile(new URL("../services/ops/index.js", import.meta.url), "utf8");
   const env = await readFile(new URL("../config/production.defaults.env", import.meta.url), "utf8");
 
+  const windows = await readFile(new URL("../services/ops/operationWindows.js", import.meta.url), "utf8");
   assert.match(blotatoRoutes, /return configured && !production;/);
   assert.match(env, /^BLOTATO_ALLOW_IMMEDIATE_PUBLISH=false$/m);
   assert.match(env, /^BLOTATO_SCHEDULE_RECOVERY_ENABLED=true$/m);
@@ -314,11 +316,11 @@ test("social providers are production schedule-only and the weekday window owns 
     '["zernio-monday", "/zernio/daily/monday"',
     '["blog-social", "/blog/social/daily/build"',
     '["blotato-pm", "/blotato/shorts/news-insight/schedule"',
-  ]) assert.ok(ops.includes(contract), `missing social operation task: ${contract}`);
-  assert.equal(ops.includes('["zernio-blog-social", "/zernio/blog-rss/daily"'), true);
+  ]) assert.ok(windows.includes(contract), `missing social operation task: ${contract}`);
+  assert.equal(windows.includes('["zernio-blog-social", "/zernio/blog-rss/daily"'), true);
   assert.match(ops, /const DEFERRED_OPERATION_TASKS = new Set\(\[/);
-  assert.ok(ops.includes('"blotato-saturday-am"'));
-  assert.ok(ops.includes('"blotato-sunday-pm"'));
+  assert.ok(windows.includes('"blotato-saturday-am"'));
+  assert.ok(windows.includes('"blotato-sunday-pm"'));
 });
 
 test("mini-series creation retries weak plans and duplicate parts, then fails closed before partial scheduling", async () => {

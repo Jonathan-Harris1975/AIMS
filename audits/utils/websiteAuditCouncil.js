@@ -1,3 +1,5 @@
+import { AUDIT_COUNCILS, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
+  hasCanonicalCouncilSeats, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
 import { applyWebsiteMeasurementLimits, compactWebsiteMeasurement } from "./websiteAuditMeasuredEvidence.js";
 import { reviewAuditEvidence, synthesiseAuditSections, retainAuditSourceFindings } from "./stagedAuditReview.js";
 import fs from "node:fs";
@@ -7,34 +9,10 @@ import { compactWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
 import { digitalGrowthObservedFacts } from "./digitalGrowthAnalysis.js";
 import { authoritativeScore, reconcileWebsiteScores, reconcileWebsiteRecommendations, finaliseWebsiteEvidence, reviewWebsiteRows, websiteScopedScorecard } from "./websiteAuditIntegrity.js";
 
-export const WEBSITE_AUDIT_COUNCIL_MEMBERS = Object.freeze([
-  { seat: 1, role: "Council Chair / Systems Integrator", remit: "Reconcile all three audits, resolve dependencies and produce one implementation order." },
-  { seat: 2, role: "Digital Growth Strategist", remit: "Traffic growth, discoverability, cross-channel growth and practical prioritisation." },
-  { seat: 3, role: "Personal Brand Monetisation Strategist", remit: "Public website audience-to-product journey quality and CTA continuity; no KDP outcomes or sales metrics." },
-  { seat: 4, role: "Technical SEO Lead", remit: "Crawlability, indexability, canonicals, redirects, rendering and technical search integrity." },
-  { seat: 5, role: "On-Page SEO & Search Intent Lead", remit: "Search intent, titles, metadata, headings, semantic completeness and SERP fit." },
-  { seat: 6, role: "Information Architecture & Internal Linking Lead", remit: "Navigation, crawl depth, topical graph, orphaning and link-equity flow." },
-  { seat: 7, role: "Answer Engine Optimisation Lead", remit: "Answer-first structure, direct-answer extraction, FAQs and passage clarity." },
-  { seat: 8, role: "Generative Engine / LLM Retrieval Lead", remit: "Citation readiness, retrieval usefulness, grounding and generative-search visibility." },
-  { seat: 9, role: "Entity, Knowledge Graph & Schema Lead", remit: "Entity clarity, relationships, structured data and machine-readable authority." },
-  { seat: 10, role: "Content Strategy & Topical Authority Lead", remit: "Content clusters, coverage gaps, programme quality and authority building." },
-  { seat: 11, role: "Editorial Quality & Evidence Lead", remit: "Clarity, substantiation, attribution, trust and editorial usefulness." },
-  { seat: 12, role: "Podcast Growth Strategist", remit: "Podcast visibility, episode discovery, transcript leverage and click-through paths." },
-  { seat: 13, role: "Newsletter Growth & Email Capture Strategist", remit: "Opt-in visibility, value proposition, form friction and subscriber conversion." },
-  { seat: 14, role: "Ebook & Digital Product Conversion Strategist", remit: "Public ebook discovery and link/CTA continuity only; no KDP publication, format, pricing, orders or sales." },
-  { seat: 15, role: "Conversion Rate Optimisation Lead", remit: "CTA hierarchy, funnel friction, persuasion architecture and conversion continuity." },
-  { seat: 16, role: "Analytics & Measurement Lead", remit: "Measurement gaps, event design, baselines, KPI definitions and decision quality." },
-  { seat: 17, role: "Experimentation & Causal Testing Lead", remit: "Test design, prioritised experiments, causality and guardrails against false attribution." },
-  { seat: 18, role: "Mobile UX & Human-Computer Interaction Lead", remit: "Rendered mobile usability, navigation, reflow, touch ergonomics and journey continuity." },
-  { seat: 19, role: "Accessibility Lead", remit: "Accessible interaction, semantics, focus, labels, contrast and inclusive usability." },
-  { seat: 20, role: "Web Performance & Core Web Vitals Lead", remit: "Performance risk, rendering cost, asset efficiency and user-perceived speed." },
-  { seat: 21, role: "Frontend Engineering & Design Systems Lead", remit: "Template/component root causes, maintainable fixes and design-system consistency." },
-  { seat: 22, role: "Browser Automation & QA Lead", remit: "Evidence quality, reproducibility, regression testing and rendered verification." },
-  { seat: 23, role: "Platform, Cloudflare & Deployment Lead", remit: "Hosting, R2, deployment constraints, reliability and operational safety." },
-  { seat: 24, role: "Independent Red-Team Auditor", remit: "Challenge unsupported assumptions, inflated scores, weak evidence and groupthink." },
-]);
+export const WEBSITE_AUDIT_COUNCIL_MEMBERS = AUDIT_COUNCILS.councils.website.members;
 
-const SYSTEM_PROMPT = `You chair a 24-seat expert council consolidating three completed or explicitly blocked website audits into ONE final implementation report for jonathan-harris.online.
+const SYSTEM_PROMPT = `You chair a ${WEBSITE_AUDIT_COUNCIL_MEMBERS.length}-seat expert council consolidating three completed or explicitly blocked website audits \
+into ONE final implementation report for jonathan-harris.online.
 
 Council seats are supplied in the input and must all be represented. The source audits are:
 1. Digital Growth & Monetisation.
@@ -97,7 +75,7 @@ and exactly-one loader/widget rules.
 Permissions-Policy, third-party script inventory, iframe permissions and form/privacy surfaces. If this evidence is absent, keep the security/platform score unscored rather \
 than inferring safety from a successful page load.
 - Do not repeat the three reports. Synthesize them.
-- Use British English and direct language.
+- ${AUDIT_COUNCILS.brandPrinciples.join("\n- ")}
 - Return JSON only. No markdown fences. No private chain-of-thought.
 
 Council process that must be reflected in councilRecord, without revealing hidden reasoning:
@@ -167,7 +145,8 @@ partial_fix|internal_link_fix|viewport_fix|",
     "verificationMethod":"...",
     "sourceFindingIds":["source-audit-finding-id"]
   }],
-  "councilRecord":{"seats":[{"seat":1,"role":"...","reviewNote":"..."}],"majorVotes":[{"decision":"...","outcome":"..."}],"dissent":[],"rejectedAssumptions":[],"unresolvedVerificationItems":[]},
+  "councilRecord":{"seats":[{"seat":1,"role":"...","reviewNote":"...","evidenceStatus":"verified|unverified|not_applicable","evidenceRefs":[]}],
+    "majorVotes":[{"decision":"...","outcome":"..."}],"dissent":[],"rejectedAssumptions":[],"unresolvedVerificationItems":[]},
   "definitionOfDone":[]
 }`;
 
@@ -648,7 +627,7 @@ function buildTargetAssessment(scorecard) {
   };
 }
 
-function normaliseCouncil(data, stageReports) {
+function normaliseCouncil(data, stageReports, evidenceKeys = []) {
   const source = obj(data);
   const input = compactWebsiteAuditInputs(stageReports);
   const mobile = input.mobileUx;
@@ -703,13 +682,10 @@ sound security-header posture.", status: "Not Scored - Security Evidence Not Sup
   }
 
   const record = obj(source.councilRecord);
-  const returnedSeats = arr(record.seats);
-  const seats = WEBSITE_AUDIT_COUNCIL_MEMBERS.map((member) => {
-    const found = returnedSeats.find((item) => Number(item?.seat) === member.seat || text(item?.role) === member.role) || {};
-    return { seat: member.seat, role: member.role, reviewNote: text(found.reviewNote) || "Seat represented in the council synthesis; no separate note was returned." };
-  });
+  const seats = councilSeatRecord("website", record.seats, evidenceKeys);
 
   const normalised = {
+    registryVersion: AUDIT_COUNCILS.schemaVersion,
     synthesisState: text(source.synthesisState) || "Incomplete",
     executiveSummary: text(source.executiveSummary) || "The council response was structurally incomplete and cannot be treated as a final synthesis.",
     scorecard,
@@ -764,18 +740,9 @@ function councilHasRequiredSubstance(councilValue) {
     && decisionRows > 0;
 }
 
-function hasFullCouncilRecord(record) {
-  const seats = arr(record?.seats);
-  if (seats.length !== WEBSITE_AUDIT_COUNCIL_MEMBERS.length) return false;
-  const bySeat = new Map(seats.map((seat) => [Number(seat?.seat), seat]));
-  const uniqueNotes = new Set(seats.map((seat) => text(seat?.reviewNote).toLowerCase()));
-  if (uniqueNotes.size !== seats.length) return false;
-  return WEBSITE_AUDIT_COUNCIL_MEMBERS.every((member) => {
-    const seat = bySeat.get(member.seat);
-    const note = text(seat?.reviewNote);
-    return text(seat?.role) === member.role && note.length >= 20
-      && !/no separate note|no individual AI judgement|seat represented/i.test(note);
-  }) && arr(record?.majorVotes).some((vote) => text(vote?.decision) && text(vote?.outcome));
+function hasFullCouncilRecord(record, evidenceKeys) {
+  return hasCanonicalCouncilSeats("website", record?.seats, evidenceKeys) &&
+    arr(record?.majorVotes).some(vote => text(vote?.decision) && text(vote?.outcome));
 }
 
 function retryTruncatedCouncilSection(request) {
@@ -861,6 +828,7 @@ function deterministicFallback(stageReports, errorMessage) {
   }));
   const completed = health.ok;
   const fallback = {
+    registryVersion: AUDIT_COUNCILS.schemaVersion,
     synthesisState: "Incomplete",
     synthesisMode: "deterministic-fallback",
     executiveSummary: completed
@@ -921,7 +889,7 @@ synthesis directly from the retained source ledgers without inventing evidence. 
     gapMatrix: arr(compact.seoAeoGeo.bestPracticeGapMatrix).slice(0, 60),
     masterIssueLedger: issueLedger,
     councilRecord: {
-      seats: WEBSITE_AUDIT_COUNCIL_MEMBERS.map((member) => ({ ...member, reviewNote: "Seat represented by deterministic source-ledger synthesis; no individual AI judgement was invented." })),
+      seats: councilSeatRecord("website"),
       majorVotes: [],
       dissent: [],
       rejectedAssumptions: ["A structurally valid JSON object is not automatically a substantive council synthesis."],
@@ -935,7 +903,9 @@ synthesis directly from the retained source ledgers without inventing evidence. 
   reconcileWebsiteScores(fallback.scorecard, compact);
   applyWebsiteMeasurementLimits(fallback.scorecard, compact.digitalGrowth.measuredEvidence);
   fallback.targetAssessment = buildTargetAssessment(fallback.scorecard);
-  return enforceCouncilInvariants(reconcileWebsiteRecommendations(fallback), stageReports);
+  return applyCouncilVerification(enforceCouncilInvariants(reconcileWebsiteRecommendations(fallback), stageReports), {
+    status: "unverified", reason: "Independent verification requires a completed council synthesis.", approvedFindingIds: [],
+  });
 }
 
 function retainWebsiteFindings(report, sources) {
@@ -956,15 +926,15 @@ export async function runWebsiteAuditCouncil(stageReports, {
     const configured = arr(diagnostics.configuredProviders).filter((provider) => provider.configured);
     if (!configured.length) throw new Error("No configured auditFinalReport provider");
     const payload = compactWebsiteAuditInputs(stageReports);
-    const reviews = await reviewAuditEvidence(payload, resilientRequest);
+    const { councilMembers, websiteAuditPolicy, ...stageEvidence } = payload;
+    const evidenceKeys = Object.keys(stageEvidence).filter(key => stageEvidence[key].status === "completed");
+    const reviews = await reviewAuditEvidence(stageEvidence, resilientRequest);
     const combined = await synthesiseAuditSections(retryTruncatedCouncilSection(resilientRequest), {
       sections: [
         ["scorecard", ["scorecard"], "Use the direct source score table; do not recalculate known scores. Mark other lenses unscored without defensible evidence. One short reason per lens."],
         ["verdict", ["synthesisState", "executiveSummary", "councilVerdict"]],
-        ["council-record", ["councilRecord"],
-          "Return all 24 canonical numbered seats with the exact role label and a distinct evidence-grounded review note of at most 20 words. " +
-          "Include substantive vote decisions and outcomes. Exact numbered roles: " +
-          JSON.stringify(WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({ seat, role })))],
+        ["council-record", ["councilRecord"], councilSeatPrompt("website", evidenceKeys) +
+          "\nInclude substantive vote decisions and outcomes."],
         ["remediation", ["masterIssueLedger"],
           "Return at most 8 prioritised root-cause rows with short evidence anchors. Keep exact observed IDs and exact paths. " +
           "Do not copy the full raw finding list: the application retains uncovered source findings separately."],
@@ -985,22 +955,36 @@ export async function runWebsiteAuditCouncil(stageReports, {
       },
       system: websiteCouncilSectionPrompt,
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
+        `Website audit policy: ${JSON.stringify(websiteAuditPolicy)}\n` +
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
         `Authoritative unmodified SEO source scores: ${JSON.stringify(payload.seoAeoGeo.scores)}\n` +
         `Authoritative rendered mobile score and release verdict: ${JSON.stringify({ score: payload.mobileUx.mobileQualityScore, scale: 100,
           blocked: payload.mobileUx.hardGateBlocked, verdict: payload.mobileUx.releaseVerdict })}\n` +
         `Consolidate this verified audit evidence bundle into the required council JSON.\n${JSON.stringify(reviews)}`,
     });
-    if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord)) {
+    if (text(combined.synthesisState).toLowerCase() !== "complete" || !hasFullCouncilRecord(combined.councilRecord, evidenceKeys)) {
       return retainWebsiteFindings(deterministicFallback(stageReports,
-        "The AI council did not return a complete synthesis with 24 substantive seat records and a vote."), stageReports);
+        `The AI council did not return a complete synthesis with ${councilMembers.length} canonical seat records and a vote.`), stageReports);
     }
     combined.unifiedFindings = arr(combined.masterIssueLedger).map(row => ({...row}));
     if (!councilHasRequiredSubstance(combined)) {
       return retainWebsiteFindings(deterministicFallback(stageReports,
         "The AI council returned structurally valid JSON without the required verdict, scored evidence and remediation substance."), stageReports);
     }
-    return retainWebsiteFindings({ ...normaliseCouncil(combined, stageReports), synthesisMode: "ai-council" }, stageReports);
+    const report = retainWebsiteFindings({ ...normaliseCouncil(combined, stageReports, evidenceKeys), synthesisMode: "ai-council" }, stageReports);
+    const originalObservations = {
+      digitalGrowth: { scores: payload.digitalGrowth.scorecard, pages: payload.digitalGrowth.observedPageFacts.slice(0, 4),
+        measuredEvidence: payload.digitalGrowth.measuredEvidence },
+      searchScores: payload.seoAeoGeo.scores,
+      renderedMobile: { score: payload.mobileUx.mobileQualityScore, verdict: payload.mobileUx.releaseVerdict },
+      stageStatus: Object.fromEntries(Object.entries(stageEvidence).map(([key, stage]) => [key, {
+        status: stage.status, sourceSha: stage.sourceRevisionSha, liveSha: stage.liveReleaseSha, parity: stage.liveSourceParity,
+        accessibilityEvidence: Boolean(stage.accessibilityEvidence), visualDesignEvidence: Boolean(stage.visualDesignEvidence),
+        securityEvidence: Boolean(stage.securityEvidence), performanceEvidence: Boolean(stage.performanceEvidence),
+      }])),
+    };
+    const verification = await verifyCouncilIndependently("website", report, councilOriginalFindings(stageReports), originalObservations, resilientRequest);
+    return applyCouncilVerification(report, verification);
   } catch (err) {
     return retainWebsiteFindings(deterministicFallback(stageReports,
       [err?.auditSection && `Council section: ${err.auditSection}.`, err?.message || String(err)].filter(Boolean).join(" ")), stageReports);
@@ -1092,7 +1076,7 @@ export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new
   const measurement = arr(council.measurementPlan).map((item) => [esc(item.objective || ""), esc(item.metric || ""), esc(item.eventOrSource || ""), esc(item.baseline || ""),
      esc(item.successCriterion || "")]);
   const gaps = arr(council.gapMatrix).map((item) => [esc(item.area || ""), esc(item.currentState || ""), esc(item.targetState || ""), esc(item.priority || ""), esc(item.owner || "")]);
-  const seats = arr(council.councilRecord?.seats).map((item) => [esc(item.seat || ""), esc(item.role || ""), esc(item.reviewNote || "")]);
+  const seats = arr(council.councilRecord?.seats).map((item) => [esc(item.seat || ""), esc(item.role || ""), esc(item.evidenceStatus || ""), esc(item.reviewNote || "")]);
   const incomplete = text(council.synthesisState).toLowerCase() !== "complete";
   const reportLabel = incomplete ? "Controlled Website Audit Failure" : "Unified Website Audit";
   const reportTitle = incomplete ? "Incomplete Audit Evidence + Recovery Report" : "Digital Growth + Website SEO/AEO/GEO + Mobile UX";
@@ -1102,7 +1086,7 @@ export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new
     ["Mobile UX", text(stageReports.mobileUx?.status || stageReports.mobileUx?.summary?.status || "unknown")],
   ];
 
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(reportLabel)}</title><style>
+  return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(reportLabel)}</title><style>
     @page{size:A4;margin:16mm 12mm 18mm}*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#172033;margin:0;font-size:9.5pt;line-height:1.45}h1{font-\
 size:27pt;line-height:1.05;margin:0 0 8mm}h2{font-size:17pt;margin:9mm 0 4mm;border-bottom:2px solid #172033;padding-bottom:2mm}h3{font-size:12pt;margin:6mm 0 2mm}p{margin:0 0 \
 3mm}.cover{min-height:245mm;display:flex;flex-direction:column;justify-content:center;page-break-after:always}.kicker{font-size:10pt;text-transform:uppercase;letter-spacing:.\
@@ -1178,7 +1162,8 @@ than regenerated by the council.</p>${seoCoverage.length ? `<table class="covera
 th><th>Coverage state</th><th>Verdict / score</th></tr></thead><tbody>${seoCoverage.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>` :
    "<p class='muted'>Full URL ledger was not available from the SEO stage.</p>"}</section>
   <section class="pagebreak"><h2>14. Council Record</h2><p>The council uses independent specialist review, contradiction analysis, root-cause clustering, prioritisation and \
-final deliberation. Notes below are decision summaries, not private reasoning.</p>${table(["Seat","Role","Review note"], seats)}<h3>Major decisions</h3>${listHtml(
+final deliberation.</p>${table(["Seat","Role","Evidence status","Review note"], seats)}\
+<p>Independent verification: ${esc(council.councilVerification?.status || "unverified")}</p><h3>Major decisions</h3>${listHtml(
   council.councilRecord?.majorVotes, (i)=>typeof i==="string"?i:`${i.decision || "Decision"}: ${i.outcome || ""}`)}<h3>Dissent</h3>${listHtml(council.councilRecord?.dissent, (
     i)=>typeof i==="string"?i:i.note||i.dissent||i.position)}<h3>Rejected assumptions</h3>${listHtml(
       council.councilRecord?.rejectedAssumptions)}<h3>Unresolved verification items</h3>${listHtml(council.councilRecord?.unresolvedVerificationItems)}</section>

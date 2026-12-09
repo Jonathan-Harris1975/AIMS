@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
 
-const opsSource = fs.readFileSync(new URL("../services/ops/index.js", import.meta.url), "utf8");
+const opsSource = fs.readFileSync(new URL("../services/ops/operationWindows.js", import.meta.url), "utf8");
 
 function occurrences(text, needle) {
   return text.split(needle).length - 1;

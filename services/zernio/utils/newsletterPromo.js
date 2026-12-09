@@ -177,6 +177,7 @@ export async function buildAndScheduleNewsletterPromo(options = {}) {
       scheduled: scheduling.scheduled,
       confirmed: !scheduling.dryRun && Boolean(scheduling.scheduled || scheduling.duplicatePrevented),
       dryRun: scheduling.dryRun,
+      scheduledDateTime, targeting: scheduling.targeting || null,
       duplicatePrevented: Boolean(scheduling.duplicatePrevented),
       zernioResponse: scheduling.zernioResponse, warnings: scheduling.warnings || [] };
   } catch (error) {

@@ -1,3 +1,5 @@
+import { WEBSITE_FIX_CLASSES, councilOriginalFindings, isExactCouncilPath } from "./auditCouncilGovernance.js";
+
 // Website-only evidence rules. Source facts are authoritative; the Council owns
 // judgement, not arithmetic, KDP publication outcomes or provider configuration.
 const scopePattern = new RegExp(
@@ -119,18 +121,6 @@ export function reconcileWebsiteRecommendations(report) {
 
 // Reference original source rows, not a model's rewritten summary. This
 // protects the handover even when separate synthesis sections paraphrase IDs.
-function originalFindings(stages) {
-  const byId = new Map();
-  const visit = value => {
-    if (!value || typeof value !== "object") return;
-    const id = value.findingId || value.issueId;
-    if (typeof id === "string" && !byId.has(id)) byId.set(id, value);
-    for (const child of Object.values(value)) visit(child);
-  };
-  for (const stage of Object.values(stages || {})) visit(stage);
-  return byId;
-}
-
 function explicitPaths(row) {
   return [row?.affectedFilePath, row?.filePath, row?.sourceFile, row?.file, ...array(row?.affectedPaths)]
     .filter(value => typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("://"));
@@ -142,7 +132,7 @@ function manual(row, reason) {
 }
 
 export function finaliseWebsiteEvidence(report, stages) {
-  const sources = originalFindings(stages);
+  const sources = councilOriginalFindings(stages);
   const excludedIds = new Set();
   const reviewIds = new Map();
   for (const [id, original] of sources) {
@@ -167,8 +157,9 @@ export function finaliseWebsiteEvidence(report, stages) {
     const paths = new Set(observed.flatMap(explicitPaths));
     const affected = array(checked.affectedPaths);
     if (ids.some(id => excludedIds.has(id) || !sources.has(id)) || !observed.length ||
-        checked.confidence !== "Confirmed" || !affected.length || affected.some(path => !paths.has(path)) ||
-        !array(checked.evidence).length || !text(checked.exactRemediation).trim() ||
+        checked.confidence !== "Confirmed" || !affected.length || affected.some(path => !isExactCouncilPath(path) || !paths.has(path)) ||
+        !WEBSITE_FIX_CLASSES.includes(checked.fixClass) || !array(checked.evidence).length ||
+        !text(checked.verificationMethod).trim() || !text(checked.acceptanceCriterion).trim() || !text(checked.exactRemediation).trim() ||
         /^(?:verify|review|inspect|investigate|check|test|rerun)\b/i.test(text(checked.exactRemediation).trim())) {
       return manual(checked, "Executable change lacks an exact source-backed path, confirmed diagnosis or deterministic repair.");
     }

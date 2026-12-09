@@ -232,6 +232,12 @@ export const PODCAST_PROMO_CONFIG = {
   hashtags: ["#TuringsTorch", "#ArtificialIntelligence", "#AIPodcast"],
 };
 
+export const ZERNIO_EBOOK_POST_DAYS = Object.freeze([
+  { key: "tuesday", offset: 1, publishTimeKey: "tuesdayPublishTime" },
+  { key: "thursday", offset: 3, publishTimeKey: "thursdayPublishTime" },
+  { key: "saturday", offset: 5, publishTimeKey: "saturdayPublishTime" },
+]);
+
 export const EBOOK_CONFIG = {
   key: "ebooks-weekly",
   weekdays: ["tuesday", "thursday", "saturday"],

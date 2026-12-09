@@ -46,11 +46,11 @@ test("pipeline child audits suppress standalone latest pointers and legacy counc
   assert.doesNotMatch(mobile, /maybeRunMobileUxCouncil|mobileUxCouncil/);
 });
 
-test("final website council has 24 specialist seats and rendered Mobile UX remains hard-gated", () => {
+test("final website council has 27 specialist seats and rendered Mobile UX remains hard-gated", () => {
   const council = read("audits/utils/websiteAuditCouncil.js");
-  const seatMatches = council.match(/\{ seat: \d+, role:/g) || [];
-  assert.equal(seatMatches.length, 24);
-  assert.match(council, /Independent Red-Team Auditor/);
+  const members = JSON.parse(read("config/audit-councils.json")).councils.website.members;
+  assert.equal(members.length, 27);
+  assert.equal(members[23].role, "Independent Red-Team Auditor");
   assert.match(council, /Not Scored - Evidence Gate Not Met/);
   assert.match(council, /renderWebsiteAuditPdf/);
   assert.match(council, /playwright-core/);

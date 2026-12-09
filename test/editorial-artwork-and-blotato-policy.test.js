@@ -75,7 +75,7 @@ test("daily Blotato guarantees two independent slots with a bounded render recov
     "BLOTATO_FAILED_RENDER_REPLACEMENTS=1",
   ]) assert.ok(env.split("\n").includes(setting), `Missing Blotato recovery policy: ${setting}`);
 
-  const ops = source("services/ops/index.js");
+  const ops = source("services/ops/operationWindows.js");
   for (const weekday of ["monday","tuesday","wednesday","thursday","friday"]) {
     const start = ops.indexOf(`"${weekday}-am": [`);
     const finish = ops.indexOf("\n  ],", start);

@@ -1,3 +1,4 @@
+import { OPERATION_WINDOWS } from "./operationWindows.js";
 import { readOpenRouterSpendReport, refreshOpenRouterSpendReports } from "./openrouterSpendWorker.js";
 import { managementKey } from "./openrouterSpend.js";
 import crypto from "node:crypto";
@@ -205,8 +206,6 @@ function sendStage(stage) {
   };
 }
 
-
-
 const operationJobs = new Map();
 
 function operationDelayMs(windowName) {
@@ -253,81 +252,6 @@ function publicJob(job) {
     failures: job.failures,
   };
 }
-
-const OPERATION_WINDOWS = Object.freeze({
-  "monday-am": [
-    ["rss-rewrite", "/rss/rewrite", { batchSize: 5 }],
-    ["blotato-am", "/blotato/autoshorts/schedule", {}],
-    ["zernio-monday", "/zernio/daily/monday", {}],
-    ["blog-social", "/blog/social/daily/build", {}, null, false, "rss-rewrite"],
-    ["zernio-blog-social", "/zernio/blog-rss/daily", {}, null, false, "blog-social"],
-    ["blotato-pm", "/blotato/shorts/news-insight/schedule", {}],
-    ["newsletter-generate", "/newsletter/generate", { profileId: "ai-edge" }, "newsletter"],
-    ["newsletter-readiness", "/newsletter/readiness", { profileId: "ai-edge" }, "newsletter", false, "newsletter-generate"],
-    ["newsletter-send", "/newsletter/send", { profileId: "ai-edge" }, "newsletter", false, "newsletter-readiness"],
-    ["weekly-blog", "/blog/weekly/build", {}, null, false, "rss-rewrite"],
-    ["zernio-ebooks", "/zernio/ebooks/weekly", { dryRun: false, profileName: "Default", accountId: "ALL", usePodcastFeaturedBook: true }, null, true],
-    ["zernio-quiz", "/zernio/quiz/weekly", {}],
-  ],
-  "tuesday-am": [
-    ["rss-rewrite", "/rss/rewrite", { batchSize: 5 }],
-    ["blotato-am", "/blotato/autoshorts/schedule", {}],
-    ["zernio-tuesday", "/zernio/daily/tuesday", {}],
-    ["blog-social", "/blog/social/daily/build", {}, null, false, "rss-rewrite"],
-    ["zernio-blog-social", "/zernio/blog-rss/daily", {}, null, false, "blog-social"],
-    ["blotato-pm", "/blotato/shorts/model-verdict/schedule", {}],
-    ["newsletter-generate", "/newsletter/generate", { profileId: "ai-edge" }, "newsletter"],
-    ["newsletter-readiness", "/newsletter/readiness", { profileId: "ai-edge" }, "newsletter", false, "newsletter-generate"],
-    ["newsletter-send", "/newsletter/send", { profileId: "ai-edge" }, "newsletter", false, "newsletter-readiness"],
-  ],
-  "wednesday-am": [
-    ["rss-rewrite", "/rss/rewrite", { batchSize: 5 }],
-    ["blotato-am", "/blotato/autoshorts/schedule", {}],
-    ["zernio-wednesday", "/zernio/daily/wednesday", {}],
-    ["blog-social", "/blog/social/daily/build", {}, null, false, "rss-rewrite"],
-    ["zernio-blog-social", "/zernio/blog-rss/daily", {}, null, false, "blog-social"],
-    ["blotato-pm", "/blotato/shorts/ai-at-work/schedule", {}],
-    ["newsletter-generate", "/newsletter/generate", { profileId: "ai-edge" }, "newsletter"],
-    ["newsletter-readiness", "/newsletter/readiness", { profileId: "ai-edge" }, "newsletter", false, "newsletter-generate"],
-    ["newsletter-send", "/newsletter/send", { profileId: "ai-edge" }, "newsletter", false, "newsletter-readiness"],
-  ],
-  "thursday-am": [
-    ["rss-rewrite", "/rss/rewrite", { batchSize: 5 }],
-    ["blotato-am", "/blotato/autoshorts/schedule", {}],
-    ["zernio-thursday", "/zernio/daily/thursday", {}],
-    ["blog-social", "/blog/social/daily/build", {}, null, false, "rss-rewrite"],
-    ["zernio-blog-social", "/zernio/blog-rss/daily", {}, null, false, "blog-social"],
-    ["blotato-pm", "/blotato/shorts/reality-check/schedule", {}],
-    ["newsletter-generate", "/newsletter/generate", { profileId: "ai-edge" }, "newsletter"],
-    ["newsletter-readiness", "/newsletter/readiness", { profileId: "ai-edge" }, "newsletter", false, "newsletter-generate"],
-    ["newsletter-send", "/newsletter/send", { profileId: "ai-edge" }, "newsletter", false, "newsletter-readiness"],
-  ],
-  "friday-am": [
-    ["rss-rewrite", "/rss/rewrite", { batchSize: 5 }],
-    ["blotato-am", "/blotato/autoshorts/schedule", {}],
-    ["zernio-friday", "/zernio/daily/friday", {}],
-    // Start all four paid weekend video lanes before newsletter and artwork QA work;
-    // independent deferred tasks are reconciled at the end of the window.
-    ["blotato-saturday-am", "/blotato/weekend/saturday/am/schedule", {}],
-    ["blotato-saturday-pm", "/blotato/weekend/saturday/pm/schedule", {}],
-    ["blotato-sunday-am", "/blotato/weekend/sunday/am/schedule", {}],
-    ["blotato-sunday-pm", "/blotato/weekend/sunday/pm/schedule", {}],
-    ["zernio-saturday", "/zernio/daily/saturday", {}],
-    ["zernio-sunday", "/zernio/daily/sunday", {}],
-    ["blog-social", "/blog/social/daily/build", {}, null, false, "rss-rewrite"],
-    ["zernio-blog-social", "/zernio/blog-rss/daily", {}, null, false, "blog-social"],
-    ["blotato-pm", "/blotato/shorts/ai-playbook/schedule", {}],
-    ["newsletter-generate", "/newsletter/generate", { profileId: "ai-edge" }, "newsletter"],
-    ["newsletter-readiness", "/newsletter/readiness", { profileId: "ai-edge" }, "newsletter", false, "newsletter-generate"],
-    ["newsletter-send", "/newsletter/send", { profileId: "ai-edge" }, "newsletter", false, "newsletter-readiness"],
-    ["newsletter-weekend-prepare", "/newsletter/weekend/prepare", {}, "newsletter"],
-
-  ],
-  "friday-pm": [
-    ["podcast-readiness", "/podcast/readiness", {}],
-    ["podcast", "/podcast/run", {}, null, false, "podcast-readiness"],
-  ],
-});
 
 function assertContentOperationWindows() {
   for (const [windowName, tasks] of Object.entries(OPERATION_WINDOWS)) {

@@ -50,7 +50,8 @@ function validReport() {
     laneFindings: Object.fromEntries(['zernioSocial','blotatoShorts','ebookPosts','hashtagStrategy','weeklyBlog','blogSocial','podcastTranscript','podcastKeywords','newsletter'].map(k => [k, []])),
     crossChannelFindings:[],retryAndQuarantinePolicy:{maxTotalAttempts:5,rules:[]},modelRoutingRecommendations:[],ramsUpdateContract:{},
     masterIssueLedger: [], topActions: [], definitionOfDone: ['Verify the next published output'],
-    councilRecord: { seats: CONTENT_MASTER_COUNCIL_MEMBERS.map(s => ({...s, reviewNote:'Missing metrics remain unscored'})) } };
+    councilRecord: { seats: CONTENT_MASTER_COUNCIL_MEMBERS.map(({seat,role}) =>
+      ({seat,role,evidenceStatus:'unverified',evidenceRefs:[],reviewNote:`Reference ${seat} lacks the specialist observations needed to score.`})) } };
 }
 
 test('empty JSON is incomplete and missing scores remain null', async () => {
@@ -62,10 +63,12 @@ test('empty JSON is incomplete and missing scores remain null', async () => {
 
 test('invented file paths cannot become executable code fixes', async () => {
   const report = validReport();
-  report.masterIssueLedger.push({ findingId:'C-1', title:'Fix', owner:'RAMS', confidence:'Confirmed', classification:'code_fix',
+  report.masterIssueLedger.push({ findingId:'C-1', title:'Fix', owner:'RAMS', confidence:'Confirmed', classification:'code_fix', fixClass:'validator_fix', evidence:['Original source observation'],
     affectedPaths:['invented.js'], sourceFindingIds:['S-1'], exactRemediation:'Edit', acceptanceCriterion:'Pass', verificationMethod:'node --test' });
-  const council = await runContentMasterCouncil({onBrand:{status:'complete',report:{findingId:'S-1',affectedPaths:['real.js']}}}, async route =>
-    route === 'auditEvidenceReview' ? {content:JSON.stringify({summary:'Evidence',findings:[],limitations:[]})} : JSON.stringify(report));
+  const council = await runContentMasterCouncil({onBrand:{status:'complete',report:{findingId:'S-1',affectedPaths:['real.js']}}}, async (route, options) =>
+    options.section === 'audit-council-red-team-content'
+      ? {content:JSON.stringify({verdict:'pass',reason:'The documented limitations accurately cover the source evidence.',approvedFindingIds:[]})}
+      : route === 'auditEvidenceReview'  ? {content:JSON.stringify({summary:'Evidence',findings:[],limitations:[]})} : JSON.stringify(report));
   assert.equal(council.synthesisState, 'Complete');
   assert.equal(council.masterIssueLedger[0].classification, 'manual_review');
   assert.deepEqual(council.masterIssueLedger[0].affectedPaths, []);

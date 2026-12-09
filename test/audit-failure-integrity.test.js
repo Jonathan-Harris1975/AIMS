@@ -414,6 +414,7 @@ function websiteCouncilAi({ errorCode, failures = 0, tweak = () => {} } = {}) {
     councilRecord: {
       seats: WEBSITE_AUDIT_COUNCIL_MEMBERS.map(({ seat, role }) => ({
         seat, role, reviewNote: `Evidence ${seat}: confirmed audit finding with a concrete verification method.`,
+        evidenceStatus: "verified", evidenceRefs: ["seoAeoGeo"],
       })),
       majorVotes: [{ decision: "Prioritise fix SEO-1", outcome: "Adopted" }],
     },
@@ -427,6 +428,9 @@ function websiteCouncilAi({ errorCode, failures = 0, tweak = () => {} } = {}) {
     loadAi: async () => ({
       getProviderDiagnosticsForRoute: () => ({ configuredProviders: [{ configured: true }] }),
       resilientRequest: async (route, options) => {
+        if (options.section === "audit-council-red-team-website") {
+          return { content: JSON.stringify({ verdict: "pass", reason: "Original observations support the bounded website verdict.", approvedFindingIds: [] }) };
+        }
         if (route === "auditEvidenceReview") {
           return { content: JSON.stringify({ summary: "Source evidence", findings: [], limitations: [] }) };
         }
@@ -445,7 +449,7 @@ test("website Council retries only the truncated record once and renders all val
   const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
   assert.equal(council.synthesisState, "Complete");
   assert.equal(council.synthesisMode, "ai-council");
-  assert.equal(council.councilRecord.seats.length, 24);
+  assert.equal(council.councilRecord.seats.length, 27);
   assert.equal(calls.filter(({ section }) => section.endsWith("-verdict")).length, 1);
   assert.equal(calls.filter(({ section }) => section.includes("-council-record")).length, 2);
   const retry = calls.find(({ section }) => section.endsWith("-retry-truncated"));
@@ -463,7 +467,7 @@ test("website Council retains diagnostic evidence but never passes exhausted tru
     assert.equal(council.synthesisState, "Incomplete");
     assert.equal(council.synthesisMode, "deterministic-fallback");
     assert.equal(calls.filter(({ section }) => section.includes("-council-record")).length, attempts);
-    assert.equal(council.councilRecord.seats.length, 24);
+    assert.equal(council.councilRecord.seats.length, 27);
     assert.equal(council.councilRecord.majorVotes.length, 0);
     assert.ok(council.councilRecord.unresolvedVerificationItems.some(item => item.includes("fallback used")));
   }
@@ -489,7 +493,7 @@ test("website Council gives each paid section only its own output shape and keep
   const { calls, loadAi } = websiteCouncilAi();
   const council = await runWebsiteAuditCouncil(completedStages, { loadAi });
   assert.equal(council.synthesisMode, "ai-council");
-  assert.equal(council.councilRecord.seats.length, 24);
+  assert.equal(council.councilRecord.seats.length, 27);
   assert.ok(council.councilRecord.majorVotes.length);
   assert.equal(calls.length, 8);
   for (const call of calls) {

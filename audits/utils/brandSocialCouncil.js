@@ -1,3 +1,5 @@
+import { AUDIT_COUNCILS } from "./auditCouncilGovernance.js";
+import { loadPublishingEvidence } from "./brandSocialPublishingEvidence.js";
 import crypto from "node:crypto";
 import { buildAuditPrefix } from "./auditPaths.js";
 import {
@@ -73,19 +75,49 @@ function percentage(value) {
   return `${toNumber(value).toFixed(2)}%`;
 }
 
-function councilMembers() {
-  return [
-    { role: "Brand Editor", remit: "Tone, hype control, duplicate phrasing and Jonathan Harris voice." },
-    { role: "Social Performance Analyst", remit: "Zernio metrics, platform winners, weak posts and lane-level performance." },
-    { role: "Hook Analyst", remit: "Opening lines, scroll-stopping clarity and weak hooks." },
-    { role: "Thumbnail & Visual Packaging Expert", remit: "Shorts/Reels thumbnail and first-frame evidence, visual promise, recognisable packaging and clutter." },
-    { role: "Repurposing Lead", remit: "Podcast, blog and RSS material that deserves carousels, shorts, quizzes or ebook posts." },
-    { role: "Comments & Replies Auditor", remit: "Audience questions, objections, repeated comments and save/share clues." },
-    { role: "Cross-Platform Coherence Lead", remit: "Consistent framing across Facebook, Instagram, YouTube, TikTok, RSS and podcast output." },
-    { role: "Podcast & Transcript Lead", remit: "Spoken-copy, transcript usefulness and AEO-ready episode material." },
-    { role: "Commercial Lead", remit: "Ebook clicks, newsletter CTA, book relevance and platform ROI." },
-    { role: "Automation Safety Lead", remit: "RAMS classification, source ownership and patch safety." },
-  ];
+function councilMembers(findings, publishing, growth) {
+  return AUDIT_COUNCILS.councils.brandSocial.members.map(member => {
+    const evidenceRefs = findings.filter(finding => finding.councilMember === member.role).map(finding => finding.findingId);
+    let reviewNote = evidenceRefs.length ? "The referenced rule checks cover only observed findings for this remit." :
+      "No deterministic evidence supporting a conclusion for this remit was retained.";
+    if (member.seat === 11) {
+      const confirmed = publishing.slots.filter(slot => slot.status === "scheduled").length;
+      const failed = publishing.slots.filter(slot => slot.status === "failed").length;
+      reviewNote = `Exact receipts support ${confirmed} scheduled and ${failed} failed slots out of ${publishing.slots.length} inspected. Publication is checked separately.`;
+    }
+    if (member.seat === 12) reviewNote = growth.length
+      ? `Comparable samples were available for ${growth.length} account and platform groups. No controlled experiment was supplied.`
+      : "Comparable, sufficiently sampled growth or experiment data was unavailable.";
+    if (member.seat === 13) reviewNote = publishing.campaigns.length
+      ? `Retained evidence identifies ${publishing.campaigns.length} series runs. Follow each part's original target date in the publishing evidence.`
+      : "No retained series plan was available to establish part-level continuity.";
+    const evidenceStatus = member.seat === 13 && publishing.campaigns.length && publishing.campaigns.every(c => c.status === "not_applicable")
+      ? "not_applicable" : evidenceRefs.length ? "verified" : "unverified";
+    return { ...member, evidenceRefs, evidenceStatus, reviewNote, confidence: AUDIT_COUNCILS.statusPolicy.confidence[evidenceStatus] };
+  });
+}
+
+function growthEvidence(report) {
+  const eligible = arr(report?.rawRows).filter(row => row.observedPublishedAt && row.platformPostId &&
+    Number.isFinite(Date.parse(row.observedPublishedAt)) && Number.isFinite(row.metrics?.views) && row.metrics.views > 0);
+  const grouped = Map.groupBy(eligible, row => `${row.accountGroup}/${row.platform}/${row.sourcePipeline}`);
+  const end = Date.parse(report?.period?.toDate) + 86400000;
+  const boundary = end - 7 * 86400000;
+  const start = boundary - 7 * 86400000;
+  if (!(Date.parse(report?.period?.fromDate) <= start)) return [];
+  return [...grouped].flatMap(([group, rows]) => {
+    const unique = new Map(rows.map(row => [row.platformPostId, row]));
+    const samples = [[], []];
+    for (const row of unique.values()) {
+      const time = Date.parse(row.observedPublishedAt);
+      if (time >= start && time < end) samples[Number(time >= boundary)].push(row.metrics.views);
+    }
+    if (samples.some(window => window.length < 5)) return [];
+    return [{ group, periods: samples.map((window, index) => ({
+      from: new Date(index ? boundary : start).toISOString(), toExclusive: new Date(index ? end : boundary).toISOString(),
+      samples: window.length, meanViews: Math.round(window.reduce((sum, views) => sum + views, 0) / window.length),
+    })), interpretation: "Observational comparison of posts with observed views. Causal attribution and audience growth remain unverified." }];
+  });
 }
 
 function ramsPolicy() {
@@ -419,11 +451,20 @@ packaging recommendations are based on visual evidence rather than captions alon
   }
 }
 
-function buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle = {}, podcastTranscriptBundle = {} }) {
+function buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle = {}, podcastTranscriptBundle = {},
+  publishing = { status: "unverified", slots: [], campaigns: [], limitations: [] } }) {
   const onBrandReport = obj(onBrandBundle.report);
   const socialReport = obj(socialBundle.report);
   const generatedAt = new Date().toISOString();
   const findings = [];
+  for (const slot of publishing.slots.filter(slot => slot.status === "failed")) {
+    findings.push(makeFinding({ id: `BSC-PUBLISH-${slot.targetDate}-${slot.slot}`, title: "Retained publishing receipt records a failed slot",
+      councilMember: "Publishing Reliability Auditor", classification: "manual_review", sourceOwner: "aims_content_pipeline",
+      evidence: [`Target ${slot.targetDate} ${slot.slot}; preparation date ${slot.preparationDate}`],
+      requiredOutcome: "Reconcile the exact failed slot against provider records and determine the publication outcome before considering any recovery.",
+      verificationMethod: "Inspect the original MAST/AIMS receipt and match the target platform and publication time." }));
+  }
+  const growth = growthEvidence(socialReport);
   buildOnBrandFindings(onBrandReport, findings);
   buildSocialFindings(socialReport, findings);
   buildThumbnailFindings(socialReport, findings);
@@ -509,7 +550,11 @@ function buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBund
         : "On-brand and social-performance evidence produced no material action items for this cycle.",
     },
     ramsPolicy: ramsPolicy(),
-    councilMembers: councilMembers(),
+    registryVersion: AUDIT_COUNCILS.schemaVersion,
+    brandPrinciples: AUDIT_COUNCILS.brandPrinciples,
+    councilMembers: councilMembers(findings, publishing, growth),
+    publishingReliability: publishing,
+    audienceGrowthEvidence: growth,
     sourceReports,
     scores,
     findings,
@@ -586,8 +631,10 @@ strong{font-size:24px;display:block}.pill{display:inline-block;border-radius:999
         scores.socialClicks)}</strong></div><div class="kpi"><span>Avg engagement</span><strong>${percentage(
           scores.socialEngagementRateAvg)}</strong></div><div class="kpi"><span>Podcast episodes</span><strong>${formatNumber(
             scores.podcastEpisodeScore)}</strong></div><div class="kpi"><span>Transcripts</span><strong>${formatNumber(scores.podcastTranscriptScore)}</strong></div></div></section>
-<section><h2>Council members</h2><table><thead><tr><th>Role</th><th>Remit</th></tr></thead><tbody>${report.councilMembers.map((member) => `<tr><td>${escapeHtml(
-  member.role)}</td><td>${escapeHtml(member.remit)}</td></tr>`).join("\n")}</tbody></table></section>
+<section><h2>Council members</h2><table><thead><tr><th>Role</th><th>Evidence status</th><th>Review</th></tr></thead><tbody>${report.councilMembers.map((member) => `<tr><td>${escapeHtml(
+  member.role)}</td><td>${escapeHtml(member.evidenceStatus)}</td><td>${escapeHtml(member.reviewNote)}</td></tr>`).join("\n")}</tbody></table></section>
+<section><h2>Publishing reliability</h2><p>${escapeHtml(report.publishingReliability?.status || "unverified")}</p><ul>${arr(
+  report.publishingReliability?.limitations).map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul></section>
 <section><h2>RAMS policy</h2><p>${escapeHtml(report.ramsPolicy.reason)}</p></section>
 <section><h2>RAMS-readable findings</h2>${renderFindings(report.findings)}</section>
 <section><h2>Source coverage</h2><pre>${escapeHtml(JSON.stringify(report.coverage, null, 2))}</pre></section>
@@ -616,7 +663,8 @@ export async function runBrandSocialCouncilReport(options = {}) {
     loadSourceBundle("podcast-episode", SOURCE_LATEST_KEYS.podcastEpisode),
     loadSourceBundle("podcast-transcript", SOURCE_LATEST_KEYS.podcastTranscript),
   ]);
-  const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle });
+  const publishing = await loadPublishingEvidence(socialBundle.report);
+  const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle, publishing });
   const html = renderBrandSocialCouncilHtml(report);
   const appendix = repositoryIssueAppendix(report);
   const summary = {
@@ -636,7 +684,9 @@ export async function runBrandSocialCouncilReport(options = {}) {
     generatedAt: report.generatedAt,
     sourceReports: report.sourceReports,
     coverage: report.coverage,
-    councilMembers: report.councilMembers.map((member) => member.role),
+    councilMembers: report.councilMembers.map(member => member.role),
+    specialistEvidence: report.councilMembers.map(({ role, applicability, evidenceStatus }) => ({ role, applicability, evidenceStatus })),
+    publishingReliability: { status: publishing.status, sources: publishing.sources, limitations: publishing.limitations },
   };
 
   const [reportJson, summaryJson, coverageJson, appendixJson, reportHtml] = await Promise.all([

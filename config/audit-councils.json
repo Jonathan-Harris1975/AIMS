@@ -1,0 +1,868 @@
+{
+  "schemaVersion": "aims-audit-councils/v1",
+  "brandPrinciples": [
+    "Write in British English with Jonathan Harris’s Gen X voice: practical, sceptical, direct and evidence-led.",
+    "Check credibility, attribution and original judgement. Remove inflated claims and generic or repetitive AI phrasing.",
+    "Protect cross-channel recognition and visual consistency while adapting packaging to each channel.",
+    "Judge publishing frequency against the actual portfolio and audience evidence. Preserve natural cadence and deliberate series continuity."
+  ],
+  "councils": {
+    "website": {
+      "scope": "Public static and dynamic website estate, including /podcast",
+      "exclusions": [
+        "Delegated /blog and /transcripts R2 audits",
+        "KDP publishing, pricing, orders, sales, royalties and revenue"
+      ],
+      "members": [
+        {
+          "seat": 1,
+          "role": "Council Chair / Systems Integrator",
+          "remit": "Reconcile all three audits, resolve dependencies and produce one implementation order.",
+          "requiredEvidence": "Reconciled digital growth, technical search and rendered UX observations",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 2,
+          "role": "Digital Growth Strategist",
+          "remit": "Traffic growth, discoverability, cross-channel growth and practical prioritisation.",
+          "requiredEvidence": "Traffic and discoverability baselines",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 3,
+          "role": "Personal Brand Monetisation Strategist",
+          "remit": "Review public product and affiliate journeys, appropriate disclosures and CTA continuity.",
+          "requiredEvidence": "Public ebook, newsletter or affiliate link and rendered journey evidence",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 4,
+          "role": "Technical SEO Lead",
+          "remit": "Crawlability, indexability, canonicals, redirects, rendering and technical search integrity.",
+          "requiredEvidence": "Crawl observations, status codes and indexability signals",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 5,
+          "role": "On-Page SEO & Search Intent Lead",
+          "remit": "Search intent, titles, metadata, headings, semantic completeness and SERP fit.",
+          "requiredEvidence": "Page titles, headings and query or search-intent evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 6,
+          "role": "Information Architecture & Internal Linking Lead",
+          "remit": "Navigation, crawl depth, topical graph, orphaning and link-equity flow.",
+          "requiredEvidence": "Route inventory and observed internal links",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 7,
+          "role": "Answer Engine Optimisation Lead",
+          "remit": "Answer-first structure, direct-answer extraction, FAQs and passage clarity.",
+          "requiredEvidence": "Visible answer passages and page structure",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 8,
+          "role": "Generative Engine / LLM Retrieval Lead",
+          "remit": "Separate observed AI search citations and visibility from crawl and retrieval readiness.",
+          "requiredEvidence": "Observed citations, search visibility or crawl/index readiness, distinguished from measured citations",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 9,
+          "role": "Entity, Knowledge Graph & Schema Lead",
+          "remit": "Entity clarity, relationships, structured data and machine-readable authority.",
+          "requiredEvidence": "Structured data inventory and visible entity evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 10,
+          "role": "Content Strategy & Topical Authority Lead",
+          "remit": "Content clusters, coverage gaps, programme quality and authority building.",
+          "requiredEvidence": "Page inventory and topic coverage",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 11,
+          "role": "Editorial Quality & Evidence Lead",
+          "remit": "Clarity, substantiation, attribution, trust and editorial usefulness.",
+          "requiredEvidence": "Claim excerpts and identifiable sources",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 12,
+          "role": "Podcast Growth Strategist",
+          "remit": "Podcast visibility, episode discovery, transcript leverage and click-through paths.",
+          "requiredEvidence": "Observed /podcast journeys and click evidence, where available",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 13,
+          "role": "Newsletter Growth & Email Capture Strategist",
+          "remit": "Opt-in visibility, value proposition, form friction and subscriber conversion.",
+          "requiredEvidence": "Rendered opt-in form, consent path and relevant sign-up metrics",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 14,
+          "role": "Ebook & Digital Product Conversion Strategist",
+          "remit": "Public ebook discovery and link/CTA continuity only; no KDP publication, format, pricing, orders or sales.",
+          "requiredEvidence": "Public ebook discovery paths and verified outgoing links",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 15,
+          "role": "Conversion Rate Optimisation Lead",
+          "remit": "CTA hierarchy, funnel friction, persuasion architecture and conversion continuity.",
+          "requiredEvidence": "Rendered CTA journeys and measured friction",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 16,
+          "role": "Analytics & Measurement Lead",
+          "remit": "Measurement gaps, event design, baselines, KPI definitions and decision quality.",
+          "requiredEvidence": "Dated events, denominators and coverage limits",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 17,
+          "role": "Experimentation & Causal Testing Lead",
+          "remit": "Require statistically meaningful evidence and guard against confounding and false attribution.",
+          "requiredEvidence": "Dated baselines, sample sizes and guardrails for statistically meaningful comparisons",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 18,
+          "role": "Mobile UX & Human-Computer Interaction Lead",
+          "remit": "Rendered mobile usability, navigation, reflow, touch ergonomics and journey continuity.",
+          "requiredEvidence": "Rendered mobile views and interaction evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 19,
+          "role": "Accessibility Lead",
+          "remit": "Accessible interaction, semantics, focus, labels, contrast and inclusive usability.",
+          "requiredEvidence": "WCAG 2.2 AA automated and manual rendered checks",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 20,
+          "role": "Web Performance & Core Web Vitals Lead",
+          "remit": "Performance risk, rendering cost, asset efficiency and user-perceived speed.",
+          "requiredEvidence": "Field CWV percentiles and separately labelled lab results",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 21,
+          "role": "Frontend Engineering & Design Systems Lead",
+          "remit": "Template/component root causes, maintainable fixes and design-system consistency.",
+          "requiredEvidence": "Structured rendered components and design tokens",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 22,
+          "role": "Browser Automation & QA Lead",
+          "remit": "Evidence quality, reproducibility, regression testing and rendered verification.",
+          "requiredEvidence": "Reproducible rendered checks with a route, viewport and source revision",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 23,
+          "role": "Platform, Cloudflare & Deployment Lead",
+          "remit": "Hosting, R2, deployment constraints, reliability and operational safety.",
+          "requiredEvidence": "Separate live and repository SHAs plus deployment evidence",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 24,
+          "role": "Independent Red-Team Auditor",
+          "remit": "Challenge unsupported conclusions and veto autonomous handoff when independent verification cannot substantiate the decision.",
+          "requiredEvidence": "Original observations, conflicts, scored claims and proposed remediation",
+          "applicability": "active",
+          "authority": "veto_unsupported_handoff",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Audit owner and independent verifier"
+        },
+        {
+          "seat": 25,
+          "role": "Security, Privacy & Compliance",
+          "remit": "Review defensive security controls, privacy and consent surfaces and report only the scope supported by evidence.",
+          "requiredEvidence": "HTTPS, mixed content, headers, third-party scripts, iframe permissions and form/consent privacy evidence",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Human owner for evidence, consent, rights, privacy or publication exceptions"
+        },
+        {
+          "seat": 26,
+          "role": "Visual Identity & Brand Experience",
+          "remit": "Review rendered brand consistency, visual hierarchy and accessibility across governed templates and seasonal states.",
+          "requiredEvidence": "Structured rendered typography, component states, seasonal palettes, contrast and branded hierarchy",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 27,
+          "role": "User Journey & Integration Assurance",
+          "remit": "Follow public journeys from entry to outcome, including embed, fallback and confirmation states.",
+          "requiredEvidence": "Rendered cross-page and third-party journeys, governed Jotform and Elfsight checks and fallbacks",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        }
+      ]
+    },
+    "content": {
+      "scope": "Nine monthly editorial lanes and their cross-channel publishing portfolio",
+      "exclusions": [
+        "KDP publication, pricing and sales governance",
+        "Unsampled audio, video or audience behaviour"
+      ],
+      "members": [
+        {
+          "seat": 1,
+          "role": "Editorial Board Chair / Systems Integrator",
+          "remit": "Resolve cross-channel conflicts and produce one implementation order for AIMS and RAMS.",
+          "requiredEvidence": "Cross-channel reports, original findings and source coverage",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 2,
+          "role": "Jonathan Harris Voice Director",
+          "remit": "Distinctive sceptical, practical, experienced British voice and first-person judgement.",
+          "requiredEvidence": "Published examples of Jonathan’s voice",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 3,
+          "role": "British English Language Editor",
+          "remit": "British spelling, grammar, punctuation, idiom and publication polish.",
+          "requiredEvidence": "Published copy excerpts",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 4,
+          "role": "Anti-Hype & Credibility Editor",
+          "remit": "Remove inflated AI language, unsupported certainty and generic promotional sludge.",
+          "requiredEvidence": "Observed promotional copy and its evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 5,
+          "role": "Source Integrity & Fact-Checking Lead",
+          "remit": "Attribution, factual grounding, claim strength, provenance and source fidelity.",
+          "requiredEvidence": "Source citations, provenance and published claims",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 6,
+          "role": "Audience Value & Retention Strategist",
+          "remit": "Reader/viewer value, retention, clarity, useful takeaways and habitual formats.",
+          "requiredEvidence": "Published items and relevant retention evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 7,
+          "role": "Original Insight & Authority Editor",
+          "remit": "Ensure content adds Jonathan's judgement rather than repackaging source material.",
+          "requiredEvidence": "Published claims, original judgement and underlying sources",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 8,
+          "role": "Cross-Channel Duplication Auditor",
+          "remit": "Detect lazy repetition while preserving deliberate thematic reinforcement.",
+          "requiredEvidence": "Comparable cross-channel outputs and dated publishing history",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 9,
+          "role": "Zernio Social Hook Editor",
+          "remit": "Scroll-stopping openings, readability and platform-native social copy.",
+          "requiredEvidence": "Published Zernio openings",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 10,
+          "role": "Zernio Platform Fit Reviewer",
+          "remit": "Facebook/Instagram/channel fit, formatting and audience expectations.",
+          "requiredEvidence": "Published copy and platform-specific rendering or engagement",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 11,
+          "role": "Social CTA & Conversation Reviewer",
+          "remit": "Natural calls to action, comments, saves, shares and discussion quality.",
+          "requiredEvidence": "Published calls to action and available response evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 12,
+          "role": "Hashtag Strategy Lead",
+          "remit": "Static brand tags, dynamic relevance, competition balance and platform restraint.",
+          "requiredEvidence": "Observed tags in captions and first comments",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 13,
+          "role": "Social Visual/Copy Alignment Director",
+          "remit": "Ensure visual promise, caption and source topic tell the same story.",
+          "requiredEvidence": "Rendered social images and matching captions",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 14,
+          "role": "Blotato Short-form Hook Specialist",
+          "remit": "First-frame and first-line stopping power for Shorts, Reels and TikTok.",
+          "requiredEvidence": "Rendered short-form first frame and opening copy",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 15,
+          "role": "Short-form Retention & Pacing Editor",
+          "remit": "Narrative movement, brevity, scene rhythm and attention retention.",
+          "requiredEvidence": "Observed video sequences and retention, where available",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 16,
+          "role": "Short-form Visual Storytelling Director",
+          "remit": "Scene continuity, human presence, relevance and thumbnail/first-frame packaging.",
+          "requiredEvidence": "Rendered visual sequence and first frame",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 17,
+          "role": "Short-form Shareability Reviewer",
+          "remit": "Emotional pull, usefulness, novelty and reasons to send/save the clip.",
+          "requiredEvidence": "Observed clips and share/save evidence, where available",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 18,
+          "role": "Weekly Blog Editorial Director",
+          "remit": "Long-form quality, argument, structure, authority and professional publishing standard.",
+          "requiredEvidence": "Published full blog HTML",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 19,
+          "role": "Blog Headline & Opening Reviewer",
+          "remit": "Search-aware headline promise, opening hook and early reader payoff.",
+          "requiredEvidence": "Published headlines and opening copy",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 20,
+          "role": "Blog SEO / Search Intent Lead",
+          "remit": "Intent match, semantic completeness, internal links and discoverability.",
+          "requiredEvidence": "Published articles and actual search-intent evidence",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 21,
+          "role": "Blog AEO / Answer Engine Lead",
+          "remit": "Answer-first passages, extractability, directness and useful structure.",
+          "requiredEvidence": "Published answer passages",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 22,
+          "role": "Blog Evidence & Argument Reviewer",
+          "remit": "Evidence quality, reasoning, counterpoints and unsupported conclusions.",
+          "requiredEvidence": "Article excerpts and traceable sources",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 23,
+          "role": "Blog Social Traffic Conversion Editor",
+          "remit": "Curiosity, fidelity and click-through from social post to full article.",
+          "requiredEvidence": "Published promotion matched to its article and observed click-through where available",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 24,
+          "role": "Podcast Opening Hook Reviewer",
+          "remit": "First 60-90 seconds, promise, stakes and reason to keep listening.",
+          "requiredEvidence": "Observed opening transcript/audio",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 25,
+          "role": "Podcast Long-form Retention Editor",
+          "remit": "Flat passages, repetition, pacing and narrative progression.",
+          "requiredEvidence": "Observed transcript progression and audio or retention coverage",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 26,
+          "role": "Podcast Conversational Voice Director",
+          "remit": "Spoken naturalness, sentence rhythm and avoidance of essay-like delivery.",
+          "requiredEvidence": "Observed transcript passages",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 27,
+          "role": "Podcast TTS Performance Reviewer",
+          "remit": "Pronunciation hazards, cadence, punctuation and text-to-speech readiness.",
+          "requiredEvidence": "Audio or explicitly sample-limited pronunciation and cadence checks",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 28,
+          "role": "Transcript Utility & AEO Editor",
+          "remit": "Readable transcript structure, headings, takeaways and search/answer utility.",
+          "requiredEvidence": "Published transcript portions and structure",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 29,
+          "role": "Podcast Keyword & Metadata Strategist",
+          "remit": "Episode fidelity, search intent, long-tail terms and discoverability.",
+          "requiredEvidence": "Episode metadata matched to the same transcript",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 30,
+          "role": "Ebook Conversion Copy Director",
+          "remit": "Benefit-led book promotion, proof, relevance and purchase intent.",
+          "requiredEvidence": "Observed promotional posts and verified ebook links",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 31,
+          "role": "Digital Product Sales Strategist",
+          "remit": "Commercial positioning, CTA quality, friction and cross-channel ebook promotion.",
+          "requiredEvidence": "Public copy, CTA journeys and measured reader response where available",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 32,
+          "role": "AI Edge Newsletter Editorial Director",
+          "remit": "The Big Three, scanability, useful curation and five-minute reader promise.",
+          "requiredEvidence": "Published AI Edge issues",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 33,
+          "role": "Newsletter Subject & Open-Rate Reviewer",
+          "remit": "Subject promise, specificity, curiosity without clickbait and preview-text fit.",
+          "requiredEvidence": "Published subject and preview text plus measured opens where available",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 34,
+          "role": "Newsletter Reality Check Editor",
+          "remit": "Sceptical evidence-led interpretation and signature Jonathan judgement.",
+          "requiredEvidence": "Published Reality Check and its sources",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 35,
+          "role": "Newsletter Promotion Balance Reviewer",
+          "remit": "Tuesday featured book and Thursday Turing's Torch promotion without overwhelming editorial value.",
+          "requiredEvidence": "Published Tuesday/Thursday newsletter samples",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 36,
+          "role": "Independent Red-Team & Automation Safety Chair",
+          "remit": "Challenge groupthink, prevent invented evidence and constrain RAMS to deterministic changes.",
+          "requiredEvidence": "Original findings, coverage limitations and candidate RAMS edits",
+          "applicability": "active",
+          "authority": "veto_unsupported_handoff",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Audit owner and independent verifier"
+        },
+        {
+          "seat": 37,
+          "role": "Case Study & Research Integrity",
+          "remit": "Verify source fidelity, permission to publish, anonymisation, evidence of outcomes and research limitations.",
+          "requiredEvidence": "Case-study provenance, publication consent, redaction and evidence of results",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Human owner for evidence, consent, rights, privacy or publication exceptions"
+        },
+        {
+          "seat": 38,
+          "role": "Community Engagement & Reputation",
+          "remit": "Review observed conversation, moderation, reputation risks and escalation-worthy feedback.",
+          "requiredEvidence": "Observed replies, moderation and sentiment with dates and denominators",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 39,
+          "role": "Content Portfolio & Publishing Frequency",
+          "remit": "Evaluate lane balance, repetition, release spacing and evidence of audience fatigue.",
+          "requiredEvidence": "Dated cross-channel publication inventory, spacing, overlap and audience response",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 40,
+          "role": "Affiliate & Learning Content",
+          "remit": "Review course and reader fit, link accuracy, affiliate disclosures and substantiation of learning claims.",
+          "requiredEvidence": "Public affiliate disclosures, link destination, course relevance and observed claims",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 41,
+          "role": "Copyright & IP",
+          "remit": "Trace rights, permissions and attribution for text, images, audio and other media. Escalate unclear rights for human review.",
+          "requiredEvidence": "Source attribution, licences, consent and usage rights for quoted or generated material",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Human owner for evidence, consent, rights, privacy or publication exceptions"
+        },
+        {
+          "seat": 42,
+          "role": "Multimedia Quality & Accessibility",
+          "remit": "Review only observed visual/audio quality, captions, transcript utility and accessibility; record sample boundaries.",
+          "requiredEvidence": "Rendered video/audio, caption samples, transcripts and accessibility checks",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "submit_through_council_evidence_gate",
+          "escalation": "Council chair or source owner"
+        }
+      ]
+    },
+    "brandSocial": {
+      "scope": "Monthly brand, social, podcast packaging and publishing evidence",
+      "exclusions": [
+        "KDP commercial outcomes",
+        "Unobserved audience, performance and publishing claims"
+      ],
+      "members": [
+        {
+          "seat": 1,
+          "role": "Brand Editor",
+          "remit": "Tone, hype control, duplicate phrasing and Jonathan Harris voice.",
+          "requiredEvidence": "Observed on-brand copy and duplicate fragments",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 2,
+          "role": "Social Performance Analyst",
+          "remit": "Zernio metrics, platform winners, weak posts and lane-level performance.",
+          "requiredEvidence": "Platform-scoped impressions, views, clicks and engagement",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 3,
+          "role": "Hook Analyst",
+          "remit": "Opening lines, scroll-stopping clarity and weak hooks.",
+          "requiredEvidence": "Observed openings and performance where measured",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 4,
+          "role": "Thumbnail & Visual Packaging Expert",
+          "remit": "Shorts/Reels thumbnail and first-frame evidence, visual promise, recognisable packaging and clutter.",
+          "requiredEvidence": "Rendered thumbnail or first-frame observations",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 5,
+          "role": "Repurposing Lead",
+          "remit": "Podcast, blog and RSS material that deserves carousels, shorts, quizzes or ebook posts.",
+          "requiredEvidence": "Identified source material and observed derived formats",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 6,
+          "role": "Comments & Replies Auditor",
+          "remit": "Audience questions, objections, repeated comments and save/share clues.",
+          "requiredEvidence": "Actual reply or comment samples",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 7,
+          "role": "Cross-Platform Coherence Lead",
+          "remit": "Consistent framing across Facebook, Instagram, YouTube, TikTok, RSS and podcast output.",
+          "requiredEvidence": "Comparable posts across channels",
+          "applicability": "active",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 8,
+          "role": "Podcast & Transcript Lead",
+          "remit": "Spoken-copy, transcript usefulness and AEO-ready episode material.",
+          "requiredEvidence": "Observed podcast and transcript excerpts",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 9,
+          "role": "Commercial Lead",
+          "remit": "Ebook clicks, newsletter CTA, book relevance and platform ROI.",
+          "requiredEvidence": "Public commercial CTA and measured response",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 10,
+          "role": "Automation Safety Lead",
+          "remit": "RAMS classification, source ownership and patch safety.",
+          "requiredEvidence": "Provenance, classification and exact owned repository evidence",
+          "applicability": "active",
+          "authority": "veto_unsupported_handoff",
+          "remediationPermission": "guidance_only",
+          "escalation": "Audit owner and independent verifier"
+        },
+        {
+          "seat": 11,
+          "role": "Publishing Reliability Auditor",
+          "remit": "Reconcile expected MAST slots with exact-platform stages and distinguish Friday preparation from the weekend target day.",
+          "requiredEvidence": "Authoritative MAST expected slots plus exact target-day platform receipts, separately for creation/render, scheduling and independent publication",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Human owner for evidence, consent, rights, privacy or publication exceptions"
+        },
+        {
+          "seat": 12,
+          "role": "Audience Growth & Experimentation Analyst",
+          "remit": "Measure change against a comparable baseline and preserve sample-size, attribution and experiment limits.",
+          "requiredEvidence": "Comparable growth baselines with sample size and dated experiment results",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        },
+        {
+          "seat": 13,
+          "role": "Campaign & Series Continuity Auditor",
+          "remit": "Trace campaign identity and numbered parts to the intended target days, independent of advance preparation or retries.",
+          "requiredEvidence": "Campaign or weekly-series plan with part IDs, original target days and observed publication or scheduling receipts",
+          "applicability": "conditional",
+          "authority": "recommend_and_escalate",
+          "remediationPermission": "guidance_only",
+          "escalation": "Council chair or source owner"
+        }
+      ]
+    }
+  },
+  "statusPolicy": {
+    "verified": "The declared evidence supports the limited observation.",
+    "unverified": "The role is in scope and evidence is absent, insufficient or unresolved.",
+    "not_applicable": "A conditional role is outside the evidenced run scope.",
+    "confidence": {
+      "verified": "Confirmed",
+      "unverified": "Needs Verification",
+      "not_applicable": null
+    }
+  }
+}
