@@ -1,0 +1,58 @@
+name: Social live acceptance
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: social-live-acceptance
+  cancel-in-progress: false
+jobs:
+  acceptance:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/social-live-acceptance-20261209' &&
+      github.actor == 'Jonathan-Harris1975'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Virtual social channel acceptance
+        run: node --test test/comms-hub-social-all-channels.test.js
+      - name: Deployed social readiness (read only)
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const config = readFileSync('config/production.defaults.env', 'utf8');
+          const origin = new URL(config.match(/^COMMS_HUB_PUBLIC_BASE_URL=(.+)$/m)[1].trim());
+          assert.equal(origin.protocol, 'https:');
+          const response = await fetch(new URL('/comms-hub/health', origin), { redirect: 'error', signal: AbortSignal.timeout(20000) });
+          assert.equal(response.status, 200);
+          const body = await response.json();
+          assert.equal(body.service, 'comms-hub');
+          assert.equal(body.ok, true);
+          assert.equal(body.runtime.ready, true);
+          for (const [family, platforms] of Object.entries({meta: ['facebook', 'instagram'], video: ['youtube']})) {
+            const state = body.configuration.zernio[family];
+            assert.equal(state.enabled, true);
+            assert.equal(state.status, 'configured');
+            assert.deepEqual([...state.platforms].sort(), platforms.sort());
+            console.log(family + ': configured');
+          }
+          console.log('Deployed readiness passed; provider delivery is not established by this check.');
+          JS
