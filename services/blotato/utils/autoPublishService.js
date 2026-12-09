@@ -1397,8 +1397,29 @@ export function retainedSchedulePosts(job = {}) {
     }));
 }
 
+function collidingScheduleReceiptPlatforms(publishes) {
+  const ambiguous = new Set();
+  for (const key of ["postSubmissionId", "scheduleId"]) {
+    const seen = new Map();
+    for (const item of publishes) {
+      const id = trim(item?.[key]);
+      if (!id || !item?.platform) continue;
+      const firstPlatform = seen.get(id);
+      if (firstPlatform && firstPlatform !== item.platform) {
+        ambiguous.add(firstPlatform);
+        ambiguous.add(item.platform);
+      } else {
+        seen.set(id, item.platform);
+      }
+    }
+  }
+  return ambiguous;
+}
+
 export function missingScheduledChannels(platforms, publishes) {
-  return platforms.filter((platform) => !publishes.some((item) => item?.platform === platform && confirmedScheduleReceipt(item)));
+  const ambiguous = collidingScheduleReceiptPlatforms(publishes);
+  return platforms.filter((platform) => ambiguous.has(platform)
+    || !publishes.some((item) => item?.platform === platform && confirmedScheduleReceipt(item)));
 }
 
 export async function publishPlatforms({
@@ -1664,7 +1685,8 @@ export function isRetryableRenderedPublishFailure(job = {}) {
   if (prePublicationQaPhase && jobHasPublicationEvidence(job)) return false;
 
   const references = job.publicationReferences || job.result?.publicationReferences || [];
-  if (references.some((item) => item?.submissionOutcome === "ambiguous")) return false;
+  if (references.some((item) => item?.submissionOutcome === "ambiguous")
+    || collidingScheduleReceiptPlatforms(references).size) return false;
   const failures = job.failedPublishes || job.result?.failedPublishes || [];
   if (!prePublicationQaPhase && !failures.length) return false;
   if (failures.some((item) => !["rejected", "provider-failed", "reconciliation-unavailable"].includes(item?.submissionOutcome))) return false;
@@ -2461,19 +2483,24 @@ async function runPublishJobImpl({
       retainedPosts: failedPublishRecovery?.retainedPosts || [],
       retryPlatforms: failedPublishRecovery?.retryPlatforms || null,
       onConfirmed: async (item) => {
-        publicationReferences = [...publicationReferences.filter((ref) => ref.platform !== item.platform), scheduleReference(item)];
+        const references = [...publicationReferences.filter((ref) => ref.platform !== item.platform), scheduleReference(item)];
+        const ambiguous = collidingScheduleReceiptPlatforms(references);
+        publicationReferences = references.map((ref) => ambiguous.has(ref.platform)
+          ? { ...ref, confirmed: false, submissionOutcome: "ambiguous" }
+          : ref);
         updateJob(lane.jobType, sessionId, { publicationReferences });
-        info("blotato.schedule.platform_confirmed", { sessionId, ...scheduleReference(item) });
+        if (ambiguous.size) warn("blotato.schedule.receipt_identity_conflict", { sessionId, platforms: [...ambiguous] });
+        else info("blotato.schedule.platform_confirmed", { sessionId, ...scheduleReference(item) });
       },
     });
     const publishes = settledPublishes
       .filter((item) => item.status === "fulfilled")
       .map((item) => item.value);
-    publicationReferences = publishes.map((item) => ({
-      ...scheduleReference(item),
-      confirmed: !scheduledTime || confirmedScheduleReceipt(item),
-      ...(scheduledTime && !confirmedScheduleReceipt(item) ? { submissionOutcome: "ambiguous" } : {}),
-    }));
+    const ambiguous = scheduledTime ? collidingScheduleReceiptPlatforms(publishes) : new Set();
+    publicationReferences = publishes.map((item) => {
+      const confirmed = !scheduledTime || (confirmedScheduleReceipt(item) && !ambiguous.has(item.platform));
+      return { ...scheduleReference(item), confirmed, ...(!confirmed ? { submissionOutcome: "ambiguous" } : {}) };
+    });
     failedPublishes = settledPublishes
       .map((item, index) => ({ platform: platforms[index], result: item }))
       .filter((item) => item.result.status === "rejected")
@@ -2512,7 +2539,7 @@ async function runPublishJobImpl({
     // Confirmation can be optional outside production. Keep any such
     // unconfirmed hand-offs visible instead of reporting an assumed schedule.
     const unconfirmedPublishes = scheduledTime
-      ? publishes.filter((item) => !confirmedScheduleReceipt(item)).map((item) => ({ platform: item.platform, postSubmissionId: item.postSubmissionId }))
+      ? publicationReferences.filter((item) => !item.confirmed).map(({ platform, postSubmissionId }) => ({ platform, postSubmissionId }))
       : [];
     if (unconfirmedPublishes.length) {
       warn("blotato.schedule.platform_unconfirmed", { sessionId, lane: lane.slug, unconfirmedPublishes });

@@ -151,6 +151,12 @@ test("partial failure retains three receipts, retries only the explicit failure,
   }));
   assert.deepEqual(missingScheduledChannels(platforms, firstThree), ["facebook"]);
   assert.deepEqual(missingScheduledChannels(platforms, [...firstThree, { platform: "facebook", confirmed: true }]), ["facebook"]);
+  assert.deepEqual(missingScheduledChannels(platforms, [
+    ...firstThree, { platform: "facebook", confirmed: true, postSubmissionId: "retained-youtube" },
+  ]), ["youtube", "facebook"]);
+  assert.deepEqual(missingScheduledChannels(platforms, [
+    ...firstThree, { platform: "facebook", confirmed: true, scheduleId: "retained-youtube" },
+  ]), [], "submission and schedule IDs occupy distinct provider namespaces");
   const retainedPosts = retainedSchedulePosts({ publicationReferences: firstThree });
   const calls = [];
   const confirmed = [];
