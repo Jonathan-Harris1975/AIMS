@@ -184,7 +184,7 @@ function referencedBookCandidates(conversation, latestText) {
   // Resolve only a narrow, explicit suitability follow-up against the preceding
   // outbound turn. A historical recommendation must not override a new topic.
   if (!/\b(?:this|that|the same)\s+(?:book|ebook|e-book)\b/i.test(latestText)
-      || !/\b(?:beginner|beginners|non-technical|non technical)\b/i.test(latestText)) return [];
+      || !/\b(?:beginner|beginners|non-technical|non technical|no technical (?:background|experience|knowledge)|without technical (?:background|experience|knowledge))\b/i.test(latestText)) return [];
   const messages = conversation?.messages || [];
   const previous = messages.at(-2);
   if (previous?.direction !== "outbound") return [];
