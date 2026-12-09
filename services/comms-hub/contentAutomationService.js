@@ -2,7 +2,7 @@ import { stableId } from "./domain/ids.js";
 import { sanitiseUntrustedText, scanPromptInjection } from "./domain/promptSecurity.js";
 
 const FORM_LANES = Object.freeze({
-  case_study: Object.freeze(["blog", "social", "blotato_video", "zernio_mini_series"]),
+  case_study: Object.freeze(["blog", "social", "podcast", "blotato_video", "zernio_mini_series"]),
   podcast_enquiry: Object.freeze(["podcast", "blog", "social", "blotato_video", "zernio_mini_series"]),
 });
 
