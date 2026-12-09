@@ -196,3 +196,12 @@ test("a previous book request does not turn a later unrelated enquiry into anoth
   ] });
   assert.notEqual(context.engagementMode, "book_discovery");
 });
+
+test("learning AI at work does not imply an education-sector enquiry", () => {
+  const context = buildSmartConversationContext({ channel: "form", workflow: "contact_intake",
+    messages: [message("m1", "inbound", "Which published book would suit a non-technical HR team learning AI?")] });
+  assert.equal(context.engagementMode, "book_discovery");
+  assert.ok(context.memory.interests.includes("work"));
+  assert.ok(!context.memory.interests.includes("education"));
+  assert.equal(context.verifiedBookCandidates[0]?.title, "AI Literacy for the Modern Workplace");
+});

@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { loadCommsHubConfig } from "../services/comms-hub/config.js";
 import { decideConversationJotform, buildFormRequestRecord } from "../services/comms-hub/formOrchestrationService.js";
 import { buildSmartResponseIntelligence } from "../services/comms-hub/smartResponseIntelligenceService.js";
-import { buildJotformInformationDigest, formProcessingForAi, CommsHubFormProcessingService } from "../services/comms-hub/formProcessingService.js";
+import { buildJotformInformationDigest, formProcessingForAi, isSubmissionOnlyPodcastAssessment, CommsHubFormProcessingService } from "../services/comms-hub/formProcessingService.js";
 import { buildJotformIntake } from "../services/comms-hub/domain/submission.js";
 import { COMMS_HUB_FORM_ROUTES } from "../services/comms-hub/config.js";
 import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
@@ -327,4 +327,21 @@ test("config exposes the three exact smart-form URLs and keeps automatic form re
   assert.equal(cfg.formOrchestrationEnabled, true);
   assert.equal(cfg.formSmartProcessingEnabled, true);
   assert.equal(cfg.formAutoSendEnabled, false);
+});
+
+test("verified claim-free podcast contribution can be assessed without unrelated external evidence", () => {
+  const digest = { formKey: "podcast_enquiry", formId: "262097861889073", submissionId: "test",
+    canReplyByEmail: true, attachmentReviewRequired: false, missing: [], facts: [
+      { label: "Does Your Submission Include Measurable Claims or Results?", value: "No" },
+      { label: "Tell Me About Your Submission", value: "An educational example without empirical claims." },
+    ] };
+  assert.equal(isSubmissionOnlyPodcastAssessment({ digest }), true);
+  assert.equal(isSubmissionOnlyPodcastAssessment({ digest: { ...digest, attachmentReviewRequired: true } }), false);
+  assert.equal(isSubmissionOnlyPodcastAssessment({ digest: { ...digest, formId: "unknown" } }), false);
+  assert.equal(isSubmissionOnlyPodcastAssessment({ digest: { ...digest, facts: [
+    ...digest.facts, { label: "Question", value: "Could you verify this claim?" },
+  ] } }), false);
+  assert.equal(isSubmissionOnlyPodcastAssessment({ digest: { ...digest, facts: [
+    { label: "Does Your Submission Include Measurable Claims or Results?", value: "Yes" },
+  ] } }), false);
 });

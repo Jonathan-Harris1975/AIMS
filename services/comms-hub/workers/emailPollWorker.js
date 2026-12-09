@@ -31,6 +31,7 @@ export class CommsHubEmailPollWorker {
     this.mailClient = context.oneComMailAccounts?.[this.account.key] || context.oneComMail;
     this.timer = null;
     this.drainTimer = null;
+    this.retryTimer = null;
     this.running = false;
     this.stopping = false;
     this.workerId = `email-${this.account.key}-${randomUUID()}`;
@@ -82,10 +83,25 @@ export class CommsHubEmailPollWorker {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
     if (this.drainTimer) clearTimeout(this.drainTimer);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     this.timer = null;
     this.drainTimer = null;
     while (this.running) await new Promise((resolve) => setTimeout(resolve, 25));
     log.info('commsHub.emailPoll.stopped', { workerId: this.workerId });
+  }
+
+  scheduleRetry(waitMs) {
+    if (!this.timer || this.stopping || this.retryTimer) return false;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.runOnce().catch((error) => log.error('commsHub.emailPoll.retryFailed', {
+        workerId: this.workerId, accountKey: this.account.key, mailbox: this.account.mailbox,
+        error: safeErrorLog(error),
+      }));
+    }, Math.max(1_000, waitMs));
+    this.retryTimer.unref?.();
+    return true;
   }
 
   async replay(sourceId) {
@@ -463,6 +479,7 @@ export class CommsHubEmailPollWorker {
         error: failure,
         cause: safeCause(error),
       });
+      const retryDelay = delay(Number(state?.attempts || 1));
       if (state) {
         await this.context.operationsRepository.failEmailPollState({
           accountKey,
@@ -470,7 +487,7 @@ export class CommsHubEmailPollWorker {
           workerId: this.workerId,
           failureClass: error.failureClass || 'temporary',
           error: failure.message,
-          nextAttemptAt: new Date(now.getTime() + delay(Number(state.attempts || 1))).toISOString(),
+          nextAttemptAt: new Date(Date.now() + retryDelay).toISOString(),
         }).catch(() => null);
       }
       await this.context.quarantineService.quarantine({
@@ -482,6 +499,7 @@ export class CommsHubEmailPollWorker {
         attempts: Number(state?.attempts || 1),
         metadata: { accountKey, mailbox, stage: failedStage },
       }).catch(() => null);
+      if ((error.failureClass || 'temporary') === 'temporary') this.scheduleRetry(retryDelay + 1_000);
       throw error;
     } finally {
       this.running = false;

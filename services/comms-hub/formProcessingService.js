@@ -84,6 +84,18 @@ export function formProcessingForAi(formProcessing) {
   });
 }
 
+// A contribution assessment without a question or measurable claims needs only
+// the verified submission. External factual enquiries still use approved search.
+export function isSubmissionOnlyPodcastAssessment(formProcessing) {
+  const digest = formProcessing?.digest;
+  if (digest?.formKey !== "podcast_enquiry" || digest.formId !== "262097861889073" ||
+      !digest.submissionId || !digest.canReplyByEmail || digest.attachmentReviewRequired ||
+      digest.missing?.length || !Array.isArray(digest.facts)) return false;
+  const claims = digest.facts.find(item => /^does your submission include measurable claims or results\??$/i.test(item.label.trim()));
+  if (String(claims?.value || "").trim().toLowerCase() !== "no") return false;
+  return !digest.facts.some(item => /\?|\b(?:please|could you|can you|would you)\s+(?:verify|confirm|check|research|look up|find|explain|tell|answer|assess)\b/i.test(item.value));
+}
+
 export function formProcessingPromptGuidance(formProcessing) {
   if (!formProcessing?.digest) return "";
   return [

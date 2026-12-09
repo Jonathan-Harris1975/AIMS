@@ -264,3 +264,17 @@ test('a null D1 complete receipt after lease loss does not advance freshness or 
   assert.ok(events.includes('commsHub.emailPoll.leaseLost'));
   assert.ok(!events.includes('commsHub.emailPoll.complete'));
 });
+
+test('a running email poll worker arms a single bounded retry and clears it on stop', async () => {
+  const { worker } = leaseFixture();
+  worker.timer = setInterval(() => {}, 60_000);
+  try {
+    assert.equal(worker.scheduleRetry(60_000), true);
+    assert.ok(worker.retryTimer);
+    assert.equal(worker.scheduleRetry(60_000), false);
+  } finally {
+    await worker.stop();
+  }
+  assert.equal(worker.retryTimer, null);
+  assert.equal(worker.scheduleRetry(60_000), false);
+});
