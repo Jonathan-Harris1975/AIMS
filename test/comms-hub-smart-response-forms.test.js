@@ -352,7 +352,8 @@ test("live F01 explicit case study referral uses configured registry without ext
   const responses = {
     commsHubTriage: { intent: "case_study_contribution", confidence: .99, urgency: .05, commercialValue: .1, reputationalRisk: .01, customerImpact: .05, rationale: "referral" },
     commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: .99, severity: 0, rationale: "safe", recommendedAction: "reply" },
-    commsHubSummary: { summary: "Visitor requests submission route.", unresolvedActions: ["A verified submission route is not available in the supplied official-website evidence."], sourceMessageIds: [convo.messages[0].id],
+    commsHubSummary: { summary: "Visitor requests submission route.", unresolvedActions: ["A verified submission route is not available in the supplied official-website evidence."],
+      sourceMessageIds: [convo.messages[0].id],
       nextAction: "Tell the visitor that no submission address or form can be verified", followUpNeeded: false, followUpReason: "", followUpHours: 0 },
   };
   const service = new CommsHubAiWorkflowService({
