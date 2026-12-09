@@ -281,7 +281,7 @@ test('Bookshelf waits for a delayed empty reload to hydrate at the verified next
 
 for (const incorrectSelection of [false, true]) {
   test(incorrectSelection ? 'fragment pagination rejects changed rows under the wrong selected number'
-    : 'fragment pagination uses the exact next numbered control when generic Next stalls', async () => {
+    : 'Bookshelf navigates observed #next and numbered fragments without clicking generic Next', async () => {
     let index = 0;
     let selected = 1;
     const numberedClicks = [];
@@ -291,7 +291,7 @@ for (const incorrectSelection of [false, true]) {
         locator: () => ({ count: async () => 1, textContent: async () => String(selected) }),
         getByRole: (_role, { name, exact }) => ({
           count: async () => exact && Number(name) === index + 2 ? 1 : 0,
-          getAttribute: async () => '#',
+          getAttribute: async () => `#${name}`,
           click: async () => {
             numberedClicks.push(Number(name));
             index++;
@@ -300,7 +300,7 @@ for (const incorrectSelection of [false, true]) {
         }),
       } : { first: () => ({
         count: async () => index < 3 ? 1 : 0,
-        getAttribute: async () => '#',
+        getAttribute: async () => '#next',
         click: async () => assert.fail('generic Next leaves the fragment-only page unchanged'),
       }) },
       waitForFunction: async () => {},

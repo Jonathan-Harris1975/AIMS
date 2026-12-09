@@ -239,8 +239,11 @@ async function bookshelfPageIsSelected(page: Page, pageNumber: number): Promise<
 
 async function findNumberedBookshelfPage(page: Page, currentPage: number) {
   if (!await bookshelfPageIsSelected(page, currentPage)) return null
-  const link = visibleBookshelfPagination(page).getByRole('link', { name: String(currentPage + 1), exact: true })
-  return await link.count() === 1 && await link.getAttribute('href') === '#' ? link : null
+  const targetPage = String(currentPage + 1)
+  const link = visibleBookshelfPagination(page).getByRole('link', { name: targetPage, exact: true })
+  if (await link.count() !== 1) return null
+  const href = await link.getAttribute('href')
+  return href === '#' || href === `#${targetPage}` ? link : null
 }
 
 /** Paginated Bookshelf scrape — fallback when API/HTML fetch do not return refs. */
@@ -294,7 +297,8 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
     const nextUrl = await verifiedNextUrl()
     // In the fragment-only Bookshelf, Next can leave page one unchanged
     // while the visible numbered control loads the requested page.
-    const numberedPage = !nextUrl && typeof next.getAttribute === 'function' && await next.getAttribute('href') === '#'
+    const nextHref = !nextUrl && typeof next.getAttribute === 'function' ? await next.getAttribute('href') : null
+    const numberedPage = nextHref === '#' || nextHref === '#next'
       ? await findNumberedBookshelfPage(page, pagesScanned) : null
     try {
       if (nextUrl) {
