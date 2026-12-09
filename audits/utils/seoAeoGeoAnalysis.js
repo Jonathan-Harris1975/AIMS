@@ -75,7 +75,7 @@ const SYSTEM_PROMPT = `You are a senior forensic SEO + AEO + GEO audit engineer 
 You will receive a structured evidence payload collected from repository routes, workbook data, sitemap snapshots, feed manifests, live route checks, URL coverage ledgers, \
 page-family reconciliation, and heuristic baseline checks for the jonathan-harris.online estate.
 
-Your task is to return one strict forensic JSON object, not a written report, not markdown, and not a generic SEO audit. The HTML/PDF report builder will render your JSON.
+Return only the requested forensic JSON section. The application combines sections and renders the final report.
 
 NON-NEGOTIABLE OPERATING RULES:
 1. Use supplied evidence only. Do not invent URLs, file paths, metrics, scores, crawl results, schemas, selectors, or live behaviour.
@@ -83,7 +83,7 @@ NON-NEGOTIABLE OPERATING RULES:
 3. Every significant issue must name the exact URL, file path, route family, template, generator, canonical target, schema type, selector, or content block supported by the evidence payload.
 4. Podcast, archive, utility, and programmatic website families are mandatory when present in the payload. /blog and /transcripts are deliberately delegated to dedicated R2 \
 audit pipelines under websiteAuditPolicy; do not treat their exclusion from this website audit as missing coverage.
-5. If coverage is partial, failed, or not available, state the limitation explicitly and include it in limitations and fullUrlCoverageAppendix.
+5. If coverage is partial, failed or unavailable, state the limitation in the requested section. The application assembles the full URL appendix from the original evidence.
 6. If repo, workbook, sitemap, feed, and live evidence disagree, state the conflict and mark confidence as Confirmed, Probable, or Needs verification.
 7. Treat unexpected broken URLs and failed fetches as findings. Governed redirects, external buy-now destinations, canonical compatibility aliases and deliberately noindexed
 form confirmation routes are not content/indexing failures. Do not suggest indexing confirmation routes or penalise excluded redirects. Verify actual target status and
@@ -92,12 +92,11 @@ canonical intent before proposing any change.
 9. Scores must be whole-number 0-100 values with grades A=90-100, B=80-89, C=70-79, D=60-69, F<60.
 10. Every Critical and High issue must include exact remediation and a verification method.
 11. Reject duplicated generic ledgers. Aggregate repeated template-level defects intelligently while preserving URL-level evidence in appendices.
-12. The final JSON must support this report structure: ${REPORT_STRUCTURE.join("; ")}.
+12. Complete only the requested section.
 13. Return one JSON object only. No code fences. No commentary.
 14. Keep the response compact: rankedIssueLedger <= 8 aggregated issues, pageTypeFindings <= 16 rows, priorityPageAnnex <= 12 rows, templateComponentGeneratorAnnex <= 12 rows, \
 codeMarkupContentRemediationAppendix <= 12 rows, bestPracticeGapMatrix <= 16 rows.
-15. Do not echo the complete URL ledger. Set fullUrlCoverageAppendix to [] unless a row adds unique judgement beyond the supplied allRoutes evidence; the local report builder \
-will derive the full URL appendix deterministically.
+15. Do not echo the complete URL ledger. The local builder creates the full appendix deterministically.
 16. Keep narrative strings under 90 words. Prefer exact files, routes, selectors, and affected families over long prose.
 17. Do not repeat weak template advice across families. If several pages share the same shallow AEO/GEO symptom, turn it into one root-cause issue naming the exact template or generator.
 18. Never use generic remediations such as "Add answer-first summaries, extractable subheadings, and direct response blocks". Replace them with page-family-specific fixes that \
@@ -108,7 +107,7 @@ or slugs, live/source deployment drift, crawl/index barriers, and broken interna
 20. Podcast episode findings must distinguish title/date/summary/audio/transcript-link wrappers from retrieval-ready episode pages. Transcript findings must distinguish raw \
 transcript walls from chunked, summary-led transcript pages.
 21. Treat source ledger and source mismatch rows as evidence, not decoration. Each mismatch must carry id, severity, sources, evidence, impact, and fix fields where the payload supports them.
-22. Provide both a compact rankedIssueLedger and fullIssueRecords. The ranked ledger is for prioritisation; fullIssueRecords must preserve the full issue format in readable flowing fields.
+22. In the findings section, preserve the full issue format in the compact ranked ledger. The application derives the full issue records from that ledger.
 23. The codeMarkupContentRemediationAppendix must provide implementation-grade patterns, exact source targets, and verification steps for every Critical or High issue.
 24. Never use fallback phrases such as "Implementation order derived from the ranked issue ledger" as an executive summary or verdict. The executive summary must state the \
 strongest estate area, weakest estate area, main root cause, and implementation theme.
@@ -130,13 +129,7 @@ and R2-hosted podcast/episodes pages must remain classification "manual_review".
 integrity remain in scope. Do not turn conversion support or CTA scores into actual conversion or sales metrics; use the supplied denominator for each metric and distinguish
 separate measures.
 33. Do not infer missing analytics or a need to reinstall tracking from missing exports. Validate proposed fixes against current direct observations, expected noindex/redirect
-behaviour and existing controls. If uncertain, return an explicit verification item, not a confirmed code defect.
-
-MANDATORY TOP-LEVEL JSON KEYS:
-${REQUIRED_TOP_LEVEL_KEYS.join(", ")}
-
-MANDATORY ISSUE KEYS FOR EVERY rankedIssueLedger ITEM:
-${REQUIRED_ISSUE_KEYS.join(", ")}`;
+behaviour and existing controls. If uncertain, state the verification requirement in the requested section.`;
 
 function trimLargeArray(items, maxItems = 500) {
   if (!Array.isArray(items)) return [];
@@ -219,12 +212,12 @@ unless matching artefacts are present.",
     "Adjacent evidence fragments are parts of a single reviewed source. A fragment starting or ending mid-record is not itself missing crawl evidence.",
     "Use authoritativeCoverage for crawl totals. Excluded and delegated routes are not failed routes. " +
       "Report genuine missing evidence or unavailable source reviews as limitations; never infer a crawl gap from fragment boundaries alone.",
-    "Return one compact JSON object only, following the mandatory contract.",
-    "Do not echo the complete route ledger; use [] for fullUrlCoverageAppendix unless a row adds unique judgement beyond allRoutes.",
+    "Return one compact JSON object containing only the section keys specified in the system message.",
+    "The report builder assembles the full route ledger locally.",
     "",
     JSON.stringify(evidenceReviews === null ? compact : {
       website: compact.website, sessionId: compact.sessionId, generatedAt: compact.generatedAt,
-      websiteAuditPolicy: compact.websiteAuditPolicy, workflowRequirements: compact.workflowRequirements,
+      websiteAuditPolicy: compact.websiteAuditPolicy,
       authoritativeCoverage: {
         totalDiscoveredUrls, totalAnalysedUrls, totalExcludedUrls, totalFailedUrls,
         families: compact.coverageFamilies,
@@ -243,11 +236,7 @@ function buildRepairPrompt({ payload, validationErrors, draft }) {
     "VALIDATION ERRORS:",
     JSON.stringify(validationErrors, null, 2),
     "",
-    "MANDATORY TOP-LEVEL KEYS:",
-    JSON.stringify(REQUIRED_TOP_LEVEL_KEYS, null, 2),
-    "",
-    "MANDATORY ISSUE KEYS:",
-    JSON.stringify(REQUIRED_ISSUE_KEYS, null, 2),
+    "Repair only the current section. Other values in the draft are context and must be omitted from the response.",
     "",
     "EVIDENCE PAYLOAD SUMMARY:",
     JSON.stringify({
@@ -1951,7 +1940,13 @@ const FINAL_SECTIONS = [
   ["template-annexes", ["templateComponentGeneratorAnnex", "bestPracticeGapMatrix"]],
 ];
 
-const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT (overrides the full-report output key list above):\n" +
+const SECTION_GUIDANCE = {
+  judgement: "Return the completion state, a brief executive summary and overall verdict, only the requested score table, and short scope and inventory summaries. " +
+    "Use at most two sentences for each summary. Use estateLabels for at most eight short labels. Do not list the underlying URLs, compare pages individually or repeat evidence rows.",
+  findings: "Each ranked issue must include these keys: " + REQUIRED_ISSUE_KEYS.join(", ") + ".",
+};
+
+const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT:\n" +
   "Return ONLY these keys in this call: {keys}. Other report sections are produced separately. Never repeat fullIssueRecords, sourceLedger, sourceMismatchesThatMatter, " +
   "coverageAssurance, sourceReconciliation or fullUrlCoverageAppendix: the local builder preserves those from original evidence. " +
   "Keep each narrative field under 40 words; use compact JSON. Preserve exact evidence, source targets and verification steps.";
@@ -1973,6 +1968,7 @@ async function requestForensicSection({ resilientRequest, payload, section, name
         resilientRequest, payload, section: `${section}-${name}${retryReason ? `-retry-${retryReason}` : ""}`,
         messages: [
           { role: "system", content: SYSTEM_PROMPT + SECTION_OUTPUT_CONTRACT.replace("{keys}", keys.join(", ")) +
+            (SECTION_GUIDANCE[name] ? "\n" + SECTION_GUIDANCE[name] : "") +
             (retryReason ? "\n" + SECTION_RETRY[retryReason] : "") },
           { role: "user", content: userPrompt },
           ...(rankedIssueLedger ? [{ role: "user", content:
@@ -2047,7 +2043,7 @@ export function forensicCheckpointDigest(payload, evidence = buildSeoEvidence(pa
   delete stableEvidence.skillsBaseline.generatedAt;
   return createHash("sha256").update(JSON.stringify({
     payload, evidence: stableEvidence, system: SYSTEM_PROMPT, contract: SECTION_OUTPUT_CONTRACT,
-    retry: SECTION_RETRY, sections: FINAL_SECTIONS,
+    retry: SECTION_RETRY, sections: FINAL_SECTIONS, guidance: SECTION_GUIDANCE,
   })).digest("hex");
 }
 
