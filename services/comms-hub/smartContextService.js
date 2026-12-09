@@ -25,7 +25,7 @@ const INTEREST_ALIASES = Object.freeze({
   banking: ["bank", "banking", "finance", "financial", "fintech"],
   logistics: ["logistics", "supply chain", "warehouse", "shipping", "freight"],
   cybersecurity: ["cyber", "cybersecurity", "security", "breach", "ransomware"],
-  education: ["education", "school", "student", "learning", "teacher"],
+  education: ["education", "school", "student", "teacher", "classroom", "university", "educator"],
   environment: ["environment", "climate", "sustainability", "green", "wildlife", "energy"],
   government: ["government", "public sector", "policy", "council"],
   manufacturing: ["manufacturing", "factory", "industrial", "maintenance"],
@@ -215,6 +215,16 @@ function scoreBook(book, queryTokens, interests, style) {
   }
   for (const interest of interests) {
     if (haystack.includes(interest)) { score += 4; reasons.push(`interest:${interest}`); }
+  }
+  const audience = [book.audience, book.whoThisBookIsFor].filter(Boolean).join(" ").toLowerCase();
+  const workplaceAudience = /\b(?:hr|human resources|managers?|team leaders?|workplace)\b/;
+  if (interests.includes("work") && workplaceAudience.test(audience)) {
+    score += 6;
+    reasons.push("audience:workplace");
+  }
+  if (style === "beginner_accessible" && /\b(?:non-technical|non technical|beginners?|plain english)\b/.test(audience)) {
+    score += 3;
+    reasons.push("audience:beginner");
   }
   if (style === "technical_deep_dive" && /technical|practical|architecture|case stud|implementation/.test(haystack)) score += 1;
   if (style === "beginner_accessible" && /plain english|non-technical|non technical|clear|accessible|grounded/.test(haystack)) score += 1;
