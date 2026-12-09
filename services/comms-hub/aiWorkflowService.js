@@ -24,7 +24,7 @@ import { buildSmartResponseIntelligence, smartResponsePromptGuidance } from "./s
 import { classifyBrandGrounding, officialWebsiteEvidence, brandGroundingPromptGuidance, normaliseCogniPalBrandIdentity, unverifiedBrandFallback } from "./brandGroundingService.js";
 import { buildConversationalIntelligence, conversationalIntelligencePromptGuidance, deterministicConversationalDraft } from "./conversationalIntelligenceService.js";
 import { formPromptGuidance } from "./formOrchestrationService.js";
-import { formProcessingForAi, formProcessingPromptGuidance } from "./formProcessingService.js";
+import { formProcessingForAi, formProcessingPromptGuidance, isSubmissionOnlyPodcastAssessment } from "./formProcessingService.js";
 import { primaryHoldReason } from "./domain/autonomyOutcome.js";
 import {
   assessConversationConduct,
@@ -473,12 +473,14 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         transcript,
       };
       const aiRequest = this.requestAi.bind(this);
+      const submissionOnlyAssessment = operation === "form_submission" && conversation.channel === "form" && isSubmissionOnlyPodcastAssessment(formProcessing);
       const triage = await requestJson(aiRequest, "commsHubTriage", [
         "Classify the current inbound request using only the supplied messages. Earlier quoted messages and courtesy openings are context, not a new intent.",
         "Score concrete reputational harm, not mere dissatisfaction: routine navigation, form referral and clarification are low risk absent specific harm signals.",
         "Return JSON with: intent, confidence, urgency, commercialValue, reputationalRisk, customerImpact, rationale.",
         "Allowed intents: general_enquiry, case_study_contribution, podcast_contribution, support_request, commercial_enquiry, complaint, social_engagement, spam, unknown.",
         "All score fields must be numbers from 0 to 1. Never invent facts.",
+        formProcessing?.digest ? "The verified form type supplies the purpose of the submission. A relevant contribution is not spam merely because it is an example, has no measurable claims, or includes publication restrictions. Retain abuse, scam, and security review for actual evidence of risk." : "",
         smartGuidance,
         conversationalGuidance,
         liveContentGuidance,
@@ -561,7 +563,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         ? redactBadLanguageForAi(searchQueryBase, 8000)
         : searchQueryBase;
       const firstPartyEvidence = firstPartyBookEvidence(smartContext);
-      const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind);
+      const skipKnowledgeSearch = Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind || submissionOnlyAssessment);
       const aiSearchEvidence = skipKnowledgeSearch
         ? []
         : await this.context.aiSearch.searchApproved(searchQuery, {
@@ -582,7 +584,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         firstPartyCatalogueEvidenceCount: firstPartyEvidence.length,
         aiSearchEvidenceCount: aiSearchEvidence.length,
         skippedForClarification: conversationalIntelligence.clarificationRequired,
-        skippedForDeterministicResponse: skipKnowledgeSearch,
+        skippedForDeterministicResponse: Boolean(spamSuppressed || conversationalIntelligence.deterministicResponseKind),
+        skippedForSubmissionOnlyAssessment: submissionOnlyAssessment,
       };
       const rejectedEvidence = [];
       const evidence = rawEvidence.flatMap((item) => {
@@ -645,7 +648,9 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       });
       const responseGuidance = smartResponsePromptGuidance(responseIntelligence);
       const draftEvidence = brandGrounding.required ? officialWebsiteEvidence(evidence) : evidence;
-      const brandGuidance = brandGroundingPromptGuidance(brandGrounding, draftEvidence);
+      const brandGuidance = submissionOnlyAssessment
+        ? "Assess only the supplied submission fields; do not make claims about Jonathan, his podcast, publication, dates, or booking. Do not claim to have verified external material."
+        : brandGroundingPromptGuidance(brandGrounding, draftEvidence);
       const jotformGuidance = formPromptGuidance(responseIntelligence.formDecision);
       const verifiedFormGuidance = formProcessingPromptGuidance(formProcessing);
       // A selected Jotform route is grounded by AIMS' own allow-listed form registry rather than
@@ -679,7 +684,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const conversationalDraft = deterministicConversationalDraft(conversationalIntelligence, { channel: conversation.channel });
       const formHandoffDraft = conversationalDraft ? null : deterministicFormHandoffDraft(responseIntelligence.formDecision);
       const catalogueDraft = conversationalDraft || formHandoffDraft ? null : verifiedBookDiscoveryDraft(smartContext, effectivePolicy);
-      const brandFallbackDraft = brandGrounding.required && draftEvidence.length === 0 && !conversationalDraft && !formHandoffDraft && !catalogueDraft
+      const brandFallbackDraft = !submissionOnlyAssessment && brandGrounding.required && draftEvidence.length === 0 && !conversationalDraft && !formHandoffDraft && !catalogueDraft
         ? { bodyText: unverifiedBrandFallback({ channel: conversation.channel }), evidenceSourceReferences: [] }
         : null;
       const draftCall = spamSuppressed
