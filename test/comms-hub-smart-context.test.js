@@ -257,3 +257,15 @@ test("book reference resolution does not select a title from an ambiguous earlie
   ] });
   assert.notEqual(context.engagementMode, "book_reference");
 });
+
+
+test("email follow-up retains the named workplace book and no-link preference", () => {
+  const context = buildSmartConversationContext({ channel: "email", workflow: "email_inbox", messages: [
+    message("m1", "inbound", "Which book would you recommend for a beginner learning AI at work?"),
+    message("m2", "outbound", "The best fit is AI Literacy for the Modern Workplace."),
+    message("m3", "inbound", "Would this book also be suitable for an HR team with no technical background? Please answer in two sentences, without links."),
+  ] });
+  assert.equal(context.engagementMode, "book_reference");
+  assert.equal(context.memory.linkPreference, "no_links");
+  assert.equal(context.verifiedBookCandidates[0]?.title, "AI Literacy for the Modern Workplace");
+});

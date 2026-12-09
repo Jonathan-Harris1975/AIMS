@@ -1,0 +1,49 @@
+name: Outreach campaign acceptance
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'test/outreach-acceptance-20261209' &&
+      github.actor == 'Jonathan-Harris1975'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Campaign eligibility, outbox and suppression
+        run: node --test --test-concurrency=1 --test-timeout=60000 test/book-feature-campaign.test.js test/outreach-guest-article-run-ledger.test.js
+      - name: Controlled dispatch and inbound dialogue
+        run: node --test --test-concurrency=1 --test-timeout=60000 test/outreach-controlled-background-dispatch.test.js test/outreach-dialogue-handoff.test.js
+      - name: Deployed outreach health (read only)
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const config = readFileSync('config/production.defaults.env', 'utf8');
+          const origin = new URL(config.match(/^COMMS_HUB_PUBLIC_BASE_URL=(.+)$/m)[1].trim());
+          assert.equal(origin.protocol, 'https:');
+          const response = await fetch(new URL('/outreach/health', origin), {redirect: 'error', signal: AbortSignal.timeout(20000)});
+          assert.equal(response.status, 200);
+          const body = await response.json();
+          assert.equal(body.ok, true);
+          assert.equal(body.service, 'outreach');
+          console.log('Public health only; no prospect or controlled delivery verified.');
+          JS
