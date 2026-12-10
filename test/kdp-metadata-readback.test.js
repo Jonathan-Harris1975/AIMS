@@ -42,6 +42,14 @@ test('metadata readback rejects partial or stale descriptions even when the fiel
   }
 })
 
+test('metadata readback fails closed when KDP keyword slots are missing or malformed', () => {
+  assert.doesNotThrow(() => metadataChangesApplied({ ...base, keywords: undefined }, {
+    keywords: ['one'],
+  }))
+  assert.equal(metadataChangesApplied({ ...base, keywords: undefined }, { keywords: ['one'] }), false)
+  assert.equal(metadataChangesApplied({ ...base, keywords: [42] }, { keywords: ['one'] }), false)
+})
+
 test('metadata readback rejects a keyword mismatch in any of the seven slots', () => {
   assert.equal(metadataChangesApplied({
     ...base,
