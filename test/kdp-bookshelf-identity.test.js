@@ -97,7 +97,7 @@ test('known-title fast path only accepts an independently observed signed-in pri
 });
 
 test('a pricing form without an ASIN needs one fresh Kindle association and all exact setup paths', async () => {
-  const { assertKindleBookshelfIdentity, requireKindlePricingFormIdentity, setupPageUrl } = await import('../services/kdp/engine/kdpMetadata.ts');
+  const { assertKindleBookshelfIdentity, requireKindlePricingFormIdentity, pricingFormIdentityFailureCode, setupPageUrl } = await import('../services/kdp/engine/kdpMetadata.ts');
   const ref = { titleId: 'A12345678900', format: 'kindle', asin: 'B0DMYF3YH3' };
   assert.doesNotThrow(() => assertKindleBookshelfIdentity([ref], ref.titleId, ref.asin));
   assert.throws(() => assertKindleBookshelfIdentity([ref, { ...ref, titleId: 'A12345678901' }], ref.titleId, ref.asin), /uniquely bind/);
@@ -106,8 +106,21 @@ test('a pricing form without an ASIN needs one fresh Kindle association and all 
   const form = { title: 'Exact title', details: url('details'), content: url('content') };
   const page = { url: () => url('pricing'), evaluate: async () => form };
   await requireKindlePricingFormIdentity(page, ref.titleId, form.title);
+  assert.equal(pricingFormIdentityFailureCode(form, ref.titleId, form.title, url('pricing')), null);
+  assert.equal(pricingFormIdentityFailureCode({ ...form, title: '' }, ref.titleId, form.title, url('pricing')),
+    'pricing_identity_visible_title_missing');
+  assert.equal(pricingFormIdentityFailureCode({ ...form, title: 'Different title' }, ref.titleId, form.title, url('pricing')),
+    'pricing_identity_visible_title_mismatch');
+  assert.equal(pricingFormIdentityFailureCode(form, ref.titleId, form.title, url('details')),
+    'pricing_identity_pricing_route_mismatch');
+  assert.equal(pricingFormIdentityFailureCode({ ...form, details: url('content') }, ref.titleId, form.title, url('pricing')),
+    'pricing_identity_details_link_mismatch');
+  assert.equal(pricingFormIdentityFailureCode({ ...form, content: url('pricing') }, ref.titleId, form.title, url('pricing')),
+    'pricing_identity_content_link_mismatch');
   form.content = 'https://example.test' + new URL(form.content).pathname;
   await assert.rejects(requireKindlePricingFormIdentity(page, ref.titleId, form.title), /exact setup identity/);
+  await assert.rejects(requireKindlePricingFormIdentity(page, ref.titleId, form.title),
+    { code: 'pricing_identity_content_link_mismatch' });
 });
 
 test('overlapping full metadata consumers share one scan and a later caller can retry its failure', async () => {
