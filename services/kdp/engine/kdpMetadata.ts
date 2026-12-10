@@ -445,6 +445,28 @@ function exactSetupStep(actual: string, titleId: string, step: 'details' | 'cont
   } catch { return false }
 }
 
+/** Return a stable, redacted reason when the live pricing form cannot be bound to the exact Kindle title. */
+export function pricingFormIdentityFailureCode(
+  form: { title?: string; details?: string; content?: string },
+  titleId: string,
+  title: string,
+  actualUrl: string,
+): string | null {
+  const visibleTitle = String(form?.title || '').trim()
+  if (!visibleTitle) return 'pricing_identity_visible_title_missing'
+  if (visibleTitle.normalize('NFKC') !== String(title || '').trim().normalize('NFKC')) {
+    return 'pricing_identity_visible_title_mismatch'
+  }
+  if (!exactSetupStep(actualUrl, titleId, 'pricing')) return 'pricing_identity_pricing_route_mismatch'
+  if (!exactSetupStep(String(form?.details || ''), titleId, 'details')) {
+    return 'pricing_identity_details_link_mismatch'
+  }
+  if (!exactSetupStep(String(form?.content || ''), titleId, 'content')) {
+    return 'pricing_identity_content_link_mismatch'
+  }
+  return null
+}
+
 export function assertKindleBookshelfIdentity(refs: TitleFormatRef[], titleId: string, asin: string): void {
   const matching = refs.filter(ref => ref.format === 'kindle' && (ref.titleId === titleId || ref.asin === asin))
   if (matching.length !== 1 || matching[0].titleId !== titleId || matching[0].asin !== asin || matching[0].asinConflict) {
@@ -463,10 +485,10 @@ export async function requireKindlePricingFormIdentity(page: Page, titleId: stri
     const link = (step: string) => document.querySelector<HTMLAnchorElement>(`#book-setup-navigation-bar-${step}-link`)?.href ?? ''
     return { title: title?.getClientRects().length ? title.innerText.trim() : '', details: link('details'), content: link('content') }
   })
-  if (!title.trim() || form.title.normalize('NFKC') !== title.trim().normalize('NFKC') ||
-      !exactSetupStep(page.url(), titleId, 'pricing') || !exactSetupStep(form.details, titleId, 'details') ||
-      !exactSetupStep(form.content, titleId, 'content')) {
-    throw new KdpClientError('Signed-in Kindle pricing form did not confirm the exact setup identity.', 'pricing_form_identity_unverified')
+  const failureCode = pricingFormIdentityFailureCode(form, titleId, title, page.url())
+  if (failureCode) {
+    // Persist only a machine-safe stage/reason code; never put the title or page contents in diagnostics.
+    throw new KdpClientError('Signed-in Kindle pricing form did not confirm the exact setup identity.', failureCode)
   }
 }
 
