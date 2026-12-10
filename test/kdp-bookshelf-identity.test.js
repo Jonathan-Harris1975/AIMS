@@ -96,6 +96,25 @@ test('known-title fast path only accepts an independently observed signed-in pri
   assert.throws(() => requireFreshPricingAsin('not-an-asin', 'B0DMYF3YH3'), /independently confirm/);
 });
 
+test('overlapping full metadata consumers share one scan and a later caller can retry its failure', async () => {
+  const { syncAllBookMetadata } = await import('../services/kdp/engine/kdpMetadata.ts');
+  let scans = 0;
+  let failScan;
+  const start = () => {
+    scans++;
+    return new Promise((_resolve, reject) => { failScan = reject; });
+  };
+  const first = syncAllBookMetadata(start);
+  assert.equal(syncAllBookMetadata(start), first);
+  assert.equal(scans, 1);
+  failScan(new Error('temporary provider failure'));
+  await assert.rejects(first, /temporary provider failure/);
+
+  const recovered = { books: [], stats: { complete: true } };
+  assert.equal(await syncAllBookMetadata(async () => { scans++; return recovered; }), recovered);
+  assert.equal(scans, 2);
+});
+
 test('Bookshelf follows a verified same-origin next-page URL instead of a flaky click', async () => {
   const page = {
     index: 0,
