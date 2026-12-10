@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Page } from 'playwright-core'
+import { normaliseDescription } from '../metadataValues.js'
 import { KdpAuthError, KdpClientError } from './kdpClient.ts'
 import { fetchBookMetadata, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
 import { kdpGoto } from './kdpHttp.ts'
@@ -277,49 +278,17 @@ function keywordSlots(keywords: string[]): string[] {
   return slots.slice(0, 7)
 }
 
-function stripHtml(html: string): string {
-  let text = ''
-  let inTag = false
-  for (const character of html) {
-    if (character === '<') {
-      inTag = true
-      text += ' '
-    } else if (character === '>') {
-      inTag = false
-    } else if (!inTag) {
-      text += character
-    }
-  }
-  return text
-    .replaceAll(/&nbsp;/gi, ' ')
-    .replaceAll('&amp;', '&')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function changesApplied(book: KdpBookMetadata, changes: KdpMetadataChanges): boolean {
-  if (changes.title !== undefined && book.title.trim() !== changes.title.trim()) {
-    return false
-  }
-  if (changes.subtitle !== undefined && book.subtitle.trim() !== changes.subtitle.trim()) {
-    return false
-  }
-  if (changes.description !== undefined && book.description.trim() !== changes.description.trim()) {
-    return false
-  }
+export function metadataChangesApplied(book: KdpBookMetadata, changes: KdpMetadataChanges): boolean {
+  if (changes.title !== undefined && book.title.trim() !== changes.title.trim()) return false
+  if (changes.subtitle !== undefined && book.subtitle.trim() !== changes.subtitle.trim()) return false
+  if (changes.description !== undefined && book.description.trim() !== changes.description.trim()) return false
   if (changes.descriptionHtml !== undefined) {
-    const expected = stripHtml(changes.descriptionHtml)
-    const actual = stripHtml(book.description)
-    if (!expected || !actual) return false
-    const probe = expected.slice(0, Math.min(80, expected.length))
-    if (!actual.includes(probe) && !expected.includes(actual.slice(0, 80))) return false
+    const expected = normaliseDescription(changes.descriptionHtml)
+    const actual = normaliseDescription(book.description)
+    if (!expected || actual !== expected) return false
   }
-  if (changes.seriesTitle !== undefined && book.seriesTitle.trim() !== changes.seriesTitle.trim()) {
-    return false
-  }
-  if (changes.seriesNumber !== undefined && book.seriesNumber.trim() !== changes.seriesNumber.trim()) {
-    return false
-  }
+  if (changes.seriesTitle !== undefined && book.seriesTitle.trim() !== changes.seriesTitle.trim()) return false
+  if (changes.seriesNumber !== undefined && book.seriesNumber.trim() !== changes.seriesNumber.trim()) return false
   if (changes.keywords !== undefined) {
     const expected = keywordSlots(changes.keywords)
     const actual = keywordSlots(book.keywords)
@@ -338,10 +307,6 @@ async function finalizeMetadataSave(
   fillResult: FillResult,
 ): Promise<KdpMetadataUpdateResult> {
   const pageErrors = await filterActionablePageErrors(page, await collectPageErrors(page))
-  const stillOnDetails = page.url().includes('/details')
-  const leftDetails =
-    !stillOnDetails && page.url().includes(`/title-setup/${format}/`)
-  const onPageDescLen = await readOnPageDescriptionLength(page, format)
   const parsePage = await page.context().newPage()
   let refreshed: KdpBookMetadata | null = null
   try {
@@ -350,28 +315,8 @@ async function finalizeMetadataSave(
     await parsePage.close().catch(() => {})
   }
 
-  const descriptionOk =
-    changes.descriptionHtml === undefined ||
-    (refreshed && changesApplied(refreshed, changes)) ||
-    onPageDescLen > 50 ||
-    (leftDetails && onPageDescLen > 0)
-
-  if (refreshed && changesApplied(refreshed, changes)) {
+  if (refreshed && metadataChangesApplied(refreshed, changes)) {
     await patchBookInCache(refreshed)
-    return {
-      titleId,
-      format,
-      dryRun: false,
-      filled: fillResult.filled,
-      skipped: fillResult.skipped,
-      saved: true,
-      errors: [],
-      book: refreshed,
-    }
-  }
-
-  if ((leftDetails || stillOnDetails) && descriptionOk && pageErrors.length === 0) {
-    if (refreshed) await patchBookInCache(refreshed)
     return {
       titleId,
       format,
@@ -391,10 +336,9 @@ async function finalizeMetadataSave(
     filled: fillResult.filled,
     skipped: fillResult.skipped,
     saved: false,
-    errors:
-      pageErrors.length > 0
-        ? pageErrors
-        : ['Changes were not applied on KDP. Re-read metadata did not match the requested update.'],
+    errors: pageErrors.length > 0
+      ? pageErrors
+      : ['Changes were not applied on KDP. Re-read metadata did not match the requested update.'],
     book: refreshed,
   }
 }
