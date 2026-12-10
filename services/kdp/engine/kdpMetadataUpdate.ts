@@ -296,15 +296,17 @@ function keywordSlots(keywords: string[]): string[] {
 export function metadataChangesApplied(book: KdpBookMetadata, changes: KdpMetadataChanges): boolean {
   if (changes.title !== undefined && book.title.trim() !== changes.title.trim()) return false
   if (changes.subtitle !== undefined && book.subtitle.trim() !== changes.subtitle.trim()) return false
-  if (changes.description !== undefined && book.description.trim() !== changes.description.trim()) return false
   if (changes.descriptionHtml !== undefined) {
     const expected = normaliseDescription(changes.descriptionHtml)
     const actual = normaliseDescription(book.description)
-    if (!expected || actual !== expected) return false
+    if (actual !== expected) return false
+  } else if (changes.description !== undefined && book.description.trim() !== changes.description.trim()) {
+    return false
   }
   if (changes.seriesTitle !== undefined && book.seriesTitle.trim() !== changes.seriesTitle.trim()) return false
   if (changes.seriesNumber !== undefined && book.seriesNumber.trim() !== changes.seriesNumber.trim()) return false
   if (changes.keywords !== undefined) {
+    // KDP normalizes keyword casing in its editor readback; other metadata fields require exact case.
     const expected = keywordSlots(changes.keywords)
     const actual = keywordSlots(book.keywords)
     for (let i = 0; i < 7; i++) {
