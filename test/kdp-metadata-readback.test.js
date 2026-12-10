@@ -22,6 +22,14 @@ test('metadata readback accepts equivalent description markup and complete keywo
   }), true)
 })
 
+test('metadata readback accepts an intentional empty description and follows form precedence', () => {
+  assert.equal(metadataChangesApplied({ ...base, description: '' }, { descriptionHtml: '' }), true)
+  assert.equal(metadataChangesApplied({ ...base, description: 'HTML description wins' }, {
+    description: 'Unused plain text',
+    descriptionHtml: '<p>HTML description wins</p>',
+  }), true)
+})
+
 test('metadata readback rejects partial or stale descriptions even when the field is non-empty', () => {
   for (const description of [
     'Requested description with the full text. Previous trailing copy.',
