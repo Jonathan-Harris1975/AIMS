@@ -632,11 +632,18 @@ export function assertBookshelfCoverage(uniqueTitleIds: number, accountCount: nu
   }
 }
 
-export async function syncAllBookMetadata(): Promise<KdpMetadataCache> {
-  return withKdpPages(async ({ action, parse }) => {
+let activeFullMetadataSync: Promise<KdpMetadataCache> | undefined
+
+export function syncAllBookMetadata(usePages = withKdpPages): Promise<KdpMetadataCache> {
+  // Scheduled consumers can request the same inventory while a full scan is
+  // still in progress. Share its result before entering the browser queue.
+  activeFullMetadataSync ??= usePages(async ({ action, parse }) => {
     const scan = await scanCompleteBookshelf(action)
     return syncBooksFromRefs(action, parse, scan)
+  }).finally(() => {
+    activeFullMetadataSync = undefined
   })
+  return activeFullMetadataSync
 }
 
 export type BookshelfListItem = {
