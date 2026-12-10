@@ -76,6 +76,48 @@ async function fontQA(file) {
   return { embeddedFonts: true };
 }
 
+// Do not feed existing pages through text-only reflow if doing so would mix
+// page furniture into copy or leave an invalid page-numbered contents list.
+export function assertSafePrintReflow(rawText) {
+  const pages = String(rawText || "").replace(/\r/g, "").split("\f");
+  const numberedFooters = pages.filter(page =>
+    /^(?:page\s+)?\d{1,3}$/i.test(page.trimEnd().split("\n").at(-1)?.trim() || "")).length;
+  const pageNumberedContents = pages.slice(0, 12).some(page =>
+    /^(?:table of )?contents\s*$/im.test(page) &&
+    page.split("\n").filter(line => /\.{2,}|(?:chapter|appendix).*\s\d{1,3}\s*$/i.test(line)).length >= 2);
+  if (numberedFooters >= 2 || pageNumberedContents) {
+    throw new Error("Print source contains page numbering or a numbered contents list; a layout-preserving print PDF is required.");
+  }
+}
+
+function pageSignatures(raw) {
+  const pages = String(raw || "").replace(/\r/g, "").split("\f");
+  if (pages.at(-1)?.trim() === "") pages.pop();
+  return pages.map(page => page.replace(/\s+/gu, " ").trim());
+}
+
+export function assertNativePrintLayout(sourceInfo, embeddedInfo, rawSource, rawEmbedded) {
+  const sameGeometry = embeddedInfo.pages === sourceInfo.pages &&
+    Math.abs(embeddedInfo.widthPt - sourceInfo.widthPt) < 0.25 &&
+    Math.abs(embeddedInfo.heightPt - sourceInfo.heightPt) < 0.25;
+  const sourcePages = pageSignatures(rawSource);
+  const embeddedPages = pageSignatures(rawEmbedded);
+  if (!sameGeometry || sourcePages.length !== sourceInfo.pages ||
+      embeddedPages.length !== sourcePages.length ||
+      !sourcePages.some(Boolean) || sourcePages.some((page, i) => page !== embeddedPages[i])) {
+    throw new Error("Font embedding changed the native interior geometry or its page-by-page text.");
+  }
+}
+
+async function embedNativePrintFonts(source, destination) {
+  await runBin("gs", [
+    "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=pdfwrite",
+    "-dEmbedAllFonts=true", "-dSubsetFonts=true", "-dAutoRotatePages=/None",
+    "-dDownsampleColorImages=false", "-dDownsampleGrayImages=false", "-dDownsampleMonoImages=false",
+    "-sOutputFile=" + destination, "-c", "<</NeverEmbed []>> setdistillerparams", "-f", source,
+  ]);
+}
+
 async function hasRasterImages(file) {
   const lines = (await runBin("pdfimages", ["-list", file])).trim().split("\n");
   return lines.slice(2).some(line => /^\s*\d+\s+\d+\s+/.test(line));
@@ -160,13 +202,21 @@ export async function coverArt(book, fetchCover = fetch) {
   }
 }
 
+export function printCoverBlurb(value) {
+  const blurb = String(value || "").trim();
+  if (blurb.length <= 700) return blurb;
+  const complete = blurb.slice(0, 700).match(/.*[.!?](?=\s|$)/s)?.[0]?.trim();
+  if (!complete) throw new Error("Cover blurb is too long and has no full sentence within the print limit.");
+  return complete;
+}
+
 async function renderCover(book, format, pages, art, file) {
   const dim = calculatePrintCover(format, pages);
   const title = htmlEscape(book.title);
   const author = htmlEscape(book.author);
   const rawBlurb = String(book.shortDescription || book.description || book.summary || "").trim();
   if (!rawBlurb || !book.title || !book.author) throw new Error("Cover cannot be produced without genuine book metadata.");
-  const description = htmlEscape(rawBlurb.slice(0, 700).replace(/\s+\S*$/, "").trim());
+  const description = htmlEscape(printCoverBlurb(rawBlurb));
   const frontX = dim.outer + dim.panelW + dim.spine;
   const backX = dim.outer;
   const artWidth = Math.min(4, dim.panelW - 1.5);
@@ -216,19 +266,31 @@ export async function createPrintAssets(book, format, options = {}) {
     const source = await getObjectAsBuffer("kdp", book.manuscriptR2Key, { maxBytes: SOURCE_LIMIT });
     await fs.writeFile(original, source, { mode: 0o600 });
     const sourceInfo = await pdfInfo(original);
-    const sourceText = validatePrintSourceText(await runBin("pdftotext", ["-raw", "-enc", "UTF-8", original, "-"]));
+    const sourceRaw = await runBin("pdftotext", ["-raw", "-enc", "UTF-8", original, "-"]);
+    const sourceText = validatePrintSourceText(sourceRaw);
     const originalTrim = Math.abs(sourceInfo.widthPt - 432) < 0.25 &&
       Math.abs(sourceInfo.heightPt - 648) < 0.25;
     let converted = false;
+    let embeddedNativeFonts = false;
     if (originalTrim) {
       await fs.copyFile(original, interior);
-      try { await fontQA(interior); } catch {
-        if (await hasRasterImages(original)) throw new Error("Original trim PDF has unembedded fonts and images; source re-layout required.");
-        converted = true;
-        await reflowTextPdf(sourceText.plain, interior);
+      try {
+        await fontQA(interior);
+      } catch (error) {
+        if (error?.message !== "Print PDF contains an unembedded font.") throw error;
+        // A font repair must not turn a typeset book into continuous prose.
+        // Keep the original pagination and verify every page before proceeding.
+        const embedded = path.join(work, "font-embedded.pdf");
+        await embedNativePrintFonts(original, embedded);
+        await fontQA(embedded);
+        assertNativePrintLayout(sourceInfo, await pdfInfo(embedded), sourceRaw,
+          await runBin("pdftotext", ["-raw", "-enc", "UTF-8", embedded, "-"]));
+        await fs.rename(embedded, interior);
+        embeddedNativeFonts = true;
       }
     } else {
       if (await hasRasterImages(original)) throw new Error("Non-6x9 source PDF includes images; safe automatic reflow requires image-preserving source files.");
+      assertSafePrintReflow(sourceRaw);
       converted = true;
       await reflowTextPdf(sourceText.plain, interior);
     }
@@ -271,11 +333,12 @@ export async function createPrintAssets(book, format, options = {}) {
       schemaVersion: 1, ebookId: book.ebookId, format, title: book.title, author: book.author,
       sourceR2Key: book.manuscriptR2Key, sourceSha256: digest(source),
       sourcePageCount: sourceInfo.pages, finalPageCount: info.pages,
-      finalTrimIn: [W, H], reflowed: converted,
+      finalTrimIn: [W, H], reflowed: converted, embeddedNativeFonts,
       interiorR2Key: interiorKey, interiorSha256: interiorHash,
       coverR2Key: coverKey, coverSha256: coverHash, coverArtworkSha256: art.sha256,
       coverSizeIn: [coverSpec.width, coverSpec.height], coverSpec: coverSpec.specification,
-      automaticallyChecked: ["source-text-word-sequence", "print-trim", "interior-fonts", "cover-trim", "cover-fonts"],
+      automaticallyChecked: ["source-text-word-sequence", "print-trim", "interior-fonts", "cover-trim", "cover-fonts",
+        ...(embeddedNativeFonts ? ["native-page-count-and-page-text"] : [])],
       requiresKdpPreview: true, requiresLiveRoyaltyCheck: true,
       createdAt: new Date().toISOString(),
     };

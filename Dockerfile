@@ -42,6 +42,7 @@ RUN echo "[build] runtime packages" \
     ffmpeg \
     chromium \
     poppler-utils \
+    ghostscript \
     font-dejavu \
  && command -v chromium >/dev/null \
  && command -v ffmpeg >/dev/null \
@@ -50,6 +51,7 @@ RUN echo "[build] runtime packages" \
  && command -v pdftotext >/dev/null \
  && command -v pdffonts >/dev/null \
  && command -v pdfimages >/dev/null \
+ && command -v gs >/dev/null \
  && command -v dumb-init >/dev/null
 
 # Install production dependencies before copying the app for better build caching.
