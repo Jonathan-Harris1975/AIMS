@@ -90,7 +90,8 @@ function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPri
   const signedIn = { asin: liveAsin, royaltyPlan: '70_PERCENT', fileSizeKb: '400',
     prices: { UK: ukPrice, US: '7.99', DE: '6.49' } }
   let url, clicks = 0, fills = 0
-  const page = { url: () => url, waitForFunction: async () => {}, evaluate: async () => structuredClone(signedIn) }
+  const page = { url: () => url, waitForFunction: async () => {}, evaluate: async () => structuredClone(signedIn),
+    context: () => ({ newPage: async () => ({ close: async () => {} }) }) }
   const deps = {
     usePage: fn => fn(page),
     navigate: async (_, dest) => { url = dest; return { ok: () => true } },
@@ -120,6 +121,38 @@ test('guarded royalty submission touches only the verified UK price then clicks 
 test('guarded royalty preflight refuses a changed ASIN or stale current price before editing', async () => {
   for (const bad of [{ liveAsin: 'B099999999' }, { ukPrice: '5.99' }]) {
     const p = guardedPage(bad)
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), KdpGuardedPricePreflightError)
+    assert.equal(p.fills(), 0)
+    assert.equal(p.clicks(), 0)
+  }
+})
+
+test('pricing without a form ASIN requires a fresh Bookshelf binding and checks the form twice', async () => {
+  const p = guardedPage({ liveAsin: '' })
+  p.intent.title = 'Exact signed-in title'
+  const checks = []
+  p.deps.verifyBookshelf = async (_, titleId, asin) => {
+    assert.equal(titleId, p.intent.titleId)
+    assert.equal(asin, p.intent.asin)
+    checks.push('Bookshelf')
+  }
+  p.deps.verifyForm = async (_, titleId, title) => {
+    assert.equal(titleId, p.intent.titleId)
+    assert.equal(title, p.intent.title)
+    checks.push('form')
+  }
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.deepEqual(checks, ['form', 'Bookshelf', 'form'])
+  assert.equal(p.clicks(), 1)
+})
+
+test('pricing without a form ASIN refuses missing or conflicting fresh identity evidence', async () => {
+  for (const failing of ['verifyForm', 'verifyBookshelf']) {
+    const p = guardedPage({ liveAsin: '' })
+    p.intent.title = 'Exact signed-in title'
+    p.deps.verifyForm = async () => {}
+    p.deps.verifyBookshelf = async () => {}
+    p.deps[failing] = async () => { throw new Error('identity conflict') }
     await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), KdpGuardedPricePreflightError)
     assert.equal(p.fills(), 0)
     assert.equal(p.clicks(), 0)

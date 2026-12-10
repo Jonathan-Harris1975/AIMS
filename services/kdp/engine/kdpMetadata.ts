@@ -437,6 +437,39 @@ export function setupPageUrl(
   return `https://kdp.amazon.com/en_US/${setupPath}/${format}/${titleId}/${step}`
 }
 
+function exactSetupStep(actual: string, titleId: string, step: 'details' | 'content' | 'pricing'): boolean {
+  try {
+    const url = new URL(actual)
+    const expected = new URL(setupPageUrl('kindle', titleId, step))
+    return url.origin === expected.origin && url.pathname === expected.pathname
+  } catch { return false }
+}
+
+export function assertKindleBookshelfIdentity(refs: TitleFormatRef[], titleId: string, asin: string): void {
+  const matching = refs.filter(ref => ref.format === 'kindle' && (ref.titleId === titleId || ref.asin === asin))
+  if (matching.length !== 1 || matching[0].titleId !== titleId || matching[0].asin !== asin || matching[0].asinConflict) {
+    throw new KdpClientError('The fresh signed-in Bookshelf did not uniquely bind the Kindle title and ASIN.', 'bookshelf_pricing_identity_unverified')
+  }
+}
+
+export async function verifyKindleBookshelfIdentity(page: Page, titleId: string, asin: string): Promise<void> {
+  const shelf = await scanCompleteBookshelf(page)
+  assertKindleBookshelfIdentity(shelf.refs, titleId, asin)
+}
+
+export async function requireKindlePricingFormIdentity(page: Page, titleId: string, title: string): Promise<void> {
+  const form = await page.evaluate(() => {
+    const title = document.querySelector<HTMLElement>('#data-title-text')
+    const link = (step: string) => document.querySelector<HTMLAnchorElement>(`#book-setup-navigation-bar-${step}-link`)?.href ?? ''
+    return { title: title?.getClientRects().length ? title.innerText.trim() : '', details: link('details'), content: link('content') }
+  })
+  if (!title.trim() || form.title.normalize('NFKC') !== title.trim().normalize('NFKC') ||
+      !exactSetupStep(page.url(), titleId, 'pricing') || !exactSetupStep(form.details, titleId, 'details') ||
+      !exactSetupStep(form.content, titleId, 'content')) {
+    throw new KdpClientError('Signed-in Kindle pricing form did not confirm the exact setup identity.', 'pricing_form_identity_unverified')
+  }
+}
+
 function stripHtml(html: string): string {
   return html
     .replace(/<[^>]+>/g, ' ')
@@ -562,9 +595,17 @@ export async function fetchBookMetadata(
     }
   }
 
-  // A direct known-title refresh must independently prove the ASIN on this
-  // freshly authenticated page. The old cached Bookshelf link is not enough.
-  if (options.requireFreshPricingAsin) requireFreshPricingAsin(pricing.asin, ref.asin || '')
+  if (options.requireFreshPricingAsin) {
+    if (pricing.asin) {
+      requireFreshPricingAsin(pricing.asin, ref.asin || '')
+    } else {
+      // Some live pricing templates omit the ASIN. Bind the rendered editor
+      // to its exact setup, then prove the retail identifier independently
+      // through a fresh complete scan in the same authenticated context.
+      await requireKindlePricingFormIdentity(requestPage, ref.titleId, details.title)
+      await verifyKindleBookshelfIdentity(parsePage, ref.titleId, ref.asin || '')
+    }
+  }
 
   return {
     titleId: ref.titleId,
@@ -694,7 +735,8 @@ export async function syncBookMetadata(
   // A complete signed-in KDP snapshot and D1 already establish the title-ASIN
   // association for royalty-floor remediation. Avoid a second full Bookshelf
   // pagination pass, which timed out on each 19 November production price run.
-  // The direct path has a stricter gate: freshly observed pricing-page ASIN.
+  // The direct path requires a freshly observed ASIN or a fresh signed-in
+  // Bookshelf association corroborated by the actual pricing form.
   const knownTitle = expectedAsin !== undefined
   const knownAsin = String(expectedAsin || '').trim().toUpperCase()
   if (knownTitle && (format !== 'kindle' || !/^[A-Z0-9]{10,20}$/.test(titleId) ||
