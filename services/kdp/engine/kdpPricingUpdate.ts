@@ -3,7 +3,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Page } from 'playwright-core'
 import { KdpAuthError, KdpClientError } from './kdpClient.ts'
-import { fetchBookMetadata, requireFreshPricingAsin, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
+import { fetchBookMetadata, requireFreshPricingAsin, requireKindlePricingFormIdentity, setupPageUrl,
+  verifyKindleBookshelfIdentity, withKdpPage } from './kdpMetadata.ts'
 import { kdpGoto } from './kdpHttp.ts'
 import { kdpThrottle } from './kdpRateLimit.ts'
 import {
@@ -56,6 +57,7 @@ type FillResult = { filled: string[]; skipped: string[] }
 type ExactUkPriceIntent = {
   titleId: string
   asin: string
+  title?: string
   previousMinor: number
   targetMinor: number
 }
@@ -82,12 +84,14 @@ function exactPricingUrl(url: string, titleId: string): boolean {
   } catch { return false }
 }
 
-async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number) {
+async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number,
+  allowVerifiedBookshelf: () => Promise<void>) {
   if (!exactPricingUrl(page.url(), intent.titleId)) {
     throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.')
   }
   const pricing = await page.evaluate(`(${PARSE_PRICING_FN})()`) as GuardedPricingPage
-  requireFreshPricingAsin(pricing.asin, intent.asin)
+  if (pricing.asin) requireFreshPricingAsin(pricing.asin, intent.asin)
+  else await allowVerifiedBookshelf()
   const current = parseKdpUkPriceMinor(pricing.prices?.UK || pricing.prices?.GB || pricing.prices?.GBP)
   if (!isKdp70RoyaltyPlan(pricing.royaltyPlan) || current !== expectedMinor) {
     throw new KdpGuardedPricePreflightError('Signed-in UK price or 70% plan no longer matches the guarded title.')
@@ -103,6 +107,7 @@ async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, ex
 export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
   usePage = withKdpPage, navigate = kdpGoto, fill = fillPricingPage, submit = clickPublish,
   dismiss = dismissKdpOverlays, pageErrors = collectPageErrors,
+  verifyBookshelf = verifyKindleBookshelfIdentity, verifyForm = requireKindlePricingFormIdentity,
 } = {}) {
   if (!/^[A-Z0-9]{10,20}$/.test(intent.titleId) || !/^B0[A-Z0-9]{8}$/.test(intent.asin) ||
       !Number.isSafeInteger(intent.previousMinor) || !Number.isSafeInteger(intent.targetMinor) ||
@@ -122,10 +127,24 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       // accounts. Use the already observed parser rather than inventing a new selector.
       await page.waitForFunction(`(() => {
         const pricing = (${PARSE_PRICING_FN})()
-        return !!(pricing.asin && pricing.royaltyPlan && pricing.fileSizeKb &&
+        return !!(pricing.royaltyPlan && pricing.fileSizeKb &&
           (pricing.prices.UK || pricing.prices.GB || pricing.prices.GBP))
       })()`, undefined, { timeout: 6_000 })
-      const signedIn = await readGuardedPricingPage(page, intent, intent.previousMinor)
+      let freshlyBound = false
+      const verifyWithoutFormAsin = async () => {
+        const title = intent.title?.trim()
+        if (!title) throw new KdpGuardedPricePreflightError('The pricing form requires an exact signed-in title.')
+        await verifyForm(page, intent.titleId, title)
+        if (freshlyBound) return
+        const shelfPage = await page.context().newPage()
+        try {
+          await verifyBookshelf(shelfPage, intent.titleId, intent.asin)
+          freshlyBound = true
+        } finally {
+          await shelfPage.close().catch(() => {})
+        }
+      }
+      const signedIn = await readGuardedPricingPage(page, intent, intent.previousMinor, verifyWithoutFormAsin)
       const changes = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
       const errors = validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb)
       if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '))
@@ -133,7 +152,10 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
         throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.')
       }
-      const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor)
+      const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor, async () => {
+        if (!freshlyBound) requireFreshPricingAsin('', intent.asin)
+        await verifyWithoutFormAsin()
+      })
       const otherPrices = (prices: Record<string, string>) => Object.entries(prices)
         .filter(([currency]) => !['UK', 'GB', 'GBP'].includes(currency)).sort(([left], [right]) => left.localeCompare(right))
       if (afterFill.royaltyPlan !== signedIn.royaltyPlan || afterFill.fileSizeKb !== signedIn.fileSizeKb ||
