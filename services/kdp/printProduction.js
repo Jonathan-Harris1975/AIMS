@@ -142,11 +142,23 @@ export function categorySpecsFromKindle(categories = [], book = null, homeMarket
   return [{ path: [...path] }];
 }
 
-function bookMetadata(book) {
+export function buildPrintDetails(book, kindle) {
+  const language = String(kindle?.language || "").trim();
+  if (!language) throw new Error("The signed-in Kindle source language could not be verified.");
   const names = book.author.trim().split(/\s+/);
+  const seen = new Set();
+  const keywords = [];
+  for (const raw of book.keywords || []) {
+    if (typeof raw !== "string") continue;
+    const keyword = raw.trim();
+    const key = keyword.toLowerCase();
+    if (!keyword || keyword.length > 50 || seen.has(key)) continue;
+    seen.add(key);
+    keywords.push(keyword);
+    if (keywords.length === 7) break;
+  }
   return {
-    title: book.title, description: book.description || book.summary,
-    keywords: (book.keywords || []).filter(Boolean).slice(0, 7),
+    title: book.title, description: book.description || book.summary, language, keywords,
     primaryAuthor: { firstName: names.shift() || "", lastName: names.join(" ") },
   };
 }
@@ -220,6 +232,7 @@ async function produceOne(book, format, shelf, options) {
       String(kindle.asin || "").toUpperCase() !== String(book.asin || "").toUpperCase()) {
       throw new Error("Signed-in Kindle source title or ASIN does not match the private catalogue.");
     }
+    const details = buildPrintDetails(book, kindle);
     const categories = categorySpecsFromKindle(kindle.categories, book, kindle.homeMarketplace);
     const aiDisclosure = await options.aiDisclosure(sourceRefs[0].titleId);
     assets = await options.prepare(book, format);
@@ -256,7 +269,7 @@ async function produceOne(book, format, shelf, options) {
     const request = {
       format, ...(isNewTitle ? { create: true } : { create: false, titleId: job.titleId }),
       dryRun: false, publish: true,
-      details: bookMetadata(book), categories,
+      details, categories,
       content: { interiorPath: assets.interiorPath, coverPath: assets.coverPath,
         forceReplaceFiles: true, printSettings: printSettings(aiDisclosure) },
       pricing: plan.pricing,
