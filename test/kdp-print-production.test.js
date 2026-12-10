@@ -3,10 +3,20 @@ import assert from "node:assert/strict";
 import { calculatePrintCover, parsePdfInfo, validatePrintSourceText } from "../services/kdp/printAssets.js";
 import { calculatePrintPrice, planPrintPrices } from "../services/kdp/printPricePolicy.js";
 import { utcPrintWeek, canAttemptPrintJob } from "../services/kdp/printState.js";
-import { categorySpecsFromKindle, existingPrintMatches, choosePrintCandidates, printWindowAllowsAction, isPlatformQuotaRejection,
+import { buildPrintDetails, categorySpecsFromKindle, existingPrintMatches, choosePrintCandidates, printWindowAllowsAction, isPlatformQuotaRejection,
   runPrintProduction, successfulPrintRun, printCapacityAvailable, inspectPrintBookshelfWithRetry, verifyKindleCatalogueInventory } from "../services/kdp/printProduction.js";
 import { normalizeAiDeclaration } from "../services/kdp/printAiDisclosure.js";
 import { publicPurchaseControls, verifyPrintIdentity } from "../services/kdp/printVerification.js";
+
+test("print details retain the signed-in language and only valid, distinct catalogue keywords", () => {
+  const book = { title: "Source title", author: "Example Author", description: "Approved copy",
+    keywords: [" Valid phrase ", "x".repeat(72), "valid phrase", "", "y".repeat(50), "Second phrase"] };
+  const details = buildPrintDetails(book, { language: "English" });
+  assert.equal(details.language, "English");
+  assert.equal(details.title, book.title);
+  assert.deepEqual(details.keywords, ["Valid phrase", "y".repeat(50), "Second phrase"]);
+  assert.throws(() => buildPrintDetails(book, { language: " " }), /source language/);
+});
 
 test("6x9 black-ink print cover geometry uses the official paperback spine formula", () => {
   const cover = calculatePrintCover("paperback", 178);
