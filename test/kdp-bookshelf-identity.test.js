@@ -96,6 +96,20 @@ test('known-title fast path only accepts an independently observed signed-in pri
   assert.throws(() => requireFreshPricingAsin('not-an-asin', 'B0DMYF3YH3'), /independently confirm/);
 });
 
+test('a pricing form without an ASIN needs one fresh Kindle association and all exact setup paths', async () => {
+  const { assertKindleBookshelfIdentity, requireKindlePricingFormIdentity, setupPageUrl } = await import('../services/kdp/engine/kdpMetadata.ts');
+  const ref = { titleId: 'A12345678900', format: 'kindle', asin: 'B0DMYF3YH3' };
+  assert.doesNotThrow(() => assertKindleBookshelfIdentity([ref], ref.titleId, ref.asin));
+  assert.throws(() => assertKindleBookshelfIdentity([ref, { ...ref, titleId: 'A12345678901' }], ref.titleId, ref.asin), /uniquely bind/);
+  assert.throws(() => assertKindleBookshelfIdentity([{ ...ref, asinConflict: true }], ref.titleId, ref.asin), /uniquely bind/);
+  const url = step => setupPageUrl('kindle', ref.titleId, step);
+  const form = { title: 'Exact title', details: url('details'), content: url('content') };
+  const page = { url: () => url('pricing'), evaluate: async () => form };
+  await requireKindlePricingFormIdentity(page, ref.titleId, form.title);
+  form.content = 'https://example.test' + new URL(form.content).pathname;
+  await assert.rejects(requireKindlePricingFormIdentity(page, ref.titleId, form.title), /exact setup identity/);
+});
+
 test('overlapping full metadata consumers share one scan and a later caller can retry its failure', async () => {
   const { syncAllBookMetadata } = await import('../services/kdp/engine/kdpMetadata.ts');
   let scans = 0;

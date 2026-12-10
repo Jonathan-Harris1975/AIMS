@@ -248,7 +248,7 @@ export async function reconcileRoyaltyFloor({
           ledger.lastSubmissionAt = now().toISOString();
           await persist();
           try {
-            const outcome = await publish({ titleId: row.titleId, asin: row.asin,
+            const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title,
               previousMinor: price.price, targetMinor: price.floor });
             applied = outcome.published === true && !outcome.errors?.length;
             attempted = true;
