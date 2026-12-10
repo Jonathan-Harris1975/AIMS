@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef } from '../services/kdp/engine/kdpMetadata.ts';
+import { assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef, selectAllBookshelfTitles } from '../services/kdp/engine/kdpMetadata.ts';
 
 const source = fs.readFileSync(new URL('../services/kdp/engine/browser/scanBookshelf.js', import.meta.url), 'utf8');
 const edit = (id, format = 'kindle') => `/action/dualbookshelf.editkindledetails/en_US/title-setup/${format}/${id}/details`;
@@ -317,3 +317,42 @@ for (const incorrectSelection of [false, true]) {
     }
   });
 }
+
+test('account-wide Bookshelf sync selects the observed All titles view before scanning', async () => {
+  let value = 'UNARCHIVED';
+  const events = [];
+  const view = {
+    waitFor: async () => {},
+    inputValue: async () => value,
+    selectOption: async (option) => {
+      assert.deepEqual(option, { value: 'ALL', label: 'All titles' });
+      events.push('selected');
+      value = 'ALL';
+    },
+  };
+  const page = {
+    url: () => 'https://kdp.amazon.com/en_US/bookshelf',
+    locator: (selector) => selector === '#refreshedbookshelftable_view_input-option'
+      ? view : { first: () => ({ count: async () => 0 }) },
+  };
+  const inventory = await collectBookshelfRefsViaBrowser(page, {
+    allTitles: true,
+    navigate: async () => {},
+    scanPage: async () => {
+      assert.equal(value, 'ALL');
+      events.push('scanned');
+      return pageScan(0);
+    },
+  });
+  assert.equal(inventory.pagesScanned, 1);
+  assert.deepEqual(events, ['selected', 'scanned', 'scanned']);
+  await selectAllBookshelfTitles(page);
+  assert.equal(events.filter(event => event === 'selected').length, 1);
+});
+
+test('account-wide Bookshelf rejects a view selection that fails to apply', async () => {
+  const page = {
+    locator: () => ({ waitFor: async () => {}, inputValue: async () => 'UNARCHIVED', selectOption: async () => {} }),
+  };
+  await assert.rejects(selectAllBookshelfTitles(page), { code: 'bookshelf_view_incomplete' });
+});
