@@ -95,8 +95,23 @@ export function sanitizeDescriptionHtml(html: string): string {
   return html.replace(/<\/?h1\b[^>]*>/gi, (tag) => (/^<h1/i.test(tag) ? '<p><b>' : '</b></p>'))
 }
 
-function normalizeKeywords(keywords: string[]): string[] {
-  return keywords.slice(0, 7).map((kw) => kw.trim())
+export function normalizeKeywords(keywords: string[]): string[] {
+  if (!Array.isArray(keywords)) {
+    throw new KdpClientError('KDP keywords must be an array.')
+  }
+  if (keywords.length > 7) {
+    throw new KdpClientError('KDP allows at most 7 keywords.')
+  }
+  return keywords.map((keyword) => {
+    if (typeof keyword !== 'string') {
+      throw new KdpClientError('Each KDP keyword must be a string.')
+    }
+    const normalized = keyword.trim()
+    if (normalized.length > 50) {
+      throw new KdpClientError('Each KDP keyword must be 50 characters or fewer.')
+    }
+    return normalized
+  })
 }
 
 function buildFillPayload(changes: KdpMetadataChanges): Record<string, unknown> {
@@ -476,10 +491,6 @@ export async function updateBookMetadata(
   if (!hasChanges(changes)) {
     throw new KdpClientError('No metadata changes provided.')
   }
-  if (changes.keywords && changes.keywords.length > 7) {
-    throw new KdpClientError('KDP allows at most 7 keywords.')
-  }
-
   const dryRun = options.dryRun ?? false
 
   return withKdpPage(async (page) => {
