@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { metadataChangesApplied } from '../services/kdp/engine/kdpMetadataUpdate.ts'
+import { metadataChangesApplied, normalizeKeywords } from '../services/kdp/engine/kdpMetadataUpdate.ts'
 
 const base = {
   title: 'AIMS',
@@ -41,4 +41,11 @@ test('metadata readback rejects a keyword mismatch in any of the seven slots', (
   }, {
     keywords: ['one', 'two', 'three', 'four', 'five', 'six', 'seven'],
   }), false)
+})
+
+test('KDP keyword normalization enforces seven slots and the 50-character field limit', () => {
+  assert.equal(normalizeKeywords(['x'.repeat(50)])[0].length, 50)
+  assert.throws(() => normalizeKeywords(['x'.repeat(51)]), /50 characters or fewer/)
+  assert.throws(() => normalizeKeywords(Array(8).fill('keyword')), /at most 7 keywords/)
+  assert.throws(() => normalizeKeywords([42]), /must be a string/)
 })
