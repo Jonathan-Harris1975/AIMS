@@ -287,10 +287,12 @@ async function collectPageErrors(page: Page): Promise<string[]> {
   })()`) as Promise<string[]>
 }
 
-function keywordSlots(keywords: string[]): string[] {
-  const slots = normalizeKeywords(keywords)
+function keywordSlots(keywords: unknown): string[] | null {
+  if (!Array.isArray(keywords) || keywords.length > 7 ||
+      keywords.some((keyword) => typeof keyword !== 'string')) return null
+  const slots = keywords.map((keyword) => keyword.trim())
   while (slots.length < 7) slots.push('')
-  return slots.slice(0, 7)
+  return slots
 }
 
 export function metadataChangesApplied(book: KdpBookMetadata, changes: KdpMetadataChanges): boolean {
@@ -309,6 +311,7 @@ export function metadataChangesApplied(book: KdpBookMetadata, changes: KdpMetada
     // KDP normalizes keyword casing in its editor readback; other metadata fields require exact case.
     const expected = keywordSlots(changes.keywords)
     const actual = keywordSlots(book.keywords)
+    if (!expected || !actual) return false
     for (let i = 0; i < 7; i++) {
       if (expected[i].toLowerCase() !== actual[i].toLowerCase()) return false
     }
