@@ -246,12 +246,26 @@ async function findNumberedBookshelfPage(page: Page, currentPage: number) {
   return href === '#' || href === `#${targetPage}` ? link : null
 }
 
+const BOOKSHELF_VIEW_SELECTOR = '#refreshedbookshelftable_view_input-option'
+
+export async function selectAllBookshelfTitles(page: Page): Promise<void> {
+  const view = page.locator(BOOKSHELF_VIEW_SELECTOR)
+  await view.waitFor({ state: 'attached', timeout: 15_000 })
+  if (await view.inputValue() !== 'ALL') {
+    await view.selectOption({ value: 'ALL', label: 'All titles' }, { timeout: 15_000 })
+  }
+  if (await view.inputValue() !== 'ALL') {
+    throw new KdpClientError('KDP Bookshelf did not apply the All titles view.', 'bookshelf_view_incomplete')
+  }
+}
+
 /** Paginated Bookshelf scrape — fallback when API/HTML fetch do not return refs. */
 export async function collectBookshelfRefsViaBrowser(page: Page, {
-  scanPage = scanCurrentBookshelfPage, navigate = kdpGoto, throttle = kdpThrottle,
+  scanPage = scanCurrentBookshelfPage, navigate = kdpGoto, throttle = kdpThrottle, allTitles = false,
 } = {}): Promise<BookshelfScan> {
   await navigate(page, BOOKSHELF_URL, { waitUntil: 'domcontentloaded', timeout: 120_000 })
   if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+  if (allTitles) await selectAllBookshelfTitles(page)
   if (!(await scanPage(page)).refs.length) {
     await page.waitForFunction(`(${SCAN_BOOKSHELF_FN})().refs.length > 0`, undefined, { timeout: 45_000 })
     if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
@@ -275,6 +289,9 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
     refs = normalizeRefs([...refs, ...scan.refs])
     const next = page.locator('.a-pagination li.a-last:not(.a-disabled) a').first()
     if (await next.count() === 0) {
+      if (allTitles && await page.locator(BOOKSHELF_VIEW_SELECTOR).inputValue() !== 'ALL') {
+        throw new KdpClientError('KDP Bookshelf view changed during the inventory scan.', 'bookshelf_view_incomplete')
+      }
       return { refs, bookshelfRows: totalRows, uniqueTitleIds: new Set(refs.map((r) => r.titleId)).size, pagesScanned }
     }
     if (pagesScanned === 200) throw new KdpClientError('KDP Bookshelf exceeded the pagination limit.', 'bookshelf_pagination_limit')
@@ -599,7 +616,9 @@ export async function fetchBookMetadata(
  * it can omit an unlisted title, draft, edition or unpublished format.
  */
 async function scanCompleteBookshelf(action: Page): Promise<BookshelfScan> {
-  const scan = await collectBookshelfRefsViaBrowser(action)
+  // The default Your titles view omits archived titles, which remain part
+  // of the account and can still have published editions.
+  const scan = await collectBookshelfRefsViaBrowser(action, { allTitles: true })
   // The signed-in count is corroboration, not a shortcut: it cannot prove
   // that a Reports/HTML subset includes all existing Bookshelf editions.
   const count = await fetchAccountCatalogSize(action)
