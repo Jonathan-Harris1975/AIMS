@@ -157,7 +157,11 @@ editorial design. ${trimmedDirection}`;
 
 
   if (mode === "social") {
-    return `Photorealistic square artificial-intelligence editorial social image, one post-specific AI-enabled action, consequence, person or technical object, plausible available light and clear tonal contrast. ${trimmedDirection} No anime, unrelated imagery, text, letters, numbers, logos or watermarks.`;
+    return [
+      "Square editorial photograph of one post-specific AI-enabled action, person or object with plausible available light and clear tonal contrast.",
+      trimmedDirection,
+      "No anime, unrelated imagery, text, letters, numbers, logos or watermarks.",
+    ].join(" ");
   }
 
   return `Square editorial photograph. Scene brief: ${String(prompt || "").replace(/\s+/g, " ").trim().slice(0, 520)} ${getPodcastPhotoDirection(date)} No text, logos or watermarks.`;

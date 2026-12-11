@@ -605,7 +605,7 @@ export function buildSocialArtworkPrompt({
     title ? `Anchor the visual angle to this headline: ${title}.` : "",
     summary ? `Editorial angle: ${summary}.` : "",
     themeLine,
-    "Style: visually immediate, energetic but adult, magazine-quality editorial composition with plausible available light, bold controlled colour, strong contrast, emotional resonance and layered depth.",
+    "Style: immediate, adult editorial photography with plausible available light, controlled colour, strong contrast and layered depth.",
     getSeasonalPaletteDirection(date),
     "Tell one clear visual story from the source themes. Prefer a concrete scene, object, consequence or natural human-scale moment. Use infrastructure, interfaces or \
 circuitry only when the story genuinely calls for them, never as default AI decoration.",
