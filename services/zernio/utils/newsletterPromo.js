@@ -148,7 +148,8 @@ export async function buildAndScheduleNewsletterPromo(options = {}) {
   });
   scheduledDateTime = slot.scheduledDateTime || scheduledDateTime;
   if (slot.duplicatePrevented) return {
-    ok: true, scheduled: false, confirmed: slot.reason !== "same-slot-already-running",
+    ok: true, scheduled: false, confirmed: slot.existing?.result?.scheduleVerification?.accepted === true,
+    scheduleVerification: slot.existing?.result?.scheduleVerification || null,
     duplicatePrevented: true, lane: "newsletter-promo", weekday, publishDate, sourceDate,
   };
   try {
@@ -159,7 +160,7 @@ export async function buildAndScheduleNewsletterPromo(options = {}) {
     const scheduling = await scheduleToZernio({
       post, scheduledDateTime, profileName, accountId, dryRun, apiKey,
       laneKey: "newsletter-promo:" + weekday,
-      idempotencySeed: slot.key || "",
+      idempotencySeed: slot.key || "", slotClaim: slot,
     });
     if (scheduling.scheduled) {
       recordEditorialEvent({
@@ -169,13 +170,18 @@ export async function buildAndScheduleNewsletterPromo(options = {}) {
       });
     }
     if (slot.claimed && (scheduling.scheduled || scheduling.duplicatePrevented)) {
-      await completeScheduleSlot(slot, { lane: "newsletter-promo", scheduledDateTime, title: post.title, topic: post.topic, duplicatePrevented: Boolean(scheduling.duplicatePrevented) });
+      await completeScheduleSlot(slot, {
+        lane: "newsletter-promo", scheduledDateTime, title: post.title, topic: post.topic,
+        duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+        scheduleVerification: scheduling.scheduleVerification || null,
+      });
     } else {
       await releaseScheduleSlot(slot);
     }
     return { ok: true, lane: "newsletter-promo", weekday, publishDate, sourceDate, issueId: context.sessionId, post,
       scheduled: scheduling.scheduled,
-      confirmed: !scheduling.dryRun && Boolean(scheduling.scheduled || scheduling.duplicatePrevented),
+      confirmed: !scheduling.dryRun && scheduling.scheduleVerification?.accepted === true,
+      scheduleVerification: scheduling.scheduleVerification || null,
       dryRun: scheduling.dryRun,
       scheduledDateTime, targeting: scheduling.targeting || null,
       duplicatePrevented: Boolean(scheduling.duplicatePrevented),
