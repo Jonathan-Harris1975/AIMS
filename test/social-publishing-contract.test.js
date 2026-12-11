@@ -17,6 +17,6 @@ test("social publishing contract is current-day, personal-brand and recovers mis
   assert.match(zernio, /zernio-schedule-slot-missed/);
   assert.match(blotato, /blotato-schedule-slot-missed/);
   assert.match(blotato, /No paid render was started|no paid render was started/i);
-  assert.match(env, /^ZERNIO_SCHEDULE_RECOVERY_ENABLED=true$/m);
-  assert.match(env, /^BLOTATO_SCHEDULE_RECOVERY_ENABLED=true$/m);
+  assert.match(env, /^ZERNIO_SCHEDULE_RECOVERY_ENABLED=false$/m);
+  assert.match(env, /^BLOTATO_SCHEDULE_RECOVERY_ENABLED=false$/m);
 });

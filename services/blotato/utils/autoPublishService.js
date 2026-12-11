@@ -1839,7 +1839,25 @@ function londonLocalToUtcIso({ year, month, day, hour, minute }) {
   return new Date(Date.UTC(year, month - 1, day, hour, minute) - offsetMs).toISOString();
 }
 
-function resolveBlotatoScheduledTime(slot = "am", now = new Date(), scheduleDate = "") {
+function requireOriginalBlotatoTime() {
+  return process.env.NODE_ENV === "production" || !parseBoolean(process.env.BLOTATO_SCHEDULE_RECOVERY_ENABLED, true);
+}
+
+export function assertBlotatoPaidRenderWindow(scheduledTime, now = new Date()) {
+  const target = Date.parse(scheduledTime);
+  const leadMs = positiveIntEnv("BLOTATO_SCHEDULE_MIN_LEAD_MS", 10 * 60_000, 6 * 60 * 60_000);
+  const availableMs = target - now.getTime() - leadMs;
+  // At this stage the script is already approved. Reserve the render poll,
+  // finished-video QA and a final ten minutes for the provider handoff.
+  const requiredMs = renderPollDeadlineMs() + 20 * 60_000;
+  if (!Number.isFinite(availableMs) || availableMs < requiredMs) {
+    throw Object.assign(new Error("Not enough time for a new paid render, QA and the original Blotato handoff. No additional render was bought."), {
+      code: "blotato-paid-render-deadline", statusCode: 409,
+    });
+  }
+}
+
+export function resolveBlotatoScheduledTime(slot = "am", now = new Date(), scheduleDate = "") {
   const currentLondon = londonDateParts(now);
   const dateMatch = String(scheduleDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const london = dateMatch
@@ -1865,8 +1883,7 @@ function resolveBlotatoScheduledTime(slot = "am", now = new Date(), scheduleDate
   const minLeadMs = positiveIntEnv("BLOTATO_SCHEDULE_MIN_LEAD_MS", 10 * 60_000, 6 * 60 * 60_000);
   let scheduled = new Date(londonLocalToUtcIso({ ...london, hour, minute }));
   if (scheduled.getTime() <= now.getTime() + minLeadMs) {
-    const recoveryEnabled = parseBoolean(process.env.BLOTATO_SCHEDULE_RECOVERY_ENABLED, true);
-    if (!recoveryEnabled) {
+    if (requireOriginalBlotatoTime()) {
       const err = new Error(`Blotato scheduled slot ${envKey}=${raw} was missed. Exact scheduled posting is required, so no paid render was started.`);
       err.statusCode = 409;
       err.code = "blotato-schedule-slot-missed";
@@ -2223,6 +2240,7 @@ async function runPublishJobImpl({
     if (!reusedVideo && !pendingRenderRecovery?.visualId && scheduleSlot && activeScheduleDate) {
       await requireOwnedSlotLease(slotLease);
       await refreshJobStoreFromState();
+      if (requireOriginalBlotatoTime()) assertBlotatoPaidRenderWindow(scheduledTime);
       const paidRenderCap = paidRenderDailyCap(paidRenderDate);
       const nextBudget = expectedCreditBudget(pack);
       const maxExpectedCredits = positiveIntEnv("BLOTATO_MAX_EXPECTED_CREDITS", 10, 10_000);
@@ -2441,9 +2459,8 @@ async function runPublishJobImpl({
 
     // Rendering and finished-video QA can consume enough time for a recovered
     // slot to become stale. Recalculate the schedule immediately before the
-    // provider POST so Blotato always receives a genuinely future timestamp.
-    // A still-future configured AM/PM slot remains unchanged; only a missed or
-    // too-close slot is moved forward by BLOTATO_SCHEDULE_MIN_LEAD_MS.
+    // provider POST. Production fails closed if the original provider cutoff
+    // passed; it never silently moves the publish time forward.
     if (scheduleSlot) {
       const previousScheduledTime = scheduledTime;
       scheduledTime = resolveBlotatoScheduledTime(scheduleSlot, new Date(), activeScheduleDate);
