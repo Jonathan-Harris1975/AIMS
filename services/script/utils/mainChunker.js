@@ -156,7 +156,8 @@ Do not introduce the programme or sign off. Do not repeat another section's argu
 Other planned topics: ${sections.map((entry) => entry.articles.map((article) => article.title).join("; "))
   .join(" | ").slice(0, 4000)}
 ${dedicatedRewrite
-    ? `The last draft copied earlier paragraphs. Start over using only this section's evidence. Do not recap prior sections. Write between ${section.minimumWords} and ${Math.ceil(section.targetWords * 1.1)} words, aiming for ${section.targetWords}.`
+    ? "The last draft copied earlier paragraphs. Start over using only this section's evidence. Do not recap prior sections. "
+      + `Write between ${section.minimumWords} and ${Math.ceil(section.targetWords * 1.1)} words, aiming for ${section.targetWords}.`
     : `Previous discussion tail (continuity only, not new evidence): ${previous.slice(-4500)}`}
 ${continuation ? `Continue only this incomplete section, adding about ${missing} words. Return only the new prose.
 Existing section (do not repeat it): ${text}` : `Write the complete section, about ${target} words.
