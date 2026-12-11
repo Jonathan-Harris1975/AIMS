@@ -6,6 +6,7 @@ import {
   findPatternBreaches,
 } from "../../content-quality/brandLexicon.js";
 import { OUTRO_CLOSING_TAGLINE } from "./promptTemplates.js";
+import { findRepeatedPodcastPassage } from "./repeatedPassages.js";
 
 const MIN_TRANSCRIPT_LENGTH = 500;
 const MIN_OUTRO_LENGTH = 120;
@@ -290,6 +291,11 @@ export function validateTranscriptStructure(text = "", { targetMinutes } = {}) {
   }
 
   reasons.push(...findDanglingFragmentsBeforeOutro(trimmed));
+
+  const repeat = findRepeatedPodcastPassage(trimmed);
+  if (repeat) {
+    reasons.push(`repeated spoken passage: ${repeat.wordCount} words at positions ${repeat.originalWord} and ${repeat.repeatedWord}`);
+  }
 
   const spokenCopy = validateSpokenCopy(trimmed, { maxSentenceWords: Number(process.env.PODCAST_TRANSCRIPT_MAX_SENTENCE_WORDS || 25) });
   reasons.push(...spokenCopy.defects);
