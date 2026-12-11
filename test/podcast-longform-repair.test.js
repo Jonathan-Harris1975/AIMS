@@ -8,7 +8,7 @@ import { parseFeedText, filterAndScoreFeedItems } from "../services/script/utils
 import { validateTranscriptStructure } from "../services/script/utils/scriptValidation.js";
 import { OUTRO_CLOSING_TAGLINE } from "../services/script/utils/promptTemplates.js";
 import { buildDurationPlan } from "../services/script/utils/durationCalculator.js";
-import { evaluateOperationWindowClaim } from "../services/ops/operationWindowState.js";
+import { evaluateOperationWindowClaim, operationWindowPollStatus } from "../services/ops/operationWindowState.js";
 import { assessAsyncOperationPayload, assessAsyncTaskOutcome } from "../services/ops/asyncOperation.js";
 
 const prose = (n, marker = "Alpha") => Array.from({ length: n }, (_, i) => `${marker}${i}${i % 14 === 13 || i === n - 1 ? "." : ""}`).join(" ");
@@ -220,6 +220,11 @@ test("revision-scoped recovery permits a terminal podcast 422 only once", () => 
   const claim = evaluateOperationWindowClaim(receipt, opts);
   assert.equal(claim.claimable, true);
   assert.equal(claim.attempt, 4);
+  assert.equal(operationWindowPollStatus(receipt, opts).recoveryAvailable, true);
+  assert.equal(operationWindowPollStatus({ ...receipt, recoveryRevision: "new-repair" }, opts).recoveryAvailable, undefined);
+  const providerFailure = { ...receipt, results: [{ name: "podcast", ok: false,
+    retryable: false, reason: "PODCAST_PROVIDER_FAILURE" }] };
+  assert.equal(operationWindowPollStatus(providerFailure, opts).recoveryAvailable, undefined);
   assert.equal(evaluateOperationWindowClaim({ ...receipt, recoveryRevision: "new-repair" }, opts).claimable, false);
 });
 

@@ -128,7 +128,7 @@ export function operationWindowPollStatus(receipt, {
   if (!receipt) return receipt;
   const active = ACTIVE_STATUSES.has(receipt.status);
   const needsRecovery = operationWindowNeedsRecovery(receipt, { staleAfterMs, nowMs });
-  if (!needsRecovery || (!active && !RECOVERABLE_STATUSES.has(receipt.status))) return receipt;
+  if (active ? !needsRecovery : !RECOVERABLE_STATUSES.has(receipt.status)) return receipt;
   const decision = evaluateOperationWindowClaim(receipt, {
     staleAfterMs, nowMs, allowRecovery, maxAttempts, recoveryCooldownMs, recoveryRevision,
   });
