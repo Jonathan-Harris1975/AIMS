@@ -39,7 +39,7 @@ const LANE_PROFILES = Object.freeze({
     medium: "a concise image-generation direction for premium editorial artwork",
     rules: [
       "Translate editorial meaning into visual concepts without adding factual claims",
-      "Keep the visual adult, grounded, restrained and free of tech-demo clichés",
+      "Use a modern Gen X editorial eye: natural light, candid observation and restrained colour; no tech-demo gloss or nostalgia props",
       "Return only the requested image prompt with no commentary",
     ],
   },

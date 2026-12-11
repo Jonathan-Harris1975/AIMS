@@ -55,7 +55,7 @@ export async function buildHeroImagePrompt({ profile, heroHeadline, leadStory = 
       content:
         "You write a single concise image-generation prompt (1-2 sentences) for the hero " +
         "illustration for the AI Edge newsletter. Build one visually immediate editorial scene from the actual lead news story, not merely the headline wording. " +
-        "Use cinematic lighting, emotional resonance, bold controlled colour, high contrast and magazine-quality thumbnail composition. " +
+        "Use plausible available light, emotional resonance, bold controlled colour, high contrast and magazine-quality thumbnail composition. " +
         "The image must be newly generated for this issue and specific to today's lead story; never use a generic brand image, site icon, logo or reusable fallback artwork. " +
         "Begin with the specific source-supported subject and visible action, before lighting or styling. Never make geometric shapes, polygons, glowing orbs, networks or \
 decorative AI symbols the subject. " +
@@ -99,7 +99,7 @@ itself is explicitly about that subject. " +
   }
 
   return `Source-specific editorial photograph: ${leadStory?.title || heroHeadline}. Context: ${leadStory?.summary || ""}. Show one recognisable physical subject and action \
-that expresses this story's actual consequence. Believable human-scale detail, clean unmarked surfaces, cinematic natural light. No geometric wallpaper, floating shapes, \
+that expresses this story's actual consequence. Believable human-scale detail, clean unmarked surfaces, plausible natural light. No geometric wallpaper, floating shapes, \
 glowing networks, text, logos or unrelated scenery.`;
 
 }

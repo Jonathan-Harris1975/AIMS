@@ -370,9 +370,9 @@ export function buildBlogArtworkPrompt({ week, date, title, summary, dominantThe
     modelDirection ? `Use this editorial visual direction: ${modelDirection}.` : "",
     `Reflect these dominant themes from the week's coverage: ${themes}.`,
     summaryLine,
-    `Visual tone: premium, sceptical, cinematic, emotionally engaging and modern, with magazine-feature art direction.`,
+    `Visual tone: premium, sceptical, photographic, emotionally engaging and modern, with magazine-feature art direction.`,
     getSeasonalPaletteDirection(date || week),
-    `Composition: wide hero banner with one immediate focal story, cinematic lighting, bold controlled colour, high contrast, layered depth and a silhouette that remains \
+    `Composition: wide hero banner with one immediate focal story, plausible available light, bold controlled colour, high contrast, layered depth and a silhouette that remains \
 compelling at thumbnail size. Prefer a concrete scene, object, consequence or human-scale moment from the article over abstract technology motifs.`,
     STRICT_TEXT_FREE_RULE,
     `Avoid corporate stock-photo staging, boardrooms, handshakes, generic office teams, decorative data centres, floating dashboards, polygon networks, cartoon robots, glowing \
@@ -752,7 +752,7 @@ theatre, or deployment friction.",
     "- Do not overuse stock phrases such as beneath the hype, the real story, the question is whether, it remains to be seen, in a significant development, or the rapidly evolving landscape.",
     "",
     "Image prompt requirements:",
-    "- Describe a premium magazine-quality editorial hero image tied tightly to the dominant themes, with cinematic lighting, emotional storytelling, bold controlled colour, \
+    "- Describe a premium magazine-quality editorial hero image tied tightly to the dominant themes, with plausible available light, emotional storytelling, bold controlled colour, \
 high contrast and one strong focal subject.",
     `- ${getSeasonalPaletteDirection(dateLabel || week)}`,
     `- ${STRICT_TEXT_FREE_RULE}`,

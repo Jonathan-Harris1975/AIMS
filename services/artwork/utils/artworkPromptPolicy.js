@@ -1,4 +1,31 @@
-// Shared artwork prompt policy for blog, social-blog and podcast images.
+// Shared direction for generated editorial images (not designed graphics).
+export const EDITORIAL_PHOTO_DIRECTION =
+  "Contemporary editorial photography with understated Gen X character: observant, candid and unshowy. " +
+  "Use plausible available light, natural skin tones, tactile materials and restrained colour; " +
+  "navy and charcoal are optional details, not a colour wash. " +
+  "Avoid CGI gloss, airbrushing, HDR halos, electric-blue lighting and retro filters. " +
+  "For real news, depict an illustrative scene, not fabricated eyewitness evidence or a named person's likeness.";
+
+const PODCAST_FRAMINGS = [
+  "a medium, eye-level reportage frame of the decision or action",
+  "a wider environmental photograph with the subject off-centre",
+  "a close physical detail that shows the consequence, not a posed product shot",
+  "a side-on or over-the-shoulder observation of the process",
+];
+
+export function getPodcastFraming(value) {
+  const date = resolveArtworkDate(value);
+  const week = Math.floor(date.getTime() / 604800000);
+  return PODCAST_FRAMINGS[((week % PODCAST_FRAMINGS.length) + PODCAST_FRAMINGS.length) % PODCAST_FRAMINGS.length];
+}
+
+export function getPodcastPhotoDirection(date) {
+  return "Choose a recognisable focal subject and one physical action supported by this specific episode. " +
+    `Prefer ${getPodcastFraming(date)}, if the story supports it. ` +
+    "Give this episode a distinct subject, setting or action; a change of crop, angle or tint alone is not a new concept. " +
+    "Do not add a technical prop unless that exact object or process is central to the supplied story. " +
+    "When the same topic returns, photograph a different concrete consequence.";
+}
 
 const SEASONAL_PALETTES = Object.freeze({
   winter: "Keep the brand's deep navy and charcoal base, with restrained icy cyan, silver-grey and muted violet accents.",
@@ -154,7 +181,7 @@ export function getSeasonalPaletteDirection(value) {
   const season = getArtworkSeason(value);
   const event = getArtworkEvent(value);
   const layers = [
-    `Base brand: preserve the established deep navy/charcoal identity, composition standards and accessibility-safe contrast.`,
+    `Base brand: preserve the established identity and accessibility-safe contrast; use deep navy/charcoal only as a subtle detail when natural to the scene.`,
     `Seasonal palette adjustment (${season}, Northern Hemisphere): ${SEASONAL_PALETTES[season]}`,
   ];
   if (event) layers.push(`Optional event accent (${event.replace(/_/g, " ")}): ${EVENT_PALETTES[event]}`);
@@ -165,13 +192,9 @@ export function applyArtworkPromptPolicy(prompt = "", { date, mode = "editorial"
   const cleanPrompt = String(prompt || "").replace(/\s+/g, " ").trim();
   const topicalPodcastRule = mode === "podcast"
     ? [
-        "TOPICAL EDITORIAL REQUIREMENT: the image must visibly communicate one or two concrete subjects from this specific episode, not merely the idea of AI.",
-        "Choose recognisable real-world visual storytelling such as semiconductor hardware, data-centre power infrastructure, security work, healthcare technology, scientific \
-research, robotics, developers or other episode-specific objects and environments when supported by the prompt.",
-        "Create a strong magazine-cover focal scene with depth, tension and human or physical context where appropriate.",
-        "Do not default to a symmetrical abstract emblem, digital snowflake, neural-network flower, generic circuit mandala, floating polygon, glowing brain, anonymous data \
-web or decorative geometry.",
-        "Abstract geometry may only be a minor supporting texture, never the main subject.",
+        "TOPICAL EDITORIAL REQUIREMENT: show concrete subjects from this specific episode, not merely the idea of AI.",
+        getPodcastPhotoDirection(date),
+        "Do not default to a symmetrical abstract emblem, digital snowflake, neural-network flower, generic circuit mandala, floating polygon, glowing brain or decorative geometry.",
       ].join(" ")
     : "";
   const newsletterRule = mode === "newsletter"
@@ -201,7 +224,7 @@ supported AI-enabled moment over decorative abstract symbolism.",
 source-supported work, field, objects or environment; if a human is useful, keep them anonymous and non-identifiable through rear-view, silhouette or cropped editorial framing.",
         "Avoid anime, fantasy illustration, anonymous corporate people, handshake imagery, generic office teams, unrelated industrial hardware, glowing brains, floating \
 polygons, circuit mandalas, digital snowflakes, abstract neural flowers and stock-photo staging.",
-        "Use cinematic lighting, emotional presence, bold but controlled colour, high contrast and modern magazine or YouTube-thumbnail composition.",
+        "Use natural light and credible colour with a clear phone-feed focal subject; avoid poster posing and thumbnail theatrics.",
       ].join(" ")
     : "";
 
@@ -225,6 +248,7 @@ polygons, circuit mandalas, digital snowflakes, abstract neural flowers and stoc
     newsletterRule,
     socialRule,
     quizRule,
+    mode !== "quiz" ? EDITORIAL_PHOTO_DIRECTION : "",
     getSeasonalPaletteDirection(date),
     mode === "quiz" ? QUIZ_TEXT_RULE : STRICT_TEXT_FREE_RULE,
   ].filter(Boolean).join(" ");

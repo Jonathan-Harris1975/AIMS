@@ -87,7 +87,7 @@ export function buildCreativeBrief({ topic = "", angle = "", audience = "", core
     lane: text(lane, 120),
     theme,
     colourGuidance: theme === "futuristic"
-      ? "Deep navy, controlled cyan/blue accents, high contrast, restrained glow."
+      ? "Natural workplace colours, navy or charcoal only where natural, clean contrast."
       : "Contemporary editorial palette, controlled accents, realistic natural colour.",
     composition: theme === "futuristic"
       ? "Subject-led technical environment with purposeful depth and negative space."
@@ -145,7 +145,7 @@ export function buildImagePrompt({ concept = "", brief = {}, index = 0 } = {}) {
     `Editorial message: ${text(brief.coreMessage || brief.editorialAngle, 300)}.`,
     `Theme: ${theme}; ${brief.colourGuidance || ""}`,
     `Composition: ${brief.composition || "clear subject focus"}; ${brief.subjectPlacement || ""}`,
-    "Credible context, cinematic/editorial lighting, natural anatomy and accurate objects.",
+    "Credible context, plausible available light, natural anatomy and accurate objects.",
     "Vertical 9:16 composition with intentional negative space for captions; no readable text, logos or watermarks.",
     `Scene variation index ${index + 1}; avoid generic AI imagery and repeated motifs.`,
   ].join(" "), 1600);
