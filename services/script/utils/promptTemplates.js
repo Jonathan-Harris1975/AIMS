@@ -48,7 +48,7 @@ Episode plan: ${targetMins} minutes total. Intro target: about ${introSeconds} s
 Non‑negotiable:
 - One short, wry nod to the weather using: "${weatherSummary}" (a passing line, not a segment).
 - Introduce this Alan Turing quote: "${turingQuote}" and connect it to the week’s theme: separating signal from noise.
-- Open on one concrete surprise or practical stake unique to this week. If you tease a question, save the answer and evidence for the main body.
+- Open on one practical stake or question grounded in the supplied opening material. Never invent a news claim. Save the answer and evidence for the main body.
 - Say what the listener should listen for once. Do not restate the show's mission, offer a second welcome, list the running order, or repeat the same sceptical claim in different words.
 - Make the opening specific enough to feel hosted by Jonathan Harris, not a reusable podcast template. Hand off to the first story without summarising it.
 - Sound like a seasoned host who’s seen a thousand “breakthroughs” come and go.
