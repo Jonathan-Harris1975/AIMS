@@ -30,7 +30,8 @@ YOU MUST
 - fix broken sentence joins
 - fix malformed punctuation
 - remove stitched or corrupted phrasing
-- remove repetitive scaffolding
+- remove repetitive scaffolding without replaying a listener question, illustration or punchline
+- preserve changes of pace, direct listener address and dry, short asides
 - shorten any sentence that sounds clumsy aloud
 - keep the existing editorial stance
 - preserve the dry, sceptical tone
