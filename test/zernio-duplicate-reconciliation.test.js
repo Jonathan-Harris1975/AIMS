@@ -22,8 +22,8 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
     content: "The same generated post is already queued.",
     mediaItems: [{ type: "image", url: "https://images.jonathan-harris.online/zernio/generated.png" }],
     platforms: [
-      { platform: "facebook", accountId: { _id: "fb-page-1" } },
-      { platform: "instagram", accountId: { _id: "ig-account-1" } },
+      { platform: "facebook", accountId: { _id: "fb-page-1" }, status: "pending" },
+      { platform: "instagram", accountId: { _id: "ig-account-1" }, status: "pending" },
     ],
   };
 
@@ -110,7 +110,7 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
   assert.equal(result.scheduleVerification.duplicateConflictReconciled, true);
   assert.match(result.warnings.join("\n"), /same post is already present/i);
 
-  existingPost.platforms = [{ platform: "facebook", accountId: { _id: "fb-page-1" } }];
+  existingPost.platforms = [{ platform: "facebook", accountId: { _id: "fb-page-1" }, status: "pending" }];
   let rejected;
   try {
     await scheduleToZernio({
