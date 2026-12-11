@@ -48,8 +48,9 @@ Episode plan: ${targetMins} minutes total. Intro target: about ${introSeconds} s
 Non‑negotiable:
 - One short, wry nod to the weather using: "${weatherSummary}" (a passing line, not a segment).
 - Introduce this Alan Turing quote: "${turingQuote}" and connect it to the week’s theme: separating signal from noise.
-- Open on a concrete surprise or practical stake unique to this week, then give the listener a reason to keep listening. Use a short question only if the show earns its answer.
-- Make the opening specific enough to feel hosted by Jonathan Harris, not a reusable podcast template; do not preview the same evidence or repeat the same joke as the main body.
+- Open on one concrete surprise or practical stake unique to this week. If you tease a question, save the answer and evidence for the main body.
+- Say what the listener should listen for once. Do not restate the show's mission, offer a second welcome, list the running order, or repeat the same sceptical claim in different words.
+- Make the opening specific enough to feel hosted by Jonathan Harris, not a reusable podcast template. Hand off to the first story without summarising it.
 - Sound like a seasoned host who’s seen a thousand “breakthroughs” come and go.
 - No corporate optimism. No breathless hype. No “welcome to another exciting episode”.
 - No metaphors about journeys, landscapes, revolutions, or “rapidly evolving” anything.
@@ -112,10 +113,12 @@ questions or emphasis that the RSS evidence supports. Never repeat personal deta
 
 KEEP THE LISTENER WITH YOU:
 - Stay in Jonathan's single voice. Talk to a smart listener, not an imaginary co-host. No speaker labels, fake exchanges, invented anecdotes or audience reactions.
+${batchIndex === 1 ? "- This is the first main story after the hosted opening. Start with the verified event or decision itself; no second opener or recap of the programme's framing." : ""}
 - Lead with the odd detail, the consequence, or the decision someone actually faces. Give a compact, source-grounded example where it clarifies the stakes.
 - Sometimes raise a sceptical question the listener would genuinely ask and answer it promptly with evidence. Other times lead with the answer. Vary the rhythm; do not use the same device every time.
 - Alternate short spoken beats with fuller explanation. Let a restrained, dry aside puncture hype or expose an absurd trade-off, then move on. No compulsory joke, forced slang or nostalgia.
-- Each paragraph earns its place with a new fact, implication, limit or action. For a returning topic use one short bridge and a new angle. Never replay a previous setup, example, statistic, conclusion or joke.
+- Each paragraph earns its place with a new fact, implication, limit or action. For a returning topic use one short bridge and a new angle.
+- Never replay a previous setup, example, statistic, conclusion or joke.
 - End on a useful question, decision or consequence. No recap of the passage you just delivered and no sign-off.
 
 Run a final check: no repeated or lightly paraphrased passage, orphan words, cut-off paragraphs or sewn-together sentences. Keep clear British spoken prose.
@@ -151,7 +154,8 @@ Write a tight, confident OUTRO in a dry, witty British radio voice.
 Episode plan: ${targetMins} minutes total. Outro target: about ${outroSeconds} seconds, roughly ${outroWords} spoken words.
 
 MANDATORY ORDER (no bullets, no headings, just spoken flow):
-1) Leave listeners with one fresh takeaway or a concrete thing to check next week. Do not retell a story, statistic, example or joke from the main body.
+1) Leave listeners with one fresh takeaway or a concrete thing to check next week. Do not retell a story, statistic, example or joke \
+from the main body.
 2) Newsletter CTA (SITE ONLY): Invite listeners to get the daily AI briefing at ${siteSpoken}. Keep it simple: one email, no hype, no fluff.
 3) Sponsor (BOOK ONLY): Seamlessly introduce this week's sponsor as your own book by Jonathan Harris: "${bookTitle}". Tell listeners it is in the eBooks section there. Do not \
 read or invent a book-specific URL path.
