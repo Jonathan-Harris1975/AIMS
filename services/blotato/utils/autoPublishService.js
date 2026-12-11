@@ -1641,6 +1641,22 @@ function jobHasPublicationEvidence(job = {}) {
  * had occurred. Bound the replacement count so a persistent provider-quality
  * problem cannot create an unlimited credit loop.
  */
+export function buildFinishedRenderRepairContext(qa = {}) {
+  const compact = (value) => String(value || "").replace(/\s+/g, " ").trim().slice(0, 170);
+  const findings = [...new Set([
+    ...(qa.technical?.defects || []),
+    ...(qa.hardDefects || []),
+    ...(qa.audioQa?.defects || []),
+    qa.recommendation,
+    ...(qa.defects || []),
+  ].map(compact).filter(Boolean))].slice(0, 6);
+  return [
+    "Replace the failed treatment, not the source. Use different source-specific opening shots and a visible action and consequence.",
+    "Avoid repeating the visual or caption choices below. Keep narration and on-screen captions aligned.",
+    ...findings,
+  ].join(" ").slice(0, 1200);
+}
+
 export function resumableReplacementHistory(job = {}) {
   return job.failedRenderReplacement || null;
 }
@@ -2893,9 +2909,7 @@ async function triggerPublishNowJobImpl(req, laneSlug, options, { slotLease = nu
         attempt: Number(replaceable.attempt || 1),
         replacementCount: Number(replaceable.failedRenderReplacement?.replacementCount || 0) + 1,
         source: replaceable.source || null,
-        repairContext: ["Correct these finished-video defects in the replacement:",
-          ...(replaceable.renderedVideoQa?.hardDefects || []),
-          replaceable.renderedVideoQa?.recommendation || ""].filter(Boolean).join(" ").slice(0, 1200),
+        repairContext: buildFinishedRenderRepairContext(replaceable.renderedVideoQa),
         reason: "rendered-quality-failed-before-publication",
       };
       warn("blotato.schedule.failed_render_replacement", {
