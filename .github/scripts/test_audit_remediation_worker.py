@@ -159,5 +159,107 @@ class RetiredWriterTests(unittest.TestCase):
             self.assertFalse(worker.release_abandoned_pr(REPO, self.lease, 'old', self.closed))
 
 
+class MergedWriterTests(unittest.TestCase):
+    def setUp(self):
+        self.head, self.merge, self.current = 'a' * 40, 'b' * 40, 'c' * 40
+        self.source = {'number': 605, 'state': 'closed', 'merged': True,
+                       'head': {'sha': self.head}, 'merge_commit_sha': self.merge}
+        self.lease = {'repository': REPO, 'kind': 'pr', 'status': 'active', 'fingerprint': 'pr:605', 'sourcePr': 605}
+        self.graph = {'status': 'ahead', 'behind_by': 0, 'merge_base_commit': {'sha': self.merge}}
+        self.watcher = worker.AIMS_DEPLOYMENT
+        self.api_root = f'/repos/{REPO}'
+        self.overrides = {}
+        self.reads = []
+        self.current_tips = [self.current, self.current]
+
+    def get(self, method, endpoint):
+        self.assertEqual(method, 'GET')
+        self.reads.append(endpoint)
+        if endpoint == f'{self.api_root}/pulls/605':
+            return self.source
+        if endpoint == f'{self.api_root}/commits/main':
+            return {'sha': self.current_tips.pop(0)}
+        if endpoint == f'{self.api_root}/compare/{self.merge}...{self.current}':
+            return self.graph
+        stem = f'{self.api_root}/actions/workflows/'
+        # Any aggregate lookup would make the fixtures fail: unrelated Actions
+        # runs pushed the real old merge past the 100-record aggregate limit.
+        self.assertTrue(endpoint.startswith(stem), endpoint)
+        filename, params = endpoint.removeprefix(stem).split('/runs?')
+        name = next(label for label, path in worker.WORKFLOWS.items() if filename == path)
+        sha = worker.urllib.parse.parse_qs(params)['head_sha'][0]
+        row = {'id': 11, 'head_sha': sha, 'name': name, 'head_branch': 'main',
+               'event': 'workflow_run' if name == self.watcher else 'push',
+               'status': 'completed', 'conclusion': 'skipped' if sha == self.merge else 'success'}
+        rows = self.overrides.get((name, sha), [row])
+        return rows if isinstance(rows, dict) else {'total_count': len(rows), 'workflow_runs': rows}
+
+    def test_historical_skip_releases_using_exact_current_verified_descendant(self):
+        with (patch.object(worker, 'gh', side_effect=self.get),
+              patch.object(worker, 's3', return_value=({}, 'new')) as storage):
+            self.assertTrue(worker.release_verified_pr(REPO, self.lease, 'old'))
+        args, kwargs = storage.call_args
+        self.assertEqual(args[:3], ('PUT', 'hive-repositories', worker.lease_key(REPO)))
+        self.assertEqual(args[3]['status'], 'released')
+        self.assertEqual(args[3]['releaseReason'], 'verified-current-descendant-deployment')
+        self.assertEqual(args[3]['mergeSha'], self.merge)
+        self.assertEqual(args[3]['deployedSha'], self.current)
+        self.assertEqual(kwargs['condition'], {'if-match': 'old'})
+
+    def test_exact_merge_deployment_does_not_need_fallback(self):
+        self.overrides[(self.watcher, self.merge)] = [{
+            'id': 19, 'name': self.watcher, 'head_sha': self.merge, 'head_branch': 'main',
+            'event': 'workflow_run', 'status': 'completed', 'conclusion': 'success',
+        }]
+        with (patch.object(worker, 'gh', side_effect=self.get),
+              patch.object(worker, 's3', return_value=({}, 'new')) as storage):
+            self.assertTrue(worker.release_verified_pr(REPO, self.lease, 'old'))
+        self.assertEqual(storage.call_args.args[3]['deployedSha'], self.merge)
+        self.assertEqual(storage.call_args.args[3]['releaseReason'], 'verified-merge-deployment')
+        self.assertNotIn(f'{self.api_root}/commits/main', self.reads)
+
+    def test_non_ancestor_or_moved_main_never_releases_a_writer(self):
+        for graph, current_tips in (
+            (dict(self.graph, behind_by=1), [self.current]),
+            (dict(self.graph, merge_base_commit={'sha': 'd'*40}), [self.current]),
+            (self.graph, [self.current, 'd'*40]),
+        ):
+            self.graph, self.current_tips = graph, current_tips
+            with (patch.object(worker, 'gh', side_effect=self.get), patch.object(worker, 's3') as storage):
+                self.assertFalse(worker.release_verified_pr(REPO, self.lease, 'old'))
+                storage.assert_not_called()
+
+    def test_incomplete_checks_wrong_deploy_context_pending_newer_and_old_head_red_block_release(self):
+        success = {'id': 11, 'head_sha': self.current, 'name': self.watcher, 'head_branch': 'main',
+                   'event': 'workflow_run', 'status': 'completed', 'conclusion': 'success'}
+        for overrides in (
+            {(self.watcher, self.current): {'total_count': 2, 'workflow_runs': [success]}},
+            {(self.watcher, self.current): [dict(success, head_branch='topic')]},
+            {(self.watcher, self.current): [dict(success, head_sha=self.merge)]},
+            {(self.watcher, self.current): [success, dict(success, id=12, status='in_progress', conclusion=None)]},
+            {('CodeQL', self.head): []},
+            {('AIMS CI', self.current): []},
+        ):
+            self.overrides, self.current_tips = overrides, [self.current, self.current]
+            with (patch.object(worker, 'gh', side_effect=self.get), patch.object(worker, 's3') as storage):
+                self.assertFalse(worker.release_verified_pr(REPO, self.lease, 'old'))
+                storage.assert_not_called()
+
+    def test_missing_validator_or_parallel_writer_keeps_release_fail_closed(self):
+        with (patch.object(worker, 'gh', side_effect=self.get), patch.object(worker, 's3') as storage):
+            self.assertFalse(worker.release_verified_pr(REPO, self.lease, None))
+            storage.assert_not_called()
+        with (patch.object(worker, 'gh', side_effect=self.get),
+              patch.object(worker, 's3', return_value=(False, None)) as storage):
+            self.assertFalse(worker.release_verified_pr(REPO, self.lease, 'old'))
+            self.assertEqual(storage.call_args.kwargs['condition'], {'if-match': 'old'})
+
+    def test_website_retains_exact_deployment_requirement(self):
+        with patch.object(worker, 'checks_green', return_value=False), patch.object(worker, 'gh') as github:
+            self.assertIsNone(worker.verified_pr_deployment(
+                'Jonathan-Harris1975/jonathan-harris-website', self.merge, 'Website deployed integration'))
+            github.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
