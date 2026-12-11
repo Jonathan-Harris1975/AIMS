@@ -384,6 +384,7 @@ export function buildRenderedVideoQaError(result = {}) {
   ].slice(0, 10);
   const err = new Error(`Blotato finished-video QA failed (${result.score || 0}/${result.threshold || DEFAULT_THRESHOLD}): ${reasons.join(" | ") || "finished render did not meet visual thresholds"}`);
   err.statusCode = 422;
+  err.code = "blotato-rendered-quality-rejected";
   err.renderedVideoQa = result;
   return err;
 }
