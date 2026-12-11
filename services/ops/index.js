@@ -445,6 +445,7 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
   const sessionId = taskSessionId(job, name);
   const idempotencyKey = `ops:${job?.executionId || job?.id || "run"}:${name}`;
   const payload = { ...body, sessionId };
+  if (name === "zernio-friday") payload.operationAttempt = Math.min(8, Math.max(1, Number(job?.attempt || 1)));
   if (name === "podcast") {
     payload.targetMinutes = 65;
     payload.date = sessionId.replace(/^TT-/, "");

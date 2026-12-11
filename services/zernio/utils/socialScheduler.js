@@ -299,7 +299,7 @@ simplif|trade[- ]?off|because|therefore|means)\\b", "i").test(content);
 export function runZernioSocialGate({ contentType = "zernio-social", laneKey = "", post = {}, verifiedQuote = null, buildContext = "" } = {}) {
   const defects = [];
   const warnings = [];
-  const dailyAdvisoryStyle = contentType.startsWith("zernio-daily-");
+  const dailyAdvisoryStyle = contentType.startsWith("zernio-daily-") || contentType === "zernio-ebook-conversion";
   const addStyleFinding = (message) => (dailyAdvisoryStyle ? warnings : defects).push(message);
   const text = compactText([post.title, post.topic, post.content, post.firstComment].filter(Boolean).join("\n"));
   const content = compactText(post.content || "");
@@ -448,6 +448,11 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
         "Artwork must be a source-specific scene, not an infographic, dashboard, diagram or generic racks of servers.",
       ]
     : [];
+  const ebookRules = semanticContext.featuredBook ? [
+    "Use only the verified catalogue evidence below. Choose one concrete takeaway supported by it.",
+    "Use the same specific subject phrase naturally in the title, topic, and first sentence of the copy. Do not repeat a generic slogan.",
+    "Do not invent book content, reviews or claims. Preserve the verified book identity and link.",
+  ] : [];
   const sundayRules = laneKey === "sunday"
     ? [
         "Supply a canonical human spotlightPerson and name their concrete contribution in the content.",
@@ -466,6 +471,7 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
       "No markdown fences, notes, hashtags or extra keys.",
       ...saturdayRules,
       ...sundayRules,
+      ...ebookRules,
     ].join("\n"),
     user: [
       `Lane: ${lane.label} (${laneKey})`,
@@ -473,6 +479,7 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
       `Failed checks: ${defects.join(" | ")}`,
       laneKey === "sunday" && semanticContext.recentSpotlightPeople?.length
         ? `Recently featured people to avoid: ${semanticContext.recentSpotlightPeople.join(", ")}` : "",
+      semanticContext.featuredBook ? `Verified catalogue evidence: ${JSON.stringify(semanticContext.featuredBook)}` : "",
       semanticContext.requiredTopic ? `Required topic/angle: ${semanticContext.requiredTopic}` : "",
       Array.isArray(semanticContext.sources) && semanticContext.sources.length
         ? `Source evidence (use only this): ${JSON.stringify(semanticContext.sources.slice(0, 6).map((source) => ({ title: source.title || "", summary: source.summary ||
@@ -1491,7 +1498,16 @@ function buildMondayArtworkPrompt({ verifiedQuote, post } = {}) {
   ].join(" ");
 }
 
-export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQuote = null } = {}) {
+// Each existing Friday recovery gets a different composition; no extra image
+// calls, no unreviewed fallback, and no change to the normal artwork key.
+const FRIDAY_RECOVERY_COMPOSITIONS = [
+  "Show the exact human decision at an ordinary workstation as a close, over-shoulder moment. The hands do not touch equipment.",
+  "Show the concrete downstream consequence in its real setting; leave all computing equipment out of frame.",
+  "Use a side-on documentary view of the person acting on the software outcome, with only a defocused textless state cue if essential.",
+  "Show the affected person carrying out the real next action, with the observed result as the sole focal point.",
+];
+
+export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQuote = null, operationAttempt = 1 } = {}) {
   if (laneKey === "monday") return buildMondayArtworkPrompt({ verifiedQuote, post });
 
   const topic = compactText(post?.topic || post?.title || "artificial intelligence");
@@ -1580,7 +1596,15 @@ them into one real physical action, decision or consequence.",
     ],
   };
 
-  return [...common.slice(0, 2), ...(directions[laneKey] || directions.thursday), ...common.slice(2)].join(" ");
+  const recoveryComposition = laneKey === "friday" && Number.isInteger(operationAttempt) && operationAttempt >= 2
+    ? FRIDAY_RECOVERY_COMPOSITIONS[(operationAttempt - 2) % FRIDAY_RECOVERY_COMPOSITIONS.length]
+    : null;
+  return [...common.slice(0, 2),
+    ...(recoveryComposition ? [
+      `Alternate Friday composition: ${recoveryComposition}`,
+      "For software, never depict servicing electronics, swapping parts, cables, printed paperwork, or physical controls as a substitute for the decision.",
+    ] : []),
+    ...(directions[laneKey] || directions.thursday), ...common.slice(2)].join(" ");
 }
 
 
@@ -1795,7 +1819,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
     }
 
     if (!imageUrl && !dryRun) {
-      const imagePrompt = buildDailyLaneArtworkPrompt({ laneKey, post, verifiedQuote });
+      const imagePrompt = buildDailyLaneArtworkPrompt({ laneKey, post, verifiedQuote, operationAttempt: options.operationAttempt });
       const artworkFactory = process.env.NODE_ENV === "test" && typeof options.artworkFactory === "function"
         ? options.artworkFactory
         : createSocialArtwork;
@@ -3409,6 +3433,11 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
           laneKey: `ebook-${dayKey}`,
           featuredBook,
           label: `${dayKey} ebook social gate`,
+          semanticContext: { featuredBook: Object.fromEntries(
+            ["title", "bookUrl", "summary", "whoThisBookIsFor", "whatThisBookCovers", "whatYouWillLearn", "whyItMatters"]
+              .map((key) => [key, compactText(featuredBook[key] || "").slice(0, 800)])
+              .filter(([, value]) => value),
+          ) },
         });
         Object.assign(post, reviewed.post);
         zernioSocialGate = reviewed.gate;
