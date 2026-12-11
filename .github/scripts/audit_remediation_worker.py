@@ -21,6 +21,16 @@ ENDPOINT = f"https://{ACCOUNT}.r2.cloudflarestorage.com"
 PLAN = re.compile(r"qa-suite/reports/remediation/(website|content)/[A-Za-z0-9._:-]{1,128}/groups/[a-f0-9]{64}\.json")
 SHA = re.compile(r"[a-f0-9]{40}")
 REPOS = {"Jonathan-Harris1975/AIMS": "content", "Jonathan-Harris1975/jonathan-harris-website": "website"}
+WORKFLOWS = {
+    "AIMS CI": "ci.yml",
+    "CodeQL": "codeql.yml",
+    "Security and repository quality": "security.yml",
+    "Item 6 hardening": "item6-hardening.yml",
+    "Production readiness": "production-readiness.yml",
+    "Koyeb production deployment watch": "koyeb-deployment-watch.yml",
+    "Website deployed integration": "deployed-integration.yml",
+}
+AIMS_DEPLOYMENT = "Koyeb production deployment watch"
 
 
 def encoded(value):
@@ -138,17 +148,48 @@ def release_verified_audit(repository, lease, etag):
 
 
 def checks_green(repository, sha, names):
-    result = gh('GET', f'/repos/{repository}/actions/runs?head_sha={sha}&per_page=100')
-    runs = result.get('workflow_runs', [])
-    if len(runs) >= 100:
+    """Find each required exact-SHA workflow without sweeping unrelated Actions runs."""
+    if not SHA.fullmatch(sha or '') or not names:
         return False
-    latest = {}
-    for run in runs:
-        if run.get('head_sha') == sha and run.get('name') in names:
-            previous = latest.get(run['name'])
-            if previous is None or run.get('id', 0) > previous.get('id', 0):
-                latest[run['name']] = run
-    return set(latest) == names and all(r.get('status') == 'completed' and r.get('conclusion') == 'success' for r in latest.values())
+    for name in sorted(names):
+        workflow = WORKFLOWS.get(name)
+        if not workflow:
+            return False
+        result = gh('GET', f'/repos/{repository}/actions/workflows/{workflow}/runs?head_sha={sha}&per_page=100')
+        runs = result.get('workflow_runs', [])
+        if result.get('total_count') != len(runs) or len(runs) >= 100:
+            return False
+        exact = [run for run in runs if run.get('head_sha') == sha and run.get('name') == name]
+        if not exact or any(type(run.get('id')) is not int for run in exact):
+            return False
+        latest = max(exact, key=lambda run: run['id'])
+        if latest.get('status') != 'completed' or latest.get('conclusion') != 'success':
+            return False
+        if name == AIMS_DEPLOYMENT and (
+            latest.get('head_branch') != 'main' or latest.get('event') not in {'workflow_run', 'workflow_dispatch'}
+        ):
+            return False
+    return True
+
+
+def verified_pr_deployment(repository, merge_sha, deployment):
+    """Allow a healthy exact current AIMS release that contains a completed PR."""
+    if checks_green(repository, merge_sha, {deployment}):
+        return merge_sha
+    if repository != "Jonathan-Harris1975/AIMS" or deployment != AIMS_DEPLOYMENT:
+        return None
+    current = gh('GET', f'/repos/{repository}/commits/main').get('sha')
+    if not SHA.fullmatch(current or '') or current == merge_sha:
+        return None
+    if not checks_green(repository, current, {'AIMS CI', AIMS_DEPLOYMENT}):
+        return None
+    comparison = gh('GET', f'/repos/{repository}/compare/{merge_sha}...{current}')
+    if (comparison.get('status') != 'ahead'
+            or comparison.get('behind_by') != 0
+            or (comparison.get('merge_base_commit') or {}).get('sha') != merge_sha):
+        return None
+    # Do not release if the tip moved while resolving the deployment evidence.
+    return current if gh('GET', f'/repos/{repository}/commits/main').get('sha') == current else None
 
 
 def release_abandoned_pr(repository, lease, etag, source):
@@ -231,10 +272,14 @@ def release_verified_pr(repository, lease, etag):
         return False
     names = {'CodeQL', 'Security and repository quality', 'Item 6 hardening'}
     names.add('AIMS CI' if REPOS[repository] == 'content' else 'Production readiness')
-    deployment = 'Koyeb production deployment watch' if REPOS[repository] == 'content' else 'Website deployed integration'
-    if not checks_green(repository, source_sha, names) or not checks_green(repository, merge_sha, {deployment}):
+    deployment = AIMS_DEPLOYMENT if REPOS[repository] == 'content' else 'Website deployed integration'
+    if not etag or not checks_green(repository, source_sha, names):
         return False
-    value = {**lease, 'status': 'released', 'mergeSha': merge_sha}
+    deployed_sha = verified_pr_deployment(repository, merge_sha, deployment)
+    if not deployed_sha:
+        return False
+    reason = 'verified-merge-deployment' if deployed_sha == merge_sha else 'verified-current-descendant-deployment'
+    value = {**lease, 'status': 'released', 'mergeSha': merge_sha, 'deployedSha': deployed_sha, 'releaseReason': reason}
     result, _ = s3('PUT', 'hive-repositories', lease_key(repository), value, condition={'if-match': etag})
     return result is not False
 

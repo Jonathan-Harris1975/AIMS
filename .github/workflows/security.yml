@@ -33,7 +33,10 @@ jobs:
           python3 .github/scripts/no_fork_guard.py --self-test
           python3 .github/scripts/no_fork_guard.py
       - name: Verify automation ownership and Council-freeze lifecycle
-        run: python3 .github/scripts/test_autonomy_lifecycle.py
+        run: |
+          python3 .github/scripts/test_autonomy_lifecycle.py
+          python3 .github/scripts/test_empty_branch_pr.py
+          python3 .github/scripts/test_audit_remediation_worker.py
       - name: Repository secret policy scan
         run: python3 scripts/secret_scan.py
       - name: Install pinned Gitleaks and actionlint
