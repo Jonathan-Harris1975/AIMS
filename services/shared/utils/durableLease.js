@@ -85,6 +85,14 @@ function duplicateResult(record = {}, objectKey, backend) {
   };
 }
 
+function protectsActiveClaim(record, force, namespace) {
+  if (record?.state === "pending") return true;
+  // Zernio’s per-slot lease can outlive the rolling summary. A known but
+  // unresolved provider handoff must stay protected even on force.
+  return record?.state === "completed"
+    && (!force || (namespace === "zernio-schedule" && record.result?.reconciliationRequired === true));
+}
+
 async function readRemoteLease(objectKey) {
   try {
     const response = await getObjectAsTextWithMetadata("metaSystem", objectKey);
@@ -127,7 +135,7 @@ export async function claimDurableLease({
   if (backend === "local") {
     const existing = LOCAL_LEASES.get(objectKey);
     const active = existing && Number(existing.expiresAt || 0) > Date.now();
-    if (active && (existing.state === "pending" || (!force && existing.state === "completed"))) {
+    if (active && protectsActiveClaim(existing, force, cleanNamespace)) {
       return duplicateResult(existing, objectKey, backend);
     }
     LOCAL_LEASES.set(objectKey, record);
@@ -157,7 +165,7 @@ export async function claimDurableLease({
     const current = await readRemoteLease(objectKey);
     if (!current) continue;
     const active = Number(current.record?.expiresAt || 0) > Date.now();
-    if (active && (current.record?.state === "pending" || (!force && current.record?.state === "completed"))) {
+    if (active && protectsActiveClaim(current.record, force, cleanNamespace)) {
       return duplicateResult(current.record, objectKey, backend);
     }
     if (!current.eTag) throw new Error(`Durable lease '${cleanNamespace}:${cleanKey}' cannot be replaced without an ETag`);
