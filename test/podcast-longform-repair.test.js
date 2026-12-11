@@ -8,7 +8,7 @@ import { parseFeedText, filterAndScoreFeedItems } from "../services/script/utils
 import { validateTranscriptStructure } from "../services/script/utils/scriptValidation.js";
 import { OUTRO_CLOSING_TAGLINE } from "../services/script/utils/promptTemplates.js";
 import { buildDurationPlan } from "../services/script/utils/durationCalculator.js";
-import { evaluateOperationWindowClaim } from "../services/ops/operationWindowState.js";
+import { evaluateOperationWindowClaim, operationWindowPollStatus } from "../services/ops/operationWindowState.js";
 import { assessAsyncOperationPayload, assessAsyncTaskOutcome } from "../services/ops/asyncOperation.js";
 
 const prose = (n, marker = "Alpha") => Array.from({ length: n }, (_, i) => `${marker}${i}${i % 14 === 13 || i === n - 1 ? "." : ""}`).join(" ");
@@ -115,6 +115,64 @@ test("bounded repairs persist exhausted attempts across retries", async () => {
   assert.equal(calls, 3);
 });
 
+test("legacy exhausted overlong duplicate gets one focused rewrite and resumes prior sections", async () => {
+  const calls = [];
+  const plan = buildSectionPlan(articles(), seconds);
+  const deps = harness(async (_, options) => {
+    calls.push(options.section);
+    assert.match(options.messages[0].content, /last draft copied earlier paragraphs/);
+    assert.doesNotMatch(options.messages[0].content, /SavedFirst0/);
+    return response(options);
+  });
+  const entries = Object.fromEntries(plan.map((section) => [section.id, {
+    text: prose(section.targetWords, section.id === 1 ? "SavedFirst" : `Saved${section.id}_`),
+    finishReason: "stop", attempts: 1, complete: true,
+  }]));
+  await generateMainLongform(meta, articles(), seconds, { ...deps, request: async (_, options) => response(options) });
+  const state = deps.state();
+  const section = plan.at(-1);
+  entries[section.id] = { text: entries[1].text + "\n\n" + prose(section.targetWords, "Extra"),
+    finishReason: "stop", attempts: 3, complete: false };
+  state.sections = entries;
+  await deps.save(meta, state);
+  const output = await generateMainLongform(meta, articles(), seconds, deps);
+  assert.deepEqual(calls, [`main-section-${section.id}-4`]);
+  assert.ok(output.startsWith(entries[1].text));
+  assert.equal(deps.state().sections[section.id].attempts, 4);
+  assert.equal(await generateMainLongform(meta, articles(), seconds, deps), output);
+  assert.equal(calls.length, 1);
+
+  // An unsuccessful recovery may not grant a fifth paid attempt.
+  await deps.save(meta, state);
+  let failedCalls = 0;
+  const failing = { ...deps, request: async () => { failedCalls++; return { content: entries[section.id].text, finishReason: "stop" }; } };
+  await assert.rejects(generateMainLongform(meta, articles(), seconds, failing), { code: "PODCAST_SECTION_EXHAUSTED" });
+  await assert.rejects(generateMainLongform(meta, articles(), seconds, failing), { code: "PODCAST_SECTION_EXHAUSTED" });
+  assert.equal(failedCalls, 1);
+});
+
+test("a repeated paragraph triggers a fresh rewrite within the normal budget", async () => {
+  let priorText;
+  const deps = harness(async (_, options) => {
+    if (options.section === "main-section-1-1") {
+      const first = response(options);
+      priorText = first.content;
+      return first;
+    }
+    if (options.section === "main-section-2-1") {
+      return { content: priorText + "\n\n" + prose(120, "Extra"), finishReason: "stop" };
+    }
+    if (options.section === "main-section-2-2") {
+      assert.match(options.messages[0].content, /last draft copied earlier paragraphs/);
+      assert.doesNotMatch(options.messages[0].content, /Previous discussion tail/);
+      assert.doesNotMatch(options.messages[0].content, /mainsection11_0/);
+    }
+    return response(options);
+  });
+  await generateMainLongform(meta, articles(), seconds, deps);
+  assert.equal(deps.state().sections[2].attempts, 2);
+});
+
 test("section validation identifies excess length independently of minimum", () => {
   const section = { minimumWords: 839, targetWords: 892 };
   assert.deepEqual(sectionValidationFailures(prose(985), section, "stop"), ["above-maximum"]);
@@ -162,6 +220,11 @@ test("revision-scoped recovery permits a terminal podcast 422 only once", () => 
   const claim = evaluateOperationWindowClaim(receipt, opts);
   assert.equal(claim.claimable, true);
   assert.equal(claim.attempt, 4);
+  assert.equal(operationWindowPollStatus(receipt, opts).recoveryAvailable, true);
+  assert.equal(operationWindowPollStatus({ ...receipt, recoveryRevision: "new-repair" }, opts).recoveryAvailable, undefined);
+  const providerFailure = { ...receipt, results: [{ name: "podcast", ok: false,
+    retryable: false, reason: "PODCAST_PROVIDER_FAILURE" }] };
+  assert.equal(operationWindowPollStatus(providerFailure, opts).recoveryAvailable, undefined);
   assert.equal(evaluateOperationWindowClaim({ ...receipt, recoveryRevision: "new-repair" }, opts).claimable, false);
 });
 

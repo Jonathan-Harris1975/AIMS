@@ -12,6 +12,7 @@ import { getWebsiteAuditReadiness } from "../../audits/utils/websiteAuditReadine
 import {
   classifyOperationDuplicate,
   claimOperationWindow,
+  evaluateOperationWindowClaim,
   getOperationWindowReceipt,
   operationTaskSucceeded,
   operationWindowNeedsRecovery,
@@ -822,12 +823,19 @@ router.post("/run/:window", async (req, res, next) => {
     const maxAttempts = integerEnv("AIMS_OPERATION_MAX_ATTEMPTS", 3, { min: 1, max: 10 });
     const recoveryCooldownMs = integerEnv("AIMS_OPERATION_RECOVERY_COOLDOWN_MS", 60_000, { max: 24 * 60 * 60_000 });
     const staleAfterMs = integerEnv("AIMS_OPERATION_STALE_AFTER_MS", 30 * 60_000, { min: 5 * 60_000, max: 24 * 60 * 60_000 });
+    const recoveryRevision = windowName === "friday-pm"
+      ? PODCAST_RECOVERY_REVISION
+      : tasks.some(([taskName]) => taskName === "newsletter-generate")
+        ? NEWSLETTER_RECOVERY_REVISION
+        : OPERATION_RECOVERY_REVISION;
+    const claimOptions = { allowRecovery, maxAttempts, recoveryCooldownMs, staleAfterMs, recoveryRevision };
     // A content window owns one London-calendar-day execution. The local map
     // is only a fast path; durable state below is the authority across restarts,
     // rolling deployments and multiple Koyeb instances.
     if (existing && !forceRerun && (
       !allowRecovery
-      || !operationWindowNeedsRecovery(existing, { staleAfterMs })
+      || (!operationWindowNeedsRecovery(existing, { staleAfterMs })
+        && !evaluateOperationWindowClaim(existing, claimOptions).claimable)
     )) {
       const reason = ["accepted", "running"].includes(existing.status)
         ? "same-day-window-already-running"
@@ -850,15 +858,7 @@ router.post("/run/:window", async (req, res, next) => {
       window: windowName,
       executionId,
       force: forceRerun,
-      allowRecovery,
-      maxAttempts,
-      recoveryCooldownMs,
-      staleAfterMs,
-      recoveryRevision: windowName === "friday-pm"
-        ? PODCAST_RECOVERY_REVISION
-        : tasks.some(([taskName]) => taskName === "newsletter-generate")
-          ? NEWSLETTER_RECOVERY_REVISION
-          : OPERATION_RECOVERY_REVISION,
+      ...claimOptions,
     });
     if (!durableClaim.claimed) {
       if (durableClaim.receipt) operationJobs.set(id, durableClaim.receipt);

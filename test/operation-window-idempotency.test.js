@@ -18,7 +18,9 @@ test("daily operation windows stay idempotent but recover failed runs within a b
   assert.match(source, /AIMS_OPERATION_RECOVERY_COOLDOWN_MS/);
   assert.match(source, /AIMS_OPERATION_STALE_AFTER_MS/);
   assert.match(source, /AIMS_OPERATION_HEARTBEAT_MS/);
-  assert.match(source, /recoveryRevision: windowName === "friday-pm"/);
+  assert.match(source, /const recoveryRevision = windowName === "friday-pm"/);
+  assert.match(source, /evaluateOperationWindowClaim\(existing, claimOptions\)\.claimable/);
+  assert.match(source, /claimOperationWindow\(\{[^}]+\.\.\.claimOptions/);
   assert.match(source, /PODCAST_RECOVERY_REVISION\s*:\s*tasks\.some/);
   assert.match(source, /taskName === "newsletter-generate"/);
   assert.match(source, /NEWSLETTER_RECOVERY_REVISION\s*:\s*OPERATION_RECOVERY_REVISION/);
