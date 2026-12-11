@@ -9,6 +9,7 @@ import { readJsonStateFresh, writeJsonState, flushStateWrites } from "../../shar
 import { countWords, mainWordBudget, SPOKEN_WORDS_PER_SECOND, InsufficientPodcastSourceError } from "./wordBudget.js";
 
 const MAX_SECTION_ATTEMPTS = 3;
+const SECTION_REPAIR_POLICY = 1;
 const SECTION_RETENTION = 0.94;
 const MAX_DISCUSSION_TO_SOURCE_RATIO = 3;
 
@@ -130,8 +131,19 @@ export async function generateMainLongform(sessionMeta, articles, totalMainSecon
     }
     // Persist the attempt count as well as text so process restarts cannot
     // turn a bounded stage repair into three fresh doomed requests each time.
-    for (let attempt = Number(cached?.attempts || 0) + 1; !complete && attempt <= MAX_SECTION_ATTEMPTS; attempt += 1) {
-      const continuation = text && countWords(text) < section.minimumWords && /[.!?]\s*$/.test(text)
+    const cachedAttempts = Number(cached?.attempts || 0);
+    const cachedFailures = sectionValidationFailures(text, section, cached?.finishReason, previous);
+    // A legacy checkpoint rejected for this exact combination can try the
+    // corrected prompt once. Persist the policy and counted attempt before
+    // the request; repeated operation calls must not refresh this allowance.
+    const legacyRepair = !cached?.complete && !cached?.repairPolicy && cachedAttempts === MAX_SECTION_ATTEMPTS
+      && cachedFailures.length === 2 && cachedFailures.includes("above-maximum")
+      && cachedFailures.includes("repeated-paragraph");
+    const attemptLimit = MAX_SECTION_ATTEMPTS + Number(legacyRepair);
+    for (let attempt = cachedAttempts + 1; !complete && attempt <= attemptLimit; attempt += 1) {
+      const priorFailures = sectionValidationFailures(text, section, state.sections[section.id]?.finishReason, previous);
+      const dedicatedRewrite = attempt > 1 && priorFailures.includes("repeated-paragraph");
+      const continuation = !dedicatedRewrite && text && countWords(text) < section.minimumWords && /[.!?]\s*$/.test(text)
         && !["length", "max_tokens", "content_filter"].includes(state.sections[section.id]?.finishReason);
       const missing = Math.max(100, section.targetWords - countWords(text));
       const target = continuation ? missing : section.targetWords;
@@ -143,11 +155,14 @@ Do not invent events, quotes, figures or named examples. Clearly frame analysis 
 Do not introduce the programme or sign off. Do not repeat another section's argument.
 Other planned topics: ${sections.map((entry) => entry.articles.map((article) => article.title).join("; "))
   .join(" | ").slice(0, 4000)}
-Previous discussion tail (continuity only, not new evidence): ${previous.slice(-4500)}
+${dedicatedRewrite
+    ? `The last draft copied earlier paragraphs. Start over using only this section's evidence. Do not recap prior sections. Write between ${section.minimumWords} and ${Math.ceil(section.targetWords * 1.1)} words, aiming for ${section.targetWords}.`
+    : `Previous discussion tail (continuity only, not new evidence): ${previous.slice(-4500)}`}
 ${continuation ? `Continue only this incomplete section, adding about ${missing} words. Return only the new prose.
 Existing section (do not repeat it): ${text}` : `Write the complete section, about ${target} words.
 ${attempt > 1 ? "The previous output failed length or completeness checks; use the specified budget." : ""}`}`;
-      state.sections[section.id] = { text, attempts: attempt, complete: false };
+      state.sections[section.id] = { text, attempts: attempt, complete: false,
+        finishReason: state.sections[section.id]?.finishReason || null, repairPolicy: SECTION_REPAIR_POLICY };
       await save(sessionMeta, state);
       const result = await request("scriptMain", {
         sessionId: sessionMeta.sessionId, section: `main-section-${section.id}-${attempt}`,
@@ -170,14 +185,15 @@ ${attempt > 1 ? "The previous output failed length or completeness checks; use t
             originalWords, actualWords: countWords(text), source: "generated" });
         }
       }
-      state.sections[section.id] = { text, complete, attempts: attempt, finishReason: result?.finishReason || null };
+      state.sections[section.id] = { text, complete, attempts: attempt,
+        finishReason: result?.finishReason || null, repairPolicy: SECTION_REPAIR_POLICY };
       await save(sessionMeta, state);
       log("podcast.section.generated", { sessionId: sessionMeta.sessionId, section: section.id, attempt,
         targetWords: section.targetWords, actualWords: countWords(text), accumulatedWords: countWords(previous) + countWords(text),
         provider: result?.providerId || null, model: result?.model || null, usage: result?.usage || null,
         finishReason: result?.finishReason || null, valid: complete, action: complete ? "retain" : continuation ? "continue" : "regenerate" });
       if (complete) break;
-      if (attempt < MAX_SECTION_ATTEMPTS) await (dependencies.backoff || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(500 * attempt);
+      if (attempt < attemptLimit) await (dependencies.backoff || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(500 * attempt);
     }
     if (!complete) {
       const failures = sectionValidationFailures(text, section, state.sections[section.id]?.finishReason, previous);
