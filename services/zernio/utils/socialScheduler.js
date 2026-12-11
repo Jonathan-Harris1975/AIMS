@@ -1284,9 +1284,12 @@ export async function scheduleToZernio({
     throw err;
   }
 
+  const providerAcceptedExisting = scheduleVerification.accepted && scheduleVerification.idempotentReplay;
   return {
-    scheduled: scheduleVerification.accepted || !requireConfirmation,
+    scheduled: !providerAcceptedExisting && (scheduleVerification.accepted || !requireConfirmation),
     dryRun: false,
+    duplicatePrevented: providerAcceptedExisting,
+    providerAcceptedExisting,
     warnings,
     zernioResponse,
     scheduleVerification,
