@@ -77,7 +77,9 @@ async function repairPodcastTranscriptForCouncil(candidate = {}, { gate, attempt
 
 Repair only the listed defects in the MAIN BODY below. The intro and branded outro are locked by code and will be reattached after your repair, so DO NOT create an intro or \
 outro. Preserve all supported facts, the existing argument, approximate length and dry Gen-X voice. Use British English. Do not add facts, numbers, quotations, names or claims \
-that are not already in the text. If a claim is flagged as unsupported, remove or soften it rather than guessing. Keep the result natural for spoken delivery. Return the \
+that are not already in the text. If a claim is flagged as unsupported, remove or soften it rather than guessing.
+For a repeated passage, keep the clearest occurrence and replace the later one with a new practical implication grounded in the surrounding evidence. Do not merely paraphrase.
+Preserve listener questions, variation in spoken rhythm and dry asides. Return the \
 repaired MAIN BODY only as plain transcript text.
 
 Repair attempt: ${attempt || 1}
