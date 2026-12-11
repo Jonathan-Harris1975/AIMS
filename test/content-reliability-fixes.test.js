@@ -256,7 +256,7 @@ test("Zernio exact schedules use London time and recover missed slots with a saf
   assert.match(scheduler, /zernio\.schedule\.slot_recovered/);
   assert.match(scheduler, /zernio-schedule-slot-missed/);
   assert.match(config, /ZERNIO_BLOG_RSS_TIME, "12:00"/);
-  assert.match(env, /^ZERNIO_SCHEDULE_RECOVERY_ENABLED=true$/m);
+  assert.match(env, /^ZERNIO_SCHEDULE_RECOVERY_ENABLED=false$/m);
   assert.match(env, /^ZERNIO_SCHEDULE_MIN_LEAD_MS=900000$/m);
   assert.match(env, /^ZERNIO_BLOG_RSS_TIME=12:00$/m);
   assert.match(env, /^ZERNIO_API_RETRY_ATTEMPTS=5$/m);
@@ -309,7 +309,7 @@ test("social providers are production schedule-only and the weekday window owns 
   const windows = await readFile(new URL("../services/ops/operationWindows.js", import.meta.url), "utf8");
   assert.match(blotatoRoutes, /return configured && !production;/);
   assert.match(env, /^BLOTATO_ALLOW_IMMEDIATE_PUBLISH=false$/m);
-  assert.match(env, /^BLOTATO_SCHEDULE_RECOVERY_ENABLED=true$/m);
+  assert.match(env, /^BLOTATO_SCHEDULE_RECOVERY_ENABLED=false$/m);
   assert.match(env, /^AIMS_OPERATION_AUTO_RECOVERY_ENABLED=true$/m);
   for (const contract of [
     '["blotato-am", "/blotato/autoshorts/schedule"',
@@ -402,7 +402,7 @@ test("critical orchestration defaults stay aligned across deployment templates",
     // Legacy deployment examples cannot re-enable this removed fallback path.
     // The production policy is checked explicitly below, not inherited from templates.
     ZERNIO_ALLOW_DETERMINISTIC_FALLBACK: "false",
-    ZERNIO_SCHEDULE_RECOVERY_ENABLED: "true",
+    ZERNIO_SCHEDULE_RECOVERY_ENABLED: "false",
     ZERNIO_SCHEDULE_MIN_LEAD_MS: "900000",
     ZERNIO_BLOG_RSS_TIME: "12:00",
     ZERNIO_BLOG_RSS_IMAGE_URL: "https://images.jonathan-harris.online/site-logo",
@@ -421,7 +421,7 @@ test("critical orchestration defaults stay aligned across deployment templates",
     BLOTATO_SCHEDULE_FRIDAY_AM: "10:30",
     BLOTATO_SCHEDULE_FRIDAY_PM: "16:30",
     BLOTATO_SCHEDULE_MIN_LEAD_MS: "900000",
-    BLOTATO_SCHEDULE_RECOVERY_ENABLED: "true",
+    BLOTATO_SCHEDULE_RECOVERY_ENABLED: "false",
     BLOTATO_SCHEDULE_VERIFY_ATTEMPTS: "12",
     BLOTATO_SCHEDULE_VERIFY_PAGES: "3",
     BLOTATO_POST_SUBMISSION_RETRY_ATTEMPTS: "3",
