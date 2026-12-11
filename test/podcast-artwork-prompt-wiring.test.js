@@ -13,6 +13,7 @@ test("podcast artwork policy blocks generic digital-snowflake composition", () =
 test("episode artwork prompt asks for recognisable topical subjects", () => {
   const prompt = getArtworkPrompt("AMD infrastructure, security agents, healthcare AI and scientific integrity", "TT-2026-07-24");
   assert.match(prompt, /recognisable focal subject/);
-  assert.match(prompt, /semiconductor hardware/);
+  assert.match(prompt, /AMD infrastructure, security agents, healthcare AI and scientific integrity/);
+  assert.doesNotMatch(prompt, /silicon wafer|cleanroom|seventy per cent/);
   assert.match(prompt, /digital snowflakes/);
 });

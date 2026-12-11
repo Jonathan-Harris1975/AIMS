@@ -394,7 +394,7 @@ claim from a dependable operating result.`,
     takeaway: "Judge the AI story by delivery, cost, and control, not the stage lighting.",
     hashtags: normaliseHashtags([], themes),
     image_prompt: `Create high-impact premium editorial tech artwork for a daily AI briefing. ${getSeasonalPaletteDirection(
-      dateLabel)} Strong contrast, cinematic lighting, bold controlled colour, emotional storytelling, magazine-quality thumbnail composition and one clear focal subject tied \
+      dateLabel)} Strong contrast, plausible available light, bold controlled colour, emotional storytelling, magazine-quality thumbnail composition and one clear focal subject tied \
 to the post. ${STRICT_TEXT_FREE_RULE} No glowing brains, cartoon robots, stock office scenes or generic AI wallpaper.`,
     themes,
     source_urls: lead.map((item) => String(item?.link || "").trim()).filter(Boolean).slice(0, 3),
@@ -605,7 +605,7 @@ export function buildSocialArtworkPrompt({
     title ? `Anchor the visual angle to this headline: ${title}.` : "",
     summary ? `Editorial angle: ${summary}.` : "",
     themeLine,
-    "Style: visually immediate, energetic but adult, magazine-quality editorial composition with cinematic lighting, bold controlled colour, strong contrast, emotional resonance and layered depth.",
+    "Style: immediate, adult editorial photography with plausible available light, controlled colour, strong contrast and layered depth.",
     getSeasonalPaletteDirection(date),
     "Tell one clear visual story from the source themes. Prefer a concrete scene, object, consequence or natural human-scale moment. Use infrastructure, interfaces or \
 circuitry only when the story genuinely calls for them, never as default AI decoration.",
@@ -846,7 +846,7 @@ angle only where the RSS material supports it. Never publish personal details or
     "- hashtags: 3 to 6 relevant tags, no spam, no generic hashtag soup.",
     "- source_urls: select 1 to 3 exact URLs from the supplied evidence that directly support the chosen angle. Do not cite every feed item.",
     "- The title, summary, caption, sections and image prompt must all describe the same selected source angle. Do not merge unrelated stories into a generic AI roundup.",
-    `- image_prompt: premium independent personal-brand editorial photography/art direction for Jonathan Harris, with cinematic lighting, human judgement, bold controlled \
+    `- image_prompt: premium independent personal-brand editorial photography/art direction for Jonathan Harris, with plausible available light, human judgement, bold controlled \
 colour, strong contrast, mobile-first focal hierarchy and one concrete visual angle tied to the post. It must feel like an intelligent creator-led technology publication, \
 never an enterprise campaign, consultancy deck, SaaS advert or corporate brand asset. ${getSeasonalPaletteDirection(
   dateLabel)} ${STRICT_TEXT_FREE_RULE} Avoid boardrooms, handshakes, suited teams, staged offices, glossy device mock-ups, generic data centres, floating dashboards, gradient \

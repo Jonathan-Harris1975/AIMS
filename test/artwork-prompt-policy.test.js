@@ -11,7 +11,7 @@ test("social artwork policy keeps named-person stories source-grounded without f
   assert.match(prompt, /Do not fabricate the likeness of a named public figure/i);
   assert.match(prompt, /source-supported work, field, objects or environment/i);
   assert.match(prompt, /digital snowflakes/i);
-  assert.match(prompt, /cinematic lighting/i);
+  assert.match(prompt, /natural light/i);
 });
 
 

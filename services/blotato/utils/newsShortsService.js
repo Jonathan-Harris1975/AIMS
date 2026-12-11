@@ -73,7 +73,7 @@ export const BLOTATO_STRICT_NO_TEXT_RULE = [
 ].join(" ");
 
 const BLOTATO_TEXT_FREE_POSITIVE_DETAIL = "Blank unmarked screens, plain equipment surfaces, clean walls and uncluttered environments with no designed signage, logos or readable lettering.";
-const FLUX_SCHNELL_SCENE_STYLE = "Realistic editorial documentary image, cyan highlights, deep navy shadows, one source-specific action.";
+const FLUX_SCHNELL_SCENE_STYLE = "Contemporary editorial photograph, available light, natural colour and tactile surfaces, one source-specific action.";
 
 function cleanPromptProfile(value = "") {
   return String(value || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "flux-schnell";
@@ -958,7 +958,7 @@ export function buildBlotatoVisualPrompt(pack = {}) {
     `Cost guard: use the cheapest suitable generation settings available, preferably ${LOW_COST_IMAGE_MODEL_LABEL} for images and ${LOW_COST_VIDEO_MODEL_LABEL} for video. Do \
 not use premium video models.`,
     `Image prompt profile: ${BLOTATO_IMAGE_PROMPT_PROFILE}. If using Flux Schnell, keep every scene prompt concise, positive and visually concrete.`,
-    `Style: premium documentary/editorial social video with cinematic lighting, bold controlled colour, high contrast and emotional storytelling. Keep it human-centred and \
+    `Style: premium documentary/editorial social video with believable available light, restrained natural colour and observed human behaviour. Keep it human-centred and \
 visually immediate, but show the real source environment rather than a decorative metaphor. Avoid corporate stock staging, generic offices, data-centre glamour, floating \
 dashboards, polygon networks and robot clichés. Never use board games, cards, chess pieces, miniatures, toy people, puzzles, abstract blocks or a wall calendar as a substitute \
 for the article's actual people, place, equipment or consequence. Preserve the configured seasonal palette direction where supplied. British AI news commentary tone.`,
@@ -1262,7 +1262,7 @@ one specific action or takeaway.`,
     const baseDirection = cleanText(output.visualDirection || laneConfig.visualSignature || "", 700);
     output.visualContinuity = cleanText(
       `Keep one believable adult professional as the recurring human anchor in a consistent ${baseDirection ||
-         "dark editorial workplace"}; preserve the same navy-charcoal palette, cyan practical-light accents, directional cinematic lighting, phone-first framing and restrained \
+         "real contemporary workplace"}; preserve the same natural workplace colour, plausible practical light, phone-first framing and restrained \
 camera movement across every scene.`,
       1400
     );
@@ -1366,8 +1366,7 @@ faces, hands on devices, subtle motion, no robot cliché.`;
     hook,
     script,
     narrativeArc: "Open on the source-specific tension, explain the practical consequence, show the human decision point, then land one useful takeaway.",
-    visualContinuity: "One believable adult professional in a consistent dark editorial workplace world, navy-charcoal palette, cyan practical-light accents, cinematic \
-directional lighting and restrained slow camera movement.",
+    visualContinuity: "One believable adult professional in a consistent contemporary workplace, plausible practical light, natural colour and restrained slow camera movement.",
     scenes,
     visualDirection,
     thumbnailText: cleanText(sourceTitle.split(/\s+/).slice(0, 5).join(" "), 55) || "AI Reality Check",

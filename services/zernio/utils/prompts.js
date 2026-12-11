@@ -398,7 +398,7 @@ export function buildPodcastPromoPrompt({ publishDate, episode = {} } = {}) {
       "- no hashtags, invented quotes or claims, or unattributed transcript extracts",
       "- content must not exceed " + ZERNIO_POST_MAX_CHARACTERS + " characters",
       "- imagePrompt: one recognisable technical editorial scene grounded only in the FEATURED episode's own verified title and description",
-      "- cinematic colour and contrast, no typography, logos, words, numbers, people, humanoid robots, hands, lifestyle metaphors, roads or decorative glowing brains",
+      "- natural colour and clear tonal contrast, no typography, logos, words, numbers, people, humanoid robots, hands, lifestyle metaphors, roads or decorative glowing brains",
       "- JSON only",
     ].join("\n"),
   };
@@ -566,7 +566,7 @@ Requirements:
 - make this part clearly distinct from the other planned angles
 - end naturally; do not ask for likes, shares or one-word comments
 - do not add hashtags; AIMS adds the approved topic hashtags deterministically
-- imagePrompt: one topic-specific premium editorial social image, high contrast, cinematic, concrete and non-corporate; no visible text, logos or generic AI wallpaper
+- imagePrompt: one topic-specific premium editorial social image, clear contrast, natural light, concrete and non-corporate; no visible text, logos or generic AI wallpaper
 - JSON only.`,
   };
 }

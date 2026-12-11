@@ -9,7 +9,7 @@ import { extractMainContent } from "./textHelpers.js";
 import { calculateDuration } from "./durationCalculator.js";
 import { buildPodcastDiscoveryMetadata } from "../../rss-feed-podcast/discoveryMetadata.js";
 import { buildPodcastMetadataPersona, buildPodcastArtworkPersona } from "./toneSetter.js";
-import { applyArtworkPromptPolicy, getSeasonalPaletteDirection, STRICT_TEXT_FREE_RULE } from "../../artwork/utils/artworkPromptPolicy.js";
+import { applyArtworkPromptPolicy, getPodcastPhotoDirection, STRICT_TEXT_FREE_RULE } from "../../artwork/utils/artworkPromptPolicy.js";
 
 const PODCAST_TITLE = "Turing’s Torch: Artificial Intelligence Weekly";
 const HOST_NAME = "Jonathan Harris";
@@ -441,7 +441,12 @@ function meaningfulArtworkTerms(value = "") {
   return new Set(String(value || "").toLowerCase().match(/[a-z][a-z0-9-]{3,}/g)?.filter((word) => !stop.has(word)) || []);
 }
 
-function isArtworkPromptGrounded(candidate = "", source = "") {
+export function isArtworkPromptGrounded(candidate = "", source = "") {
+  // These specific motifs dominated three consecutive covers. Naming a chip
+  // company or general compute news does not support a fabrication scene.
+  const fabricationMotif = /\b(?:wafers?|clean[ -]?rooms?|fab(?:rication)? floor|semiconductor fab(?:rication)?)\b/i;
+  if (fabricationMotif.test(candidate) && !fabricationMotif.test(source)) return false;
+
   const candidateTerms = meaningfulArtworkTerms(candidate);
   const sourceTerms = meaningfulArtworkTerms(source);
   if (!candidateTerms.size || !sourceTerms.size) return false;
@@ -454,18 +459,12 @@ export function getArtworkPrompt(description, date) {
   const theme = sanitiseThemeText(description);
 
   return [
-    "Premium editorial AI podcast cover art.",
-    "Choose exactly one dominant story from the supplied episode themes and at most one secondary supporting element.",
-    "The dominant story must occupy roughly seventy per cent of the frame and be identifiable from a concrete person, object, workplace, consequence or decision named in the episode.",
-    "Mood: sharp, sceptical, cinematic, adult, intelligent and grounded.",
-    getSeasonalPaletteDirection(date),
-    "Use cinematic magazine-feature storytelling with a recognisable focal subject in a real-world scene. Prefer episode-supported semiconductor hardware, power infrastructure,\
- security work, healthcare technology, scientific research, robotics, developer environments or another exact subject from the episode.",
-    "Decorative AI symbols, digital snowflakes, generic server rooms, glowing brains, symmetric emblems, circuit mandalas and unrelated futuristic motifs are not acceptable \
-substitutes for the episode story.",
+    `Episode themes and evidence (context only, not visible text): ${theme.slice(0, 800) || "No specific scene supplied; use a modest editorial still life rather than inventing an event."}`,
+    getPodcastPhotoDirection(date),
+    "Return one short photographic scene brief: specific subject, visible action, setting, plausible light and camera position. Keep the styling modern, tactile and understated.",
+    "No digital snowflakes, generic AI hardware, logos or title panels.",
     STRICT_TEXT_FREE_RULE,
-    `Episode themes and evidence: ${theme || "AI systems, governance, power, risk, work and security."}`,
-  ].join(" ").slice(0, 1800);
+  ].join(" ");
 }
 
 

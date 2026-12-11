@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { warn, error, info } from "../../../logger.js";
 import { fetchWithTimeout } from "../../shared/http-client.js";
 import { getArtworkProviders } from "./openrouterProviders.js";
-import { applyArtworkPromptPolicy } from "./artworkPromptPolicy.js";
+import { getPodcastPhotoDirection, applyArtworkPromptPolicy } from "./artworkPromptPolicy.js";
 import { buildModelAwareArtworkPrompt } from "./artworkModelPrompt.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
 import { auditArtworkBase64 } from "./artworkVisualQa.js";
@@ -77,7 +77,7 @@ export function buildInstruction(prompt, mode = "podcast", date) {
       // Preserve the source scene before model-family prompt length limits.
       `Creative direction: ${policyPrompt}`,
       "Create a wide premium editorial news image for the AI Edge newsletter.",
-      "Composition: one concrete artificial-intelligence news scene with a decisive focal subject and cinematic depth. This is a photorealistic editorial news image, not an \
+      "Composition: one concrete artificial-intelligence news scene with a decisive focal subject and natural depth. This is a photorealistic editorial news image, not an \
 illustration, anime frame, banner design or magazine-cover mock-up.",
       "Style: intelligent, current, grounded, high-contrast technology-journalism realism. The image must visibly contain an AI, machine-learning, software, robotics, compute, \
 security or governance anchor supported by the lead story. No travel, landscape, lifestyle or inspirational-journey imagery.",
@@ -90,7 +90,7 @@ security or governance anchor supported by the lead story. No travel, landscape,
       "Create a premium wide editorial image for a social-distributed AI blog post.",
       "Composition: one source-specific real-world consequence, decision or technical action with a strong phone-feed focal subject. It must visually match the selected source \
 story, not generic AI news.",
-      "Style: cinematic editorial realism, high contrast, bold controlled colour and immediate visual tension. " +
+      "Style: natural editorial photography, believable light and immediate visual tension. " +
         "Avoid phones, monitors, server dashboards, control panels, signs, documents and other surfaces that invite generated text. " +
         "No infographic, dashboard, diagram, travel scene, generic office or decorative data-centre glamour.",
       `Creative direction: ${policyPrompt}`,
@@ -102,7 +102,7 @@ story, not generic AI news.",
   if (mode === "blog") {
     return [
       "Create a wide photorealistic artificial-intelligence editorial blog hero image.",
-      "Composition: cinematic landscape banner with one article-specific technical or human consequence, clearly usable as a website article header.",
+      "Composition: wide editorial photograph with one article-specific technical or human consequence, clearly usable as a website article header.",
       "Style: premium technology journalism, modern, restrained, atmospheric and editorial rather than promotional. Never use anime, fantasy illustration, generic travel, \
 unrelated machinery or decorative technology wallpaper.",
       `Creative direction: ${policyPrompt}`,
@@ -125,7 +125,7 @@ unrelated machinery or decorative technology wallpaper.",
     return [
       "Create a premium square photorealistic artificial-intelligence editorial social-media image.",
       "Composition: one post-specific AI-enabled action, consequence, person or technical object as the strong focal subject, instantly readable at thumbnail size, with \
-cinematic depth and modern magazine-quality framing.",
+natural depth and modern magazine-quality framing.",
       "Style: intelligent, contemporary, human, engaging technology journalism rather than anime, fantasy, corporate stock photography or unrelated machinery. The AI \
 connection must be visually legible through supported software, compute, robotics, research, security, governance or human-tool context.",
       `Creative direction: ${policyPrompt}`,
@@ -137,16 +137,8 @@ connection must be visually legible through supported software, compute, robotic
   }
 
   return [
-    "Create a square photorealistic editorial scene for a technology podcast episode. This is an image, not a magazine cover, poster or page layout.",
-    "Composition: one dominant episode-specific real-world story occupying roughly seventy per cent of the frame, with at most one supporting element. The subject must be \
-recognisable from the episode rather than a generic AI symbol.",
-    "Mood: sharp, sceptical, intelligent, cinematic, grounded and modern.",
-    "Use realistic object scale, correct physical details and credible protective clothing where appropriate.",
-    "Crop closely around the subject; keep it central and dominant, without empty floor or distracting control panels.",
-    "For semiconductor wafers show a realistic circular silicon wafer with a repeating die grid, not PCB traces.",
-    "Style: premium photographic realism, one physical focal subject and clean negative space. Avoid labelled equipment and readable displays.",
     `Creative direction: ${policyPrompt}`,
-    "Final compliance check: remove all accidental text, pseudo-text, logos, UI, generic glowing brains, symmetric emblems and unrelated decorative technology motifs.",
+    "Square editorial episode photograph, not a poster or page layout. Let the subject determine the framing and light.",
   ].join(" ");
 }
 
@@ -165,12 +157,12 @@ scenery. ${trimmedDirection} No text, pseudo-text, letters, numbers, logos, pane
   }
 
   if (mode === "social-blog") {
-    return `Source-specific AI social-blog editorial image, wide composition, one concrete consequence or technical action, cinematic and high contrast. ${trimmedDirection} No \
+    return `Source-specific AI social-blog editorial image, wide composition, one concrete consequence or technical action, natural light and clear tonal contrast. ${trimmedDirection} No \
 infographic, travel, generic office, text, pseudo-text, labels, logos or watermarks.`;
   }
 
   if (mode === "blog") {
-    return `Photorealistic artificial-intelligence editorial blog hero, cinematic landscape banner, one article-specific technical or human consequence, premium and restrained.\
+    return `Photorealistic artificial-intelligence editorial blog hero, wide editorial photograph, one article-specific technical or human consequence, premium and restrained.\
  ${trimmedDirection} No anime, unrelated scenery, text, letters, numbers, logos or watermarks.`;
   }
 
@@ -182,12 +174,14 @@ editorial design. ${trimmedDirection}`;
 
 
   if (mode === "social") {
-    return `Photorealistic square artificial-intelligence editorial social image, one post-specific AI-enabled action, consequence, person or technical object, cinematic and \
-high contrast. ${trimmedDirection} No anime, unrelated imagery, text, letters, numbers, logos or watermarks.`;
+    return [
+      "Square editorial photograph of one post-specific AI-enabled action, person or object with plausible available light and clear tonal contrast.",
+      trimmedDirection,
+      "No anime, unrelated imagery, text, letters, numbers, logos or watermarks.",
+    ].join(" ");
   }
 
-  return `Square premium podcast episode artwork, one dominant source-specific real-world subject, strong editorial hierarchy and cinematic realism. ${trimmedDirection} No \
-text, generic AI emblems, unrelated technology decoration, logos or watermarks.`;
+  return `Square editorial photograph. Scene brief: ${String(prompt || "").replace(/\s+/g, " ").trim().slice(0, 520)} ${getPodcastPhotoDirection(date)} No text, logos or watermarks.`;
 }
 
 async function sleep(ms, signal) {

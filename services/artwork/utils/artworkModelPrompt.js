@@ -1,17 +1,19 @@
+import { EDITORIAL_PHOTO_DIRECTION } from "./artworkPromptPolicy.js";
+
 // Model-aware artwork prompt shaping.
 // Each image family receives the prompt structure its own documentation favours.
 
 const MODE_SPECS = {
   podcast: {
     format: "square 1:1 podcast episode artwork",
-    composition: "one dominant episode-specific subject occupying roughly two thirds of the frame, with one supporting element at most",
-    style: "premium cinematic technology editorial, adult, sceptical, grounded, high contrast, deep navy and cyan with a restrained warm accent",
+    composition: "one episode-specific focal subject, composed for the actual subject rather than a fixed crop",
+    style: "independent technology reportage with natural colour and a contemporary, sceptical eye",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   blog: {
     format: "wide 16:9 website article hero",
     composition: "one article-specific focal scene with useful negative space and strong left-to-right depth",
-    style: "premium magazine-feature realism, cinematic but restrained, high contrast and editorial rather than promotional",
+    style: "independent magazine-feature photography, composed but not promotional",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   newsletter: {
@@ -19,19 +21,19 @@ const MODE_SPECS = {
     surfaceRule: "Stage one physical action in a source-supported environment. Keep equipment surfaces plain and unmarked, screens facing away or out of frame, " +
       "and the background quiet. Communicate software and security through physical access, equipment and human action rather than diagrams or interface panels.",
     composition: "one concrete lead-story scene with a decisive focal subject and no banner, cover or template layout",
-    style: "serious technology journalism, contemporary editorial realism, controlled colour, high contrast and believable physical detail",
+    style: "serious technology journalism with believable physical detail and natural colour",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   "social-blog": {
     format: "wide 16:9 social-distributed article image",
     composition: "one source-specific consequence, decision or technical action that reads immediately at phone-feed size",
-    style: "cinematic editorial realism, bold controlled colour, high contrast and visible human or physical stakes",
+    style: "editorial photography with visible human or physical stakes",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   social: {
     format: "square 1:1 social-media editorial image",
     composition: "one uninterrupted photographic scene with one unmistakable focal idea, readable at thumbnail size, and no split-panel, poster, card or infographic layout",
-    style: "intelligent modern editorial realism, cinematic lighting, bold controlled colour and natural human or physical context",
+    style: "intelligent modern editorial photography and natural human or physical context",
     surfaceRule: "Use text-resistant staging. For software-led stories only, a small, naturally defocused unbranded monitor or device may show the relevant state " +
       "change as simple, unlabelled light/colour. Keep the physical consequence and human action central. No signs, dashboards, labelled diagrams or readable screens.",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
@@ -65,7 +67,7 @@ const EDITORIAL_TEXT_GUARD = [
 function finalSceneGuard(mode) {
   return mode === "quiz"
     ? "QUIZ EXCEPTION: only the exact supplied question and answer labels may appear; no extra wording, pseudo-text, logos or watermark. Preserve all four choices."
-    : `${EDITORIAL_SCENE_GUARD} ${mode === "social"
+    : `${EDITORIAL_PHOTO_DIRECTION} ${EDITORIAL_SCENE_GUARD} ${mode === "social"
       ? "ABSOLUTE ZERO TYPOGRAPHY: no letters, numbers, pseudo-writing, logos, signs, UI copy or watermarks. If an essential software monitor is visible, show only blurred unmarked colours."
       : EDITORIAL_TEXT_GUARD}`;
 }
@@ -121,7 +123,7 @@ export function buildModelAwareArtworkPrompt({ model, mode = "podcast", creative
       `PRIMARY FRAMING: ${spec.composition}.`,
       spec.surfaceRule ? `SCENE DISCIPLINE: ${spec.surfaceRule}` : "",
       `PHYSICAL DETAIL: believable materials, objects and relationships; avoid generic symbolic filler.`,
-      `LIGHTING: purposeful cinematic key light with controlled falloff and readable depth.`,
+      mode === "quiz" ? "LIGHTING: prioritise legibility and contrast." : "LIGHTING: use plausible practical or available light with readable depth.",
       `CAMERA AND FORMAT: ${spec.format}; editorial framing with strong hierarchy.`,
       `MOOD AND STYLE: ${spec.style}.`,
       `OUTPUT: ${spec.textRule}`,
