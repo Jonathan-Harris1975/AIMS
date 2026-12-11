@@ -248,7 +248,7 @@ export async function completeScheduleSlot(slotClaim, result = {}) {
 }
 
 export async function releaseScheduleSlot(slotClaim) {
-  if (!slotClaim?.key) return;
+  if (!slotClaim?.key || slotClaim.retainProviderHandoff) return;
   if (slotClaim.durableLease) {
     await releaseDurableLease(slotClaim.durableLease, { reason: "zernio-schedule-not-confirmed" });
   }
@@ -281,6 +281,9 @@ export async function resetScheduleSlotClaim(input = {}) {
   const state = await readZernioStateFresh();
   const slotClaims = cleanSlotClaims(state.slotClaims).filter((claim) => claim.key !== key && !sameScheduleSlot(claim, input));
   const existing = cleanSlotClaims(state.slotClaims).find((claim) => claim.key === key || sameScheduleSlot(claim, input));
+  if (existing?.result?.reconciliationRequired) {
+    return { claimed: false, duplicatePrevented: true, key, state: "completed", reason: "same-slot-already-completed", existing };
+  }
   if (existing?.state === "pending") {
     return {
       claimed: false,
