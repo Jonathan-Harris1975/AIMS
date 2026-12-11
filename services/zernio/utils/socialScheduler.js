@@ -755,9 +755,12 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
     let verification = retained.scheduleVerification;
     try {
       const response = await getPost(id, apiKey);
-      const lookup = verifyZernioScheduleResponse(response, verification.remoteScheduledFor || verification.expectedScheduledDateTime, { observedExisting: true });
+      const lookup = verifyZernioScheduleResponse(response, verification.expectedScheduledDateTime, { observedExisting: true });
       const targetReceipt = assessZernioPostTargets(zernioPostRecord(response), retained.expectedTargets);
-      if (lookup.id === id) verification = { ...lookup, targetReceipt, accepted: lookup.accepted && targetReceipt.scheduled };
+      if (lookup.id === id) verification = {
+        ...lookup, targetReceipt, accepted: lookup.accepted && targetReceipt.scheduled
+          && (!requireOriginalZernioTime() || lookup.matchesOriginalTime),
+      };
     } catch (error) {
       warn("zernio.schedule.retained_readback_unverified", { scope, postId: id, code: error?.statusCode || null });
     }
@@ -840,15 +843,19 @@ function normaliseScheduledTimestamp(value = "") {
   }
 }
 
+function requireOriginalZernioTime() {
+  return process.env.NODE_ENV === "production" || !booleanValue(process.env.ZERNIO_SCHEDULE_RECOVERY_ENABLED, true);
+}
+
 export function resolveZernioScheduledDateTime(scheduledDateTime, now = new Date(), { laneKey = "" } = {}) {
   const original = String(scheduledDateTime || "").trim();
-  const enabled = booleanValue(process.env.ZERNIO_SCHEDULE_RECOVERY_ENABLED, true);
+  const exact = requireOriginalZernioTime();
   const minimumLeadMs = Math.max(5 * 60_000, Number(process.env.ZERNIO_SCHEDULE_MIN_LEAD_MS || 15 * 60_000));
   const scheduledLocalDate = original.slice(0, 10);
   const currentLocalDate = zonedDateString(now, DEFAULT_TIMEZONE);
   const originalMs = normaliseScheduledTimestamp(original);
 
-  if (!original || originalMs === null || scheduledLocalDate !== currentLocalDate) {
+  if (!exact && (!original || originalMs === null || scheduledLocalDate !== currentLocalDate)) {
     return {
       scheduledDateTime: original,
       originalScheduledDateTime: original,
@@ -858,7 +865,7 @@ export function resolveZernioScheduledDateTime(scheduledDateTime, now = new Date
     };
   }
 
-  if (originalMs > now.getTime() + minimumLeadMs) {
+  if (originalMs !== null && originalMs > now.getTime() + minimumLeadMs) {
     return {
       scheduledDateTime: original,
       originalScheduledDateTime: original,
@@ -868,7 +875,7 @@ export function resolveZernioScheduledDateTime(scheduledDateTime, now = new Date
     };
   }
 
-  if (!enabled) {
+  if (exact) {
     const err = new Error(`Zernio scheduled slot '${original}' for ${laneKey || "social"} was missed. Exact scheduled posting is required, so no replacement time was created.`);
     err.statusCode = 409;
     err.code = "zernio-schedule-slot-missed";
@@ -924,6 +931,7 @@ export function verifyZernioScheduleResponse(response = {}, expectedScheduledDat
     expectedScheduledDateTime: expectedScheduledDateTime || null,
     remoteScheduledFor: remoteScheduledFor || null,
     timeMatches,
+    matchesOriginalTime: expectedMs !== null && remoteMs === expectedMs,
     idempotentReplay,
     replayTimeDifferenceAccepted: Boolean(idempotentReplay && !timeMatches && accepted),
     failed,
@@ -993,7 +1001,7 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
     && remoteMs !== null
     && Math.abs(remoteMs - expectedMs) <= toleranceMs;
 
-  if (!lifecycleAccepted || !accountCoverage || !targetReceipt.scheduled || !contentMatches || !mediaMatches || !scheduleClose) {
+  if (!lifecycleAccepted || !accountCoverage || !contentMatches || !mediaMatches || !scheduleClose) {
     error.zernioDuplicateReconciliation = {
       existingPostId,
       status: status || null,
@@ -1016,12 +1024,22 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
     existingResponse,
     verification: {
       ...verification,
-      accepted: true,
+      accepted: targetReceipt.scheduled && (!requireOriginalZernioTime() || verification.matchesOriginalTime),
       duplicateConflictReconciled: true,
       targetReceipt,
       reconciliationTimeMatches: scheduleClose,
     },
   };
+}
+
+async function retainUnverifiedZernioPost(slotClaim, verification, expectedTargets) {
+  if (!slotClaim?.claimed || !verification?.id) return;
+  slotClaim.retainProviderHandoff = true;
+  await completeScheduleSlot(slotClaim, {
+    reconciliationRequired: true,
+    scheduleVerification: { ...verification, accepted: false },
+    expectedTargets,
+  });
 }
 
 export async function scheduleToZernio({
@@ -1132,7 +1150,7 @@ export async function scheduleToZernio({
         warn("zernio.schedule.duplicate_readback_unverified", { laneKey, postId: verification.id, code: error?.statusCode || null });
       }
     }
-    if (!verification.accepted || !targetReceipt.scheduled) {
+    if (!verification.accepted || !targetReceipt.scheduled || (requireOriginalZernioTime() && !verification.matchesOriginalTime)) {
       const err = new Error("Duplicate guard blocked the attempt; it did not prove scheduling for all accounts in this slot.");
       err.code = "zernio-duplicate-unverified";
       err.statusCode = 409;
@@ -1199,6 +1217,9 @@ export async function scheduleToZernio({
     ...(post.imageUrl ? { mediaItems: [{ type: "image", url: post.imageUrl }] } : {}),
   };
 
+  // Account and queue checks can consume time. Verify the original provider
+  // lead again immediately before creation, with no change to the target.
+  if (requireOriginalZernioTime()) resolveZernioScheduledDateTime(scheduledDateTime, new Date(), { laneKey });
   let zernioResponse;
   try {
     zernioResponse = await createPost(payload, apiKey, { idempotencySeed });
@@ -1211,6 +1232,12 @@ export async function scheduleToZernio({
       apiKey,
     });
     if (!reconciled) throw error;
+    if (!reconciled.verification.accepted) {
+      await retainUnverifiedZernioPost(slotClaim, reconciled.verification, payload.platforms);
+      error.code = "zernio-schedule-reconciliation-required";
+      error.scheduleVerification = reconciled.verification;
+      throw error;
+    }
 
     warnings.push(`Zernio confirmed that the same post is already present as ${reconciled.existingPostId}; no duplicate was created.`);
     info("zernio.schedule.duplicate_reconciled", {
@@ -1255,13 +1282,14 @@ export async function scheduleToZernio({
     }
   }
   const scheduleVerification = { ...baseVerification, targetReceipt,
-    accepted: baseVerification.accepted && targetReceipt.scheduled };
+    accepted: baseVerification.accepted && targetReceipt.scheduled
+      && (!requireOriginalZernioTime() || baseVerification.matchesOriginalTime) };
   if (scheduleVerification.replayTimeDifferenceAccepted) {
     warnings.push(
       `Zernio returned the original scheduled post for this idempotent retry (${scheduleVerification.remoteScheduledFor}); no duplicate was created.`
     );
   }
-  const requireConfirmation = booleanValue(process.env.ZERNIO_REQUIRE_SCHEDULE_CONFIRMATION, true);
+  const requireConfirmation = requireOriginalZernioTime() || booleanValue(process.env.ZERNIO_REQUIRE_SCHEDULE_CONFIRMATION, true);
   if (!targetReceipt.scheduled || (requireConfirmation && !scheduleVerification.accepted)) {
     const err = new Error(
       `Zernio did not confirm the scheduled post${scheduleVerification.status ? ` (status: ${scheduleVerification.status})` : ""}${scheduleVerification.id ? "" :
@@ -1271,16 +1299,9 @@ export async function scheduleToZernio({
     err.code = "zernio-schedule-reconciliation-required";
     err.zernioResponse = zernioResponse;
     err.scheduleVerification = scheduleVerification;
-    if (slotClaim?.claimed && scheduleVerification.id) {
-      // Preserve this provider identity even when the transport acknowledged
-      // only part of the fan-out. Subsequent claims read it, never replace it.
-      slotClaim.retainProviderHandoff = true;
-      await completeScheduleSlot(slotClaim, {
-        reconciliationRequired: true,
-        scheduleVerification,
-        expectedTargets: payload.platforms,
-      });
-    }
+    // A retained provider ID is not permission to create a second post,
+    // even when verification failed because its schedule was moved.
+    await retainUnverifiedZernioPost(slotClaim, scheduleVerification, payload.platforms);
     throw err;
   }
 
