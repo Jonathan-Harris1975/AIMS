@@ -37,8 +37,9 @@ test("short callbacks and a branded sign-off used once per episode remain allowe
 test("prompts use one real host, listener questions and dry wit without re-telling the story", () => {
   const meta = { targetMinutes: 60, date: "2026-12-18" };
   const prompt = getMainPrompt({ sessionMeta: meta, articles: [{ title: "A verified update", summary: "The change is documented." }] });
-  assert.match(getIntroPrompt({ sessionMeta: meta }), /reason to keep listening/);
+  assert.match(getIntroPrompt({ sessionMeta: meta }), /save the answer and evidence for the main body/);
   assert.match(prompt, /Jonathan's single voice/);
+  assert.match(getMainPrompt({ sessionMeta: meta, articles: [], batchIndex: 1 }), /no second opener/);
   assert.match(prompt, /the listener would genuinely ask/);
   assert.match(prompt, /No compulsory joke/);
   assert.match(prompt, /Never replay a previous setup/);
