@@ -4,7 +4,7 @@
 # The runtime image is pinned to an official Ubuntu 26.04 image digest and
 # receives the current signed security repository packages at build time.
 # The final image contains no build toolchain and runs as an unprivileged user.
-ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 ARG PYTHON_VERSION=3.14.8
 ARG PYTHON_SHA256=c2215904f02b175596dc49351585104f4bc20341e1c47378b26a2c274360ce73
 ARG PIP_VERSION=26.2.1
