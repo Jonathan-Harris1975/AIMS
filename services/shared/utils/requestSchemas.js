@@ -216,6 +216,7 @@ export const zernioDailyBodySchema = z
     accountId: zernioAccountIdSchema,
     imageUrl: z.string().trim().url().optional(),
     buildContext: z.string().trim().max(2000).optional(),
+    operationAttempt: z.number().int().min(1).max(8).optional(),
     apiKey: z.string().trim().min(1).max(200).optional(),
     // Explicit override to permit scheduling content that matches the
     // recent-duplicate content hash window (config/thresholds.js
