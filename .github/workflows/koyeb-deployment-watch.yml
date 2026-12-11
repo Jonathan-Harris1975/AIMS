@@ -111,6 +111,18 @@ jobs:
           EXPECTED_DEPLOYMENT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           EXPECTED_DEPLOYMENT_AFTER: ${{ (github.event.workflow_run.event == 'push' && github.event.workflow_run.created_at) || '' }}
         run: python scripts/watch_koyeb_deployment.py
+      - name: Recover the original 11 December podcast once
+        if: ${{ github.event_name == 'workflow_run' &&
+                startsWith(github.event.workflow_run.head_commit.message, 'Recover the 11 December podcast once') }}
+        timeout-minutes: 3
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The protected main release and runtime revision are verified above.
+          # The script checks the exact receipt, date and RSS and sends no force.
+          printf -v exec_command 'koyeb services exec %q node -- scripts/recoverDec11Podcast.js' "$KOYEB_SERVICE"
+          script -q -e -c "$exec_command" /dev/null < /dev/null
       - name: Verify Koyeb minimum instances after deployment
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
