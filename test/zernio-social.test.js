@@ -163,7 +163,7 @@ const mockServer = http.createServer(async (req, res) => {
     const parsed = JSON.parse(body || "{}");
     scheduledRequests.push({ endpoint: url.pathname, body: parsed, authorization: req.headers.authorization, requestId });
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ post: { _id: "post_abc123", status: "scheduled", scheduledFor: parsed.scheduledFor } }));
+    res.end(JSON.stringify({ post: { _id: "post_abc123", status: "scheduled", scheduledFor: parsed.scheduledFor, platforms: parsed.platforms.map(row => ({ ...row, status: "pending" })) } }));
     return;
   }
 
