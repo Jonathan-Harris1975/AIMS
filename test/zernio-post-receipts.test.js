@@ -50,6 +50,7 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   let creates = 0;
   let reads = 0;
   let complete = false;
+  let replay = false;
   const accounts = expected.map((row) => ({ _id: row.accountId, platform: row.platform, isActive: true, canPost: true }));
   const postId = "exact-provider-post";
   const providerPost = () => ({ post: {
@@ -68,7 +69,7 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
       for await (const _ of req) { /* consume request before responding */ }
       creates += 1;
       res.statusCode = 207;
-      data = providerPost();
+      data = replay ? { existingPost: providerPost().post } : providerPost();
     } else if (path === "/posts/" + postId) {
       reads += 1;
       data = providerPost();
@@ -113,4 +114,14 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   assert.equal(recovered.existing.result.scheduleVerification.targetReceipt.accounts.length, 2);
   assert.equal(creates, 1);
   assert.equal(reads, 4);
+  // The same provider ID on an idempotent acknowledgement is not a newly
+  // created row. It must not enter a caller's rollback set.
+  replay = true;
+  const original = await scheduleToZernio({
+    ...input, post: { content: "Replay fixture caption", imageUrl: "https://images.jonathan-harris.online/test.png" },
+    idempotencySeed: claim.key,
+  });
+  assert.equal(original.providerAcceptedExisting, true);
+  assert.equal(original.scheduled, false);
+  assert.equal(original.scheduleVerification.accepted, true);
 });
