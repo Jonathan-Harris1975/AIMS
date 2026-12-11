@@ -16,6 +16,7 @@ import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLin
 import { getLaneHistory, getWeeklyTopicLedger, recordLaneSchedule, getQuizHistory, recordQuizSchedule, claimScheduleSlot, resetScheduleSlotClaim, completeScheduleSlot,
    releaseScheduleSlot, clearScheduleSlotClaim, isRecentSpotlightPerson, getRecentSpotlightPeople, recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource } from "./state.js";
 import { resolveProfile, inspectZernioTargeting, listPosts, getPost, createPost, deletePost, getZernioApiKey } from "./zernioClient.js";
+import { assessZernioPostTargets } from "./postReceipts.js";
 import getSponsor from "../../script/utils/getSponsor.js";
 import { resolveFeaturedEbook } from "./ebookCatalogue.js";
 import { runPhase5OrganicGrowthGate } from "../../content-quality/phase5OrganicGrowthGates.js";
@@ -706,7 +707,7 @@ function hasLikelyDuplicate(queuedPosts, { scheduledDateTime, targetAccountIds =
     });
   }
 
-  return Boolean(match);
+  return match || null;
 }
 
 
@@ -746,13 +747,31 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
   const canonicalScheduledDateTime = scheduleResolution.originalScheduledDateTime || originalScheduledDateTime;
   const claimInput = { scope, scheduledDateTime: canonicalScheduledDateTime, profileName, accountId, imageUrl, sourceIntentHash };
 
-  if (isTruthyOption(force)) {
-    const claim = await resetScheduleSlotClaim(claimInput);
-    return { ...claim, forced: true, scheduledDateTime: effectiveScheduledDateTime, canonicalScheduledDateTime, scheduleResolution };
+  const forced = isTruthyOption(force);
+  const claim = forced ? await resetScheduleSlotClaim(claimInput) : await claimScheduleSlot(claimInput);
+  const retained = claim.existing?.result;
+  if (retained?.reconciliationRequired && retained.scheduleVerification?.id) {
+    const id = retained.scheduleVerification.id;
+    let verification = retained.scheduleVerification;
+    try {
+      const response = await getPost(id, apiKey);
+      const lookup = verifyZernioScheduleResponse(response, verification.remoteScheduledFor || verification.expectedScheduledDateTime, { observedExisting: true });
+      const targetReceipt = assessZernioPostTargets(zernioPostRecord(response), retained.expectedTargets);
+      if (lookup.id === id) verification = { ...lookup, targetReceipt, accepted: lookup.accepted && targetReceipt.scheduled };
+    } catch (error) {
+      warn("zernio.schedule.retained_readback_unverified", { scope, postId: id, code: error?.statusCode || null });
+    }
+    if (!verification.accepted) {
+      const err = new Error("A provider post already owns this slot but not every destination is verified. No replacement was submitted.");
+      err.code = "zernio-schedule-reconciliation-required";
+      err.statusCode = 409;
+      err.scheduleVerification = verification;
+      throw err;
+    }
+    return { ...claim, existing: { ...claim.existing, result: { ...retained, scheduleVerification: verification } },
+      scheduledDateTime: effectiveScheduledDateTime, canonicalScheduledDateTime, scheduleResolution };
   }
-
-  const claim = await claimScheduleSlot(claimInput);
-  return { ...claim, scheduledDateTime: effectiveScheduledDateTime, canonicalScheduledDateTime, scheduleResolution };
+  return { ...claim, forced, scheduledDateTime: effectiveScheduledDateTime, canonicalScheduledDateTime, scheduleResolution };
 }
 
 
@@ -782,13 +801,17 @@ function failedEbookPostResult({ dayKey, publishDate, scheduledDateTime, dryRun,
   };
 }
 
-function slotDuplicatePostResult({ publishDate, scheduledDateTime, dryRun = false, profileName, reason }) {
+function slotDuplicatePostResult({ publishDate, scheduledDateTime, dryRun = false, profileName, reason, existing }) {
   return {
     publishDate,
     scheduledDateTime,
+    ok: reason !== "same-slot-already-running",
+    failed: reason === "same-slot-already-running",
     scheduled: false,
     dryRun,
     duplicatePrevented: true,
+    reason,
+    scheduleVerification: existing?.result?.scheduleVerification || null,
     profile: { id: null, name: profileName },
     warnings: [duplicateSlotWarning(reason)],
     post: null,
@@ -870,7 +893,7 @@ export function resolveZernioScheduledDateTime(scheduledDateTime, now = new Date
   };
 }
 
-export function verifyZernioScheduleResponse(response = {}, expectedScheduledDateTime = "") {
+export function verifyZernioScheduleResponse(response = {}, expectedScheduledDateTime = "", { observedExisting = false } = {}) {
   // Zernio returns `existingPost` when a retry reuses the same x-request-id.
   // A late recovery recalculates its safe future time, so that original post
   // can legitimately retain an earlier scheduledFor value. The provider has
@@ -891,7 +914,8 @@ export function verifyZernioScheduleResponse(response = {}, expectedScheduledDat
   const failed = ZERNIO_SCHEDULE_FAILED_STATUSES.has(status);
   const accepted = Boolean(id)
     && !failed
-    && ZERNIO_SCHEDULE_ACCEPTED_STATUSES.has(status)
+    && (ZERNIO_SCHEDULE_ACCEPTED_STATUSES.has(status)
+      || ((observedExisting || idempotentReplay) && ["publishing", "published"].includes(status)))
     && (timeMatches || idempotentReplay);
   return {
     accepted,
@@ -936,16 +960,17 @@ function postMediaUrls(record = {}) {
   ].map((value) => String(value || "").trim()).filter(Boolean);
 }
 
-async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime, targetAccountIds, apiKey }) {
+async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime, targetedAccounts, apiKey }) {
   const existingPostId = duplicateConflictPostId(error);
   if (!existingPostId) return null;
 
   const existingResponse = await getPost(existingPostId, apiKey);
   const record = zernioPostRecord(existingResponse);
-  const verification = verifyZernioScheduleResponse(existingResponse, scheduledDateTime);
+  const verification = verifyZernioScheduleResponse(existingResponse, scheduledDateTime, { observedExisting: true });
+  const targetReceipt = assessZernioPostTargets(record, targetedAccounts);
   const status = String(record?.status || record?.state || "").trim().toLowerCase();
   const lifecycleAccepted = ["scheduled", "publishing", "published"].includes(status);
-  const requestedAccountIds = [...new Set((targetAccountIds || []).map((id) => String(id || "").trim()).filter(Boolean))];
+  const requestedAccountIds = targetedAccounts.map((account) => account.accountId);
   const existingAccountIds = queuedItemAccountIds(record);
   const accountCoverage = requestedAccountIds.every((id) => existingAccountIds.has(id));
   const contentMatches = Boolean(post?.content)
@@ -968,12 +993,13 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
     && remoteMs !== null
     && Math.abs(remoteMs - expectedMs) <= toleranceMs;
 
-  if (!lifecycleAccepted || !accountCoverage || !contentMatches || !mediaMatches || !scheduleClose) {
+  if (!lifecycleAccepted || !accountCoverage || !targetReceipt.scheduled || !contentMatches || !mediaMatches || !scheduleClose) {
     error.zernioDuplicateReconciliation = {
       existingPostId,
       status: status || null,
       lifecycleAccepted,
       accountCoverage,
+      targetReceipt,
       missingAccountIds: requestedAccountIds.filter((id) => !existingAccountIds.has(id)),
       contentMatches,
       mediaMatches,
@@ -992,12 +1018,16 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
       ...verification,
       accepted: true,
       duplicateConflictReconciled: true,
+      targetReceipt,
       reconciliationTimeMatches: scheduleClose,
     },
   };
 }
 
-export async function scheduleToZernio({ post, scheduledDateTime, profileName, accountId, dryRun, apiKey, preflightOnly = false, laneKey = "", dedupeWindowHours, idempotencySeed = "" }) {
+export async function scheduleToZernio({
+  post, scheduledDateTime, profileName, accountId, dryRun, apiKey, preflightOnly = false,
+  laneKey = "", dedupeWindowHours, idempotencySeed = "", slotClaim = null,
+}) {
   const warnings = [];
   const scheduleResolution = resolveZernioScheduledDateTime(scheduledDateTime, new Date(), { laneKey });
   const effectiveScheduledDateTime = scheduleResolution.scheduledDateTime;
@@ -1075,7 +1105,7 @@ export async function scheduleToZernio({ post, scheduledDateTime, profileName, a
   // `allowDuplicate` is the explicit, documented override; `crosspost` is
   // kept as a backwards-compatible alias for any existing callers.
   const allowDuplicateOverride = Boolean(post.allowDuplicate ?? post.crosspost ?? false);
-  if (hasLikelyDuplicate(queuedPosts, {
+  const duplicate = hasLikelyDuplicate(queuedPosts, {
     scheduledDateTime: effectiveScheduledDateTime,
     targetAccountIds,
     imageUrl: post.imageUrl,
@@ -1083,15 +1113,42 @@ export async function scheduleToZernio({ post, scheduledDateTime, profileName, a
     allowCrosspost: allowDuplicateOverride,
     windowHours: dedupeWindowHours,
     laneKey,
-  })) {
-    warnings.push("A likely duplicate post is already scheduled in the guarded window, so no new post was created.");
+  });
+  if (duplicate) {
+    let existingResponse = duplicate;
+    let verification = verifyZernioScheduleResponse(duplicate, effectiveScheduledDateTime, { observedExisting: true });
+    let targetReceipt = assessZernioPostTargets(duplicate, targetedAccounts);
+    if (verification.id && verification.timeMatches && !targetReceipt.scheduled) {
+      try {
+        const readback = await getPost(verification.id, apiKey);
+        const record = zernioPostRecord(readback);
+        const readbackVerification = verifyZernioScheduleResponse(readback, effectiveScheduledDateTime, { observedExisting: true });
+        if (readbackVerification.id === verification.id && contentHash(record.content) === contentHash(post.content)) {
+          existingResponse = readback;
+          verification = readbackVerification;
+          targetReceipt = assessZernioPostTargets(record, targetedAccounts);
+        }
+      } catch (error) {
+        warn("zernio.schedule.duplicate_readback_unverified", { laneKey, postId: verification.id, code: error?.statusCode || null });
+      }
+    }
+    if (!verification.accepted || !targetReceipt.scheduled) {
+      const err = new Error("Duplicate guard blocked the attempt; it did not prove scheduling for all accounts in this slot.");
+      err.code = "zernio-duplicate-unverified";
+      err.statusCode = 409;
+      err.scheduleVerification = { ...verification, targetReceipt };
+      throw err;
+    }
+    warnings.push("An exact provider post already covers this slot and its target accounts; no new post was created.");
     return {
       scheduled: false,
       dryRun: false,
       warnings,
-      zernioResponse: null,
+      zernioResponse: existingResponse,
+      scheduleVerification: { ...verification, targetReceipt },
       profile,
       duplicatePrevented: true,
+      providerAcceptedExisting: true,
       targeting,
       scheduledDateTime: effectiveScheduledDateTime,
       scheduleResolution,
@@ -1150,7 +1207,7 @@ export async function scheduleToZernio({ post, scheduledDateTime, profileName, a
       error,
       post,
       scheduledDateTime: effectiveScheduledDateTime,
-      targetAccountIds,
+      targetedAccounts,
       apiKey,
     });
     if (!reconciled) throw error;
@@ -1176,21 +1233,54 @@ export async function scheduleToZernio({ post, scheduledDateTime, profileName, a
       targeting,
     };
   }
-  const scheduleVerification = verifyZernioScheduleResponse(zernioResponse, effectiveScheduledDateTime);
+  let baseVerification = verifyZernioScheduleResponse(zernioResponse, effectiveScheduledDateTime);
+  let targetReceipt = assessZernioPostTargets(zernioPostRecord(zernioResponse), targetedAccounts);
+  if (baseVerification.id && !targetReceipt.scheduled) {
+    // A partial/projection-only response is not permission to create again.
+    // Read only the same acknowledged post and require the same remote ID.
+    try {
+      const readback = await getPost(baseVerification.id, apiKey);
+      const readbackRecord = zernioPostRecord(readback);
+      const verified = verifyZernioScheduleResponse(
+        baseVerification.idempotentReplay ? { existingPost: readbackRecord } : readback,
+        effectiveScheduledDateTime,
+      );
+      if (verified.id === baseVerification.id) {
+        zernioResponse = readback;
+        baseVerification = verified;
+        targetReceipt = assessZernioPostTargets(readbackRecord, targetedAccounts);
+      }
+    } catch (error) {
+      warn("zernio.schedule.readback_unverified", { laneKey, postId: baseVerification.id, code: error?.statusCode || null });
+    }
+  }
+  const scheduleVerification = { ...baseVerification, targetReceipt,
+    accepted: baseVerification.accepted && targetReceipt.scheduled };
   if (scheduleVerification.replayTimeDifferenceAccepted) {
     warnings.push(
       `Zernio returned the original scheduled post for this idempotent retry (${scheduleVerification.remoteScheduledFor}); no duplicate was created.`
     );
   }
   const requireConfirmation = booleanValue(process.env.ZERNIO_REQUIRE_SCHEDULE_CONFIRMATION, true);
-  if (requireConfirmation && !scheduleVerification.accepted) {
+  if (!targetReceipt.scheduled || (requireConfirmation && !scheduleVerification.accepted)) {
     const err = new Error(
       `Zernio did not confirm the scheduled post${scheduleVerification.status ? ` (status: ${scheduleVerification.status})` : ""}${scheduleVerification.id ? "" :
          ": missing post id"}${scheduleVerification.timeMatches ? "" : ": scheduled time mismatch"}`
     );
     err.statusCode = scheduleVerification.failed ? 502 : 409;
+    err.code = "zernio-schedule-reconciliation-required";
     err.zernioResponse = zernioResponse;
     err.scheduleVerification = scheduleVerification;
+    if (slotClaim?.claimed && scheduleVerification.id) {
+      // Preserve this provider identity even when the transport acknowledged
+      // only part of the fan-out. Subsequent claims read it, never replace it.
+      slotClaim.retainProviderHandoff = true;
+      await completeScheduleSlot(slotClaim, {
+        reconciliationRequired: true,
+        scheduleVerification,
+        expectedTargets: payload.platforms,
+      });
+    }
     throw err;
   }
 
@@ -1648,13 +1738,15 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
     });
 
     return {
-      ok: true,
+      ok: slotClaim.reason !== "same-slot-already-running",
       lane: laneKey,
       publishDate,
       scheduledDateTime,
       dryRun: false,
       scheduled: false,
       duplicatePrevented: true,
+      reason: slotClaim.reason,
+      scheduleVerification: slotClaim.existing?.result?.scheduleVerification || null,
       profile: { id: null, name: profileName },
       warnings,
       post: null,
@@ -1873,7 +1965,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       apiKey,
       laneKey,
       dedupeWindowHours: options.dedupeWindowHours,
-      idempotencySeed: slotClaim.key || "",
+      idempotencySeed: slotClaim.key || "", slotClaim,
     });
     scheduledDateTime = scheduling.scheduledDateTime || scheduledDateTime;
 
@@ -1929,6 +2021,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
         topic: post.topic,
         title: post.title,
         duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+        scheduleVerification: scheduling.scheduleVerification || null,
       });
     } else {
       await releaseScheduleSlot(slotClaim);
@@ -1954,6 +2047,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       dryRun: scheduling.dryRun,
       scheduled: scheduling.scheduled,
       duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+      scheduleVerification: scheduling.scheduleVerification || null,
       profile: scheduling.profile,
       warnings,
       post,
@@ -2074,13 +2168,15 @@ export async function buildAndScheduleBlogRssDaily(options = {}) {
     });
 
     return {
-      ok: true,
+      ok: slotClaim.reason !== "same-slot-already-running",
       lane: "blog-rss",
       publishDate,
       scheduledDateTime,
       dryRun: false,
       scheduled: false,
       duplicatePrevented: true,
+      reason: slotClaim.reason,
+      scheduleVerification: slotClaim.existing?.result?.scheduleVerification || null,
       profile: { id: null, name: profileName },
       warnings,
       post: null,
@@ -2114,7 +2210,7 @@ export async function buildAndScheduleBlogRssDaily(options = {}) {
       apiKey,
       laneKey: "blog-rss",
       dedupeWindowHours: options.dedupeWindowHours,
-      idempotencySeed: slotClaim.key || "",
+      idempotencySeed: slotClaim.key || "", slotClaim,
     });
     scheduledDateTime = scheduling.scheduledDateTime || scheduledDateTime;
 
@@ -2140,6 +2236,7 @@ export async function buildAndScheduleBlogRssDaily(options = {}) {
         topic: article.title,
         title: article.title,
         duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+        scheduleVerification: scheduling.scheduleVerification || null,
       });
     } else {
       await releaseScheduleSlot(slotClaim);
@@ -2164,6 +2261,7 @@ export async function buildAndScheduleBlogRssDaily(options = {}) {
       dryRun: scheduling.dryRun,
       scheduled: scheduling.scheduled,
       duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+      scheduleVerification: scheduling.scheduleVerification || null,
       profile: scheduling.profile,
       warnings,
       post,
@@ -2235,6 +2333,7 @@ export async function buildAndScheduleDailyLaneAccountVariants(laneKey, options 
       profileName,
       scheduled: scheduling.scheduled,
       duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+      scheduleVerification: scheduling.scheduleVerification || null,
       zernioSocialGate: gate,
       post: variantPost,
       warnings: scheduling.warnings || [],
@@ -2867,11 +2966,12 @@ infrastructure grounded in this part's evidence.",
           dryRun,
           apiKey,
           laneKey: "weekly-mini-series",
-          idempotencySeed: slotClaim.key || "",
+          idempotencySeed: slotClaim.key || "", slotClaim,
         });
         effectiveScheduledDateTime = scheduling.scheduledDateTime || effectiveScheduledDateTime;
 
-        const complete = Boolean(scheduling.scheduled || scheduling.dryRun);
+        const confirmedExisting = scheduling.providerAcceptedExisting === true && scheduling.scheduleVerification?.accepted === true;
+        const complete = Boolean(scheduling.scheduled || confirmedExisting || scheduling.dryRun);
         if (!complete) {
           await releaseScheduleSlot(slotClaim);
           const failure = {
@@ -2896,7 +2996,13 @@ infrastructure grounded in this part's evidence.",
         }
 
         if (slotClaim.claimed && scheduling.scheduled) successfulSlotClaims.set(item.index, slotClaim);
-        else await releaseScheduleSlot(slotClaim);
+        else if (slotClaim.claimed && confirmedExisting) {
+          // Already-created provider posts are never in the rollback set.
+          await completeScheduleSlot(slotClaim, {
+            lane: "weekly-mini-series", scheduledDateTime: effectiveScheduledDateTime,
+            duplicatePrevented: true, scheduleVerification: scheduling.scheduleVerification,
+          });
+        } else await releaseScheduleSlot(slotClaim);
 
         if (scheduling.scheduled && !scheduling.duplicatePrevented) {
           externalMiniSeriesPublications.push({
@@ -2911,7 +3017,7 @@ infrastructure grounded in this part's evidence.",
           ...item.slot,
           index: item.index + 1,
           scheduledDateTime: effectiveScheduledDateTime,
-          scheduled: Boolean(scheduling.scheduled),
+          scheduled: Boolean(scheduling.scheduled || confirmedExisting),
           dryRun: Boolean(scheduling.dryRun),
           duplicatePrevented: Boolean(scheduling.duplicatePrevented),
           failed: false,
@@ -3031,6 +3137,7 @@ infrastructure grounded in this part's evidence.",
           title: result.post?.title,
           duplicatePrevented: false,
           remoteId: result.scheduleVerification?.id || null,
+          scheduleVerification: result.scheduleVerification || null,
         });
         recordEditorialEvent({
           pipeline: "zernio",
@@ -3162,7 +3269,7 @@ export async function buildAndSchedulePodcastThursdayPromo(options = {}) {
     sourceIntentHash: buildIntentHash({ audienceIntent: PODCAST_PROMO_CONFIG.audienceIntent, angle: publishDate }),
   });
   scheduledDateTime = slotClaim.scheduledDateTime || scheduledDateTime;
-  if (slotClaim.duplicatePrevented) return slotDuplicatePostResult({ publishDate, scheduledDateTime, dryRun, profileName, reason: slotClaim.reason });
+  if (slotClaim.duplicatePrevented) return slotDuplicatePostResult({ publishDate, scheduledDateTime, dryRun, profileName, reason: slotClaim.reason, existing: slotClaim.existing });
 
   try {
   const episode = await fetchPodcastPromoEpisode({ feedUrl, publishDate });
@@ -3245,7 +3352,7 @@ export async function buildAndSchedulePodcastThursdayPromo(options = {}) {
     }
   }
 
-    const scheduling = await scheduleToZernio({ post, scheduledDateTime, profileName, accountId, dryRun, apiKey, laneKey: "podcast-thursday-promo", idempotencySeed: slotClaim.key || "" });
+    const scheduling = await scheduleToZernio({ post, scheduledDateTime, profileName, accountId, dryRun, apiKey, laneKey: "podcast-thursday-promo", idempotencySeed: slotClaim.key || "", slotClaim });
     if (scheduling.scheduled) {
       recordEditorialEvent({
         pipeline: "zernio",
@@ -3264,6 +3371,7 @@ export async function buildAndSchedulePodcastThursdayPromo(options = {}) {
         topic: episode.title,
         title: generated.title,
         duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+        scheduleVerification: scheduling.scheduleVerification || null,
       });
     } else {
       await releaseScheduleSlot(slotClaim);
@@ -3271,7 +3379,8 @@ export async function buildAndSchedulePodcastThursdayPromo(options = {}) {
     return {
       ok: true, lane: "podcast-thursday-promo", publishDate, scheduledDateTime,
       scheduled: scheduling.scheduled, dryRun: scheduling.dryRun,
-      duplicatePrevented: Boolean(scheduling.duplicatePrevented), post,
+      duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+      scheduleVerification: scheduling.scheduleVerification || null, post,
       episode: {
         title: episode.title, pubDate: episode.pubDate, source: episode.source, mode: episode.mode,
         transcriptReferenced: Boolean(episode.transcriptExcerpt),
@@ -3355,6 +3464,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         dryRun: false,
         profileName,
         reason: slotClaim.reason,
+        existing: slotClaim.existing,
       });
       posts[dayKey] = duplicate;
       warnings.push(...duplicate.warnings);
@@ -3460,7 +3570,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         dryRun,
         apiKey,
         laneKey: `ebook-${dayKey}`,
-        idempotencySeed: slotClaim.key || "",
+        idempotencySeed: slotClaim.key || "", slotClaim,
       });
 
       posts[dayKey] = {
@@ -3469,6 +3579,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         scheduled: scheduling.scheduled,
         dryRun: scheduling.dryRun,
         duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+        scheduleVerification: scheduling.scheduleVerification || null,
         profile: scheduling.profile,
         warnings: scheduling.warnings || [],
         post,
@@ -3496,6 +3607,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
           title: post.title,
           featuredBookTitle: featuredBook.title,
           duplicatePrevented: Boolean(scheduling.duplicatePrevented),
+          scheduleVerification: scheduling.scheduleVerification || null,
         });
       } else {
         await releaseScheduleSlot(slotClaim);
@@ -3901,7 +4013,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
             dryRun,
             apiKey,
             laneKey: "quiz-answer",
-            idempotencySeed: answerSlotClaim.key || "",
+            idempotencySeed: answerSlotClaim.key || "", slotClaim: answerSlotClaim,
           });
     } catch (error) {
       answerScheduling = {
@@ -3956,7 +4068,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
             dryRun,
             apiKey,
             laneKey: "quiz-question",
-            idempotencySeed: questionSlotClaim.key || "",
+            idempotencySeed: questionSlotClaim.key || "", slotClaim: questionSlotClaim,
           });
 
     if (questionScheduling.scheduled || answerScheduling.scheduled) {
@@ -3994,6 +4106,7 @@ ${answerPost.content}`,
         topic: generated.topic,
         title: questionPost.title,
         duplicatePrevented: Boolean(questionScheduling.duplicatePrevented),
+        scheduleVerification: questionScheduling.scheduleVerification || null,
       });
     } else {
       await releaseScheduleSlot(questionSlotClaim);
@@ -4007,6 +4120,7 @@ ${answerPost.content}`,
         topic: generated.topic,
         title: answerPost.title,
         duplicatePrevented: Boolean(answerScheduling.duplicatePrevented),
+        scheduleVerification: answerScheduling.scheduleVerification || null,
       });
     } else {
       await releaseScheduleSlot(answerSlotClaim);
@@ -4033,6 +4147,7 @@ ${answerPost.content}`,
         scheduledDateTime: questionDateTime,
         scheduled: questionScheduling.scheduled,
         duplicatePrevented: Boolean(questionScheduling.duplicatePrevented),
+        scheduleVerification: questionScheduling.scheduleVerification || null,
         profile: questionScheduling.profile,
         warnings: questionScheduling.warnings || [],
         post: questionPost,
@@ -4045,6 +4160,7 @@ ${answerPost.content}`,
         scheduledDateTime: answerDateTime,
         scheduled: answerScheduling.scheduled,
         duplicatePrevented: Boolean(answerScheduling.duplicatePrevented),
+        scheduleVerification: answerScheduling.scheduleVerification || null,
         profile: answerScheduling.profile,
         warnings: answerScheduling.warnings || [],
         post: answerPost,
