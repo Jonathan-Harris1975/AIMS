@@ -127,7 +127,8 @@ test("newsletter HTML escapes untrusted summaries, anchors and profile labels",(
   editorialReviews:[{issueId:"id",disposition:"unverified",summary:"<img src=x onerror=alert(1)>",findings:[{severity:"high",dimension:"readerValue",
    evidenceAnchor:"<script>evil</script>",explanation:"bad",correction:"bounded",verificationCriterion:"criterion",findingId:"f"}]}],
   imageReviews:[],imageSample:{reviewedCount:0,eligibleAssetCount:0,skippedOrUnavailableCount:0,selectionMethod:"n/a"}}]});
- assert.doesNotMatch(html,/<script>|<img src=x/);assert.match(html,/&lt;script&gt;/);assert.match(html,/Editorial quality is separate/);
+ assert.equal(html.includes("<script>"),false);assert.equal(html.includes("<img src=x"),false);
+ assert.ok(html.includes("&lt;script&gt;"));assert.ok(html.includes("Editorial quality is separate"));
 });
 
 test("council preserves newsletter issue and image finding IDs and never scores an incomplete image sample",()=>{
