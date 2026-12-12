@@ -5,7 +5,7 @@ const bounded = (value, total) => count(value) !== null && total !== null && val
 const iso = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) ? value : null;
 const date = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 
-export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = {} } = {}) {
+export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = {}, newsletterAudit = {} } = {}) {
   const { video = {}, artwork = {} } = visualQuality;
   const videoCount = ["observed", "no-evidence"].includes(video.status) ? count(video.completedRenders) : null;
   const frames = bounded(video.renderedFrameEvidence, videoCount);
@@ -30,6 +30,33 @@ export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = 
       records: count(artwork.records),
       qaAccepted: bounded(artwork.qaAccepted, count(artwork.records)),
       liveCampaignPerformance: "not-observed",
+    },
+    newsletter: {
+      source: "issue-level newsletter audit v2",
+      schemaVersion: "newsletter-council-assessment/v1",
+      profiles: Array.isArray(newsletterAudit.profiles) ? newsletterAudit.profiles.map((profile) => ({
+        profileId: profile.profileId || null,
+        sourceCoverage: profile.sourceCoverage?.status || "unverified",
+        editorialReviewed: count(profile.editorialSummary?.reviewed),
+        editorialUnverified: count(profile.editorialSummary?.unverified),
+        editorialPass: count(profile.editorialSummary?.pass),
+        editorialRevise: count(profile.editorialSummary?.revise),
+        editorialQuarantine: count(profile.editorialSummary?.quarantine),
+        imageSample: profile.imageSample ? {
+          eligibleAssetCount: count(profile.imageSample.eligibleAssetCount),
+          sampleSize: count(profile.imageSample.sampleSize),
+          reviewedCount: count(profile.imageSample.reviewedCount),
+          skippedOrUnavailableCount: count(profile.imageSample.skippedOrUnavailableCount),
+          selectionMethod: String(profile.imageSample.selectionMethod || "unrecorded"),
+          status: String(profile.imageSample.status || "unverified"),
+          reviewedAssetIds: Array.isArray(profile.imageSample.reviewedAssetIds) ? profile.imageSample.reviewedAssetIds.slice(0, 50) : [],
+        } : null,
+      })) : [],
+      limitations: [
+        "Source URLs were recorded but not fetched; factual accuracy is unverified without source-page evidence.",
+        "Image review covers a deterministic sample of stored newsletter hero assets; licence and exact generation provenance remain unverified.",
+        "A report artifact does not prove newsletter delivery or publication.",
+      ],
     },
     podcast: {
       source: "retained public search API discovery samples",
