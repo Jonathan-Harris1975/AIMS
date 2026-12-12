@@ -46,7 +46,7 @@ test('free capacity failure retains exact original evidence for the paid final p
 function validReport() {
   return { synthesisState: 'Complete', executiveSummary: 'Evidence reviewed', councilVerdict: { overallDiagnosis: 'Monthly review' },
     scorecard: Object.fromEntries(['overallContentQuality','zernioSocial','blotatoShorts','ebookConversion','hashtagStrategy','weeklyBlog',
-      'blogSocial','podcastTranscript','podcastKeywords','newsletter','crossChannelCoherence','councilConfidence'].map(k => [k, {score:null,basis:'Evidence not supplied'}])),
+      'blogSocial','podcastTranscript','podcastKeywords','newsletter','newsletterImageBrandFit','crossChannelCoherence','councilConfidence'].map(k => [k, {score:null,basis:'Evidence not supplied'}])),
     laneFindings: Object.fromEntries(['zernioSocial','blotatoShorts','ebookPosts','hashtagStrategy','weeklyBlog','blogSocial','podcastTranscript','podcastKeywords','newsletter'].map(k => [k, []])),
     crossChannelFindings:[],retryAndQuarantinePolicy:{maxTotalAttempts:5,rules:[]},modelRoutingRecommendations:[],ramsUpdateContract:{},
     masterIssueLedger: [], topActions: [], definitionOfDone: ['Verify the next published output'],

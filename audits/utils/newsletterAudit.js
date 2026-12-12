@@ -1,24 +1,3 @@
-// audits/utils/newsletterAudit.js
-//
-// Produces the newsletter-engine section of the monthly AIMS audit. Note on
-// scope: the monthly *audit orchestration* (RAMS — the self-improving
-// monthly audit pipeline built on the Aider architecture) lives in its own
-// repository and is out of scope for this change. What AIMS can and does own
-// is the same thing every other "*-council" module in this directory owns:
-// producing a RAMS-readable report.json/latest.json in the R2 audits bucket
-// that RAMS's monthly pass reads, exactly like brand-social-council,
-// the unified website audit and brand-social council already do.
-//
-// Metrics covered (per the newsletter engine spec):
-//   - QA pass rate (how many issues cleared review without hitting
-//     maxRewriteIterations / quarantine)
-//   - Average rewrite iterations per issue
-//   - Current eligible/pending audience state (from AIMS D1)
-//   - Per-issue delivery counts (from AIMS D1 recipient delivery records;
-//     one.com SMTP does not expose Brevo-style open/click analytics)
-//   - Content quality trends (banned-phrase / Americanism hit-rate across
-//     the period, from stored issue metadata)
-
 import { info, warn } from "../../logger.js";
 import { listKeys, getObjectAsText } from "../../services/shared/utils/r2-client.js";
 import { buildAuditPrefix } from "./auditPaths.js";
@@ -26,226 +5,191 @@ import { publishAuditJson, publishAuditText, publishAuditLatest } from "./publis
 import { listNewsletterProfiles } from "../../services/newsletter/config/profiles.js";
 import { getAudienceReadiness } from "../../services/newsletter/audience/d1Audience.js";
 import { getCampaignStatus } from "../../services/newsletter/delivery/aimsDelivery.js";
+import { reviewNewsletterEditorial, reviewNewsletterImage, selectNewsletterImageSample, summariseNewsletterImages } from "./newsletterAuditReview.js";
 
-const AUDIT_TYPE = "newsletter";
+const AUDIT_TYPE="newsletter";
+const escapeHtml=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+const validDate=v=>{const d=new Date(v);return Number.isFinite(d.getTime())?d:null;};
+const windowValue=(now=new Date())=>({start:new Date(now.getTime()-30*86400000),end:now});
+const inWindow=(date,w)=>date&&date>=w.start&&date<=w.end;
+const issueId=(profile,dir)=>"newsletter-issue-"+Buffer.from(profile+"|"+dir).toString("base64url");
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function monthWindow(now = new Date()) {
-  const end = now;
-  const start = new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
-  return { start, end };
-}
-
-/**
- * Loads every issue's metadata.json (and, where present, its sibling
- * campaign.json recording the Brevo delivery) for a profile within a
- * window, by listing the R2 key prefix once and grouping keys by issue
- * directory.
- */
-async function loadIssueRecordsForProfile(profile, { start, end }) {
-  const bucketKey = profile.storage.htmlBucketKey;
-  const keys = await listKeys(bucketKey, `${profile.storage.keyPrefix}/`);
-
-  const byIssueDir = new Map();
-  for (const key of keys) {
-    if (key.endsWith("/metadata.json") || key.endsWith("/campaign.json")) {
-      const issueDir = key.slice(0, key.lastIndexOf("/"));
-      const entry = byIssueDir.get(issueDir) || {};
-      if (key.endsWith("/metadata.json")) entry.metadataKey = key;
-      if (key.endsWith("/campaign.json")) entry.campaignKey = key;
-      byIssueDir.set(issueDir, entry);
-    }
+export async function loadIssueRecordsForProfile(profile,window,{list=listKeys,read=getObjectAsText}={}){
+ const coverage={status:"complete",listedKeys:0,metadataRecords:0,metadataUnreadable:0,missingMetadata:0,missingText:0,unreadableText:0,missingHtml:0,unreadableHtml:0,missingHeroAssetReferences:0,
+  missingQaMetadata:0,invalidDates:0,duplicateRecords:0,unreadableCampaignRecords:0,excludedOutsideWindow:0,issuesLoaded:0};
+ let keys;
+ try{keys=await list(profile.storage.htmlBucketKey,profile.storage.keyPrefix+"/");}
+ catch(error){return{issues:[],coverage:{...coverage,status:"unavailable",listError:String(error?.message||error).slice(0,300)}};}
+ coverage.listedKeys=keys.length;
+ const dirs=new Map();
+ for(const key of keys){
+  if(!["/metadata.json","/campaign.json","/index.txt","/email.html"].some(suffix=>key.endsWith(suffix)))continue;
+  const dir=key.slice(0,key.lastIndexOf("/")),entry=dirs.get(dir)||{metadataKeys:[],campaignKeys:[]};
+  const target=key.endsWith("/metadata.json")?entry.metadataKeys:key.endsWith("/campaign.json")?entry.campaignKeys:null;
+  if(target){if(target.includes(key))coverage.duplicateRecords++;else target.push(key);}
+  dirs.set(dir,entry);
+ }
+ const issues=[],seen=new Set();
+ for(const [dir,record] of dirs){
+  const pathDate=dir.split("/").at(-2),dateFallback=validDate(pathDate+"T12:00:00.000Z");
+  if(dateFallback&&!inWindow(dateFallback,window)){coverage.excludedOutsideWindow++;continue;}
+  if(record.metadataKeys.length!==1){if(!record.metadataKeys.length)coverage.missingMetadata++;else coverage.duplicateRecords+=record.metadataKeys.length-1;continue;}
+  let metadata;
+  try{metadata=JSON.parse(await read(profile.storage.htmlBucketKey,record.metadataKeys[0]));coverage.metadataRecords++;}
+  catch(error){coverage.metadataUnreadable++;warn("audit.newsletter.metadata_unreadable",{key:record.metadataKeys[0],error:error.message});continue;}
+  const generatedAt=validDate(metadata?.generatedAt);
+  if(!generatedAt){coverage.invalidDates++;if(!inWindow(dateFallback,window))continue;}
+  else if(!inWindow(generatedAt,window)){coverage.excludedOutsideWindow++;continue;}
+  const id=issueId(profile.id,dir);if(seen.has(id)){coverage.duplicateRecords++;continue;}seen.add(id);
+  let campaign=null,campaignError=null;
+  if(record.campaignKeys.length>1)coverage.duplicateRecords+=record.campaignKeys.length-1;
+  if(record.campaignKeys.length){
+   try{campaign=JSON.parse(await read(profile.storage.htmlBucketKey,record.campaignKeys[0]));}
+   catch(error){
+    campaignError=String(error?.message||error).slice(0,300);
+    coverage.unreadableCampaignRecords++;
+    warn("audit.newsletter.campaign_record_unreadable",{key:record.campaignKeys[0],error:error.message});
+   }
   }
-
-  const issues = [];
-  for (const { metadataKey, campaignKey } of byIssueDir.values()) {
-    if (!metadataKey) continue;
-    try {
-      const metadata = JSON.parse(await getObjectAsText(bucketKey, metadataKey));
-      const generatedAt = metadata.generatedAt ? new Date(metadata.generatedAt) : null;
-      if (!generatedAt || generatedAt < start || generatedAt > end) continue;
-
-      let campaign = null;
-      if (campaignKey) {
-        try {
-          campaign = JSON.parse(await getObjectAsText(bucketKey, campaignKey));
-        } catch (err) {
-          warn("audit.newsletter.campaign_record_unreadable", { key: campaignKey, error: err.message });
-        }
-      }
-      const textKey = `${metadataKey.slice(0, metadataKey.lastIndexOf("/"))}/index.txt`;
-      let editorialText = null;
-      let editorialError = null;
-      try { editorialText = await getObjectAsText(bucketKey, textKey); }
-      catch (error) { editorialError = error.message; }
-      issues.push({ metadata, campaign, metadataKey, textKey, editorialText, editorialError });
-    } catch (err) {
-      warn("audit.newsletter.metadata_unreadable", { key: metadataKey, error: err.message });
-    }
-  }
-  return issues;
+  if(!metadata?.qa||typeof metadata.qa!=="object")coverage.missingQaMetadata++;
+  if(!metadata?.heroImageKey&&!metadata?.heroImageUrl)coverage.missingHeroAssetReferences++;
+  const textKey=dir+"/index.txt",htmlKey=dir+"/email.html";let editorialText=null,emailHtml=null,textError=null;
+  try{editorialText=await read(profile.storage.htmlBucketKey,textKey);if(!editorialText)coverage.missingText++;}
+  catch(error){textError=String(error?.message||error).slice(0,300);coverage.missingText++;coverage.unreadableText++;}
+  try{emailHtml=await read(profile.storage.htmlBucketKey,htmlKey);if(!emailHtml)coverage.missingHtml++;}
+  catch{emailHtml=null;coverage.missingHtml++;coverage.unreadableHtml++;}
+  issues.push({issueId:id,profileId:profile.id,metadata,campaign,campaignError,metadataKey:record.metadataKeys[0],textKey,htmlKey,
+    editorialText,emailHtml,textError,generatedAt:generatedAt?.toISOString()||null});
+ }
+ coverage.issuesLoaded=issues.length;
+ if(coverage.metadataUnreadable||coverage.missingMetadata||coverage.missingText||coverage.missingHtml||coverage.missingQaMetadata||coverage.invalidDates||
+   coverage.duplicateRecords||coverage.unreadableCampaignRecords||coverage.missingHeroAssetReferences)coverage.status="partial";
+ return{issues:issues.sort((a,b)=>String(a.generatedAt||"").localeCompare(String(b.generatedAt||""))||a.issueId.localeCompare(b.issueId)),coverage};
 }
 
-function summariseQa(issues) {
-  if (!issues.length) {
-    return { issueCount: 0, passRate: null, avgIterations: null, quarantineCount: 0 };
-  }
-  const metadatas = issues.map((i) => i.metadata);
-  const passed = metadatas.filter((m) => m.qa?.passed);
-  const quarantined = metadatas.filter((m) => m.qa?.quarantined);
-  const iterations = metadatas.map((m) => Number(m.qa?.iterations) || 0).filter((n) => n > 0);
-
-  return {
-    issueCount: issues.length,
-    passRate: Number(((passed.length / issues.length) * 100).toFixed(1)),
-    avgIterations: iterations.length ? Number((iterations.reduce((a, b) => a + b, 0) / iterations.length).toFixed(2)) : null,
-    quarantineCount: quarantined.length,
-  };
+export function summariseQa(issues){
+ const known=issues.filter(i=>Number.isSafeInteger(i.metadata?.qa?.iterations)&&i.metadata.qa.iterations>=0);
+ const passed=issues.filter(i=>typeof i.metadata?.qa?.passed==="boolean");
+ const quarantined=issues.filter(i=>i.metadata?.qa?.quarantined===true);
+ const rewritten=known.filter(i=>i.metadata.qa.iterations>0);
+ const sum=known.reduce((n,i)=>n+i.metadata.qa.iterations,0);
+ return{issueCount:issues.length,qaEvaluableIssueCount:passed.length,qaUnknownCount:issues.length-passed.length,
+  passRate:passed.length?Number((passed.filter(i=>i.metadata.qa.passed).length/passed.length*100).toFixed(1)):null,
+  iterationDefinition:"All non-quarantined and quarantined issues with valid non-negative integer QA iterations; zero counts remain in the denominator.",
+  iterationSum:sum,iterationDenominator:known.length,iterationExcludedCount:issues.length-known.length,
+  iterationUnknownCount:issues.filter(i=>!i.metadata.qa||i.metadata.qa.iterations==null).length,
+  iterationInvalidCount:issues.filter(i=>i.metadata.qa&&i.metadata.qa.iterations!=null&&!(Number.isSafeInteger(i.metadata.qa.iterations)&&i.metadata.qa.iterations>=0)).length,
+  avgIterations:known.length?Number((sum/known.length).toFixed(2)):null,
+  rewrittenIssueCount:rewritten.length,avgIterationsAmongRewritten:rewritten.length?Number((rewritten.reduce((n,i)=>n+i.metadata.qa.iterations,0)/rewritten.length).toFixed(2)):null,
+  quarantineCount:quarantined.length};
 }
 
-async function summariseAudience(profile) {
-  const result = await getAudienceReadiness(profile.id);
-  return {
-    configured: true,
-    active: result.audience?.active ?? 0,
-    pending: result.audience?.pending ?? 0,
-    ready: result.ready === true,
-  };
+async function summariseAudience(profile){
+ try{const result=await getAudienceReadiness(profile.id);return{status:"available",active:result.audience?.active??0,pending:result.audience?.pending??0,ready:result.ready===true};}
+ catch(error){return{status:"unavailable",reason:String(error?.message||error).slice(0,250)};}
 }
 
-async function summariseCampaignPerformance(issues) {
-  const delivered = issues.filter((i) => i.campaign?.campaignId);
-  if (!delivered.length) {
-    return { available: false, deliveredCount: 0, reason: "No issues in this window have a recorded AIMS delivery." };
-  }
-  let sent = 0;
-  let failed = 0;
-  let reconciliationRequired = 0;
-  for (const { campaign } of delivered) {
-    const status = await getCampaignStatus(campaign.campaignId);
-    if (!status.ok) continue;
-    sent += Number(status.counts?.sent || 0);
-    failed += Number(status.counts?.failed || 0);
-    reconciliationRequired += Number(status.counts?.reconciliation_required || 0);
-  }
-  return { available: true, deliveredCount: delivered.length, sent, failed, reconciliationRequired };
+export async function summariseCampaignPerformance(issues,{statusLookup=getCampaignStatus,now=()=>new Date()}={}){
+ const discovered=issues.filter(i=>i.campaign?.campaignId);
+ const unreadable=issues.filter(i=>i.campaignError);
+ const checkedAt=now().toISOString();
+ const stats={campaignsDiscovered:discovered.length,statusChecksAttempted:0,statusChecksCompleted:0,failedOrUnavailableChecks:0,
+  sent:0,failed:0,reconciliationRequired:0,unknownStatuses:0,checkedAt,items:[]};
+ if(!discovered.length)return{...stats,status:unreadable.length?"unavailable":"not_applicable",reason:unreadable.length?
+  "Campaign records exist but could not be read.":"No campaign in scope.",campaignRecordsUnavailable:unreadable.length};
+ for(const issue of discovered){
+  stats.statusChecksAttempted++;
+  try{
+   const response=await statusLookup(issue.campaign.campaignId);
+   if(!response?.ok)throw new Error(response?.error||"Provider returned an unsuccessful status response.");
+   stats.statusChecksCompleted++;
+   const counts=response.counts||{};
+   stats.sent+=Number(counts.sent||0);stats.failed+=Number(counts.failed||0);
+   stats.reconciliationRequired+=Number(counts.reconciliation_required??counts.reconciliationRequired??0);
+   stats.unknownStatuses+=Object.keys(counts).filter(k=>!["sent","failed","reconciliation_required","reconciliationRequired"].includes(k)).reduce((n,k)=>n+Number(counts[k]||0),0);
+   stats.items.push({issueId:issue.issueId,campaignId:issue.campaign.campaignId,status:"complete",provider:response.provider||null,
+    deliveryAssurance:response.deliveryAssurance||null,inboxConfirmed:response.inboxConfirmed===true,
+    sent:Number(counts.sent||0),failed:Number(counts.failed||0),reconciliationRequired:Number(counts.reconciliation_required??counts.reconciliationRequired??0)});
+  }catch(error){stats.failedOrUnavailableChecks++;stats.items.push({issueId:issue.issueId,campaignId:issue.campaign.campaignId,
+    status:"unavailable",reason:String(error?.message||error).slice(0,250)});}
+ }
+ const allOk=stats.statusChecksCompleted===stats.campaignsDiscovered&&unreadable.length===0;
+ return{...stats,status:allOk?"complete":stats.statusChecksCompleted?"partial":"unavailable",
+  campaignRecordsUnavailable:unreadable.length,...(!allOk?{reason:"One or more campaign status records could not be verified; no complete aggregate is claimed."}:{})};
 }
 
-async function buildProfileSection(profile, window) {
-  const issues = await loadIssueRecordsForProfile(profile, window);
-  const qa = summariseQa(issues);
-  const audience = await summariseAudience(profile);
-  const campaignPerformance = await summariseCampaignPerformance(issues);
-
-  return {
-    profileId: profile.id,
-    displayName: profile.displayName,
-    window: { start: window.start.toISOString(), end: window.end.toISOString() },
-    qa,
-    audience,
-    campaignPerformance,
-    editorialEvidence: issues.map((issue) => ({
-      metadataKey: issue.metadataKey, textKey: issue.textKey,
-      subject: issue.metadata.subject, previewText: issue.metadata.previewText,
-      sourceLinks: issue.metadata.sourceLinks || [],
-      text: issue.editorialText,
-      status: issue.editorialText ? "complete" : "missing",
-      error: issue.editorialError,
-    })),
-  };
+async function buildProfileSection(profile,window,{request,auditImage,readImage}={}){
+ const loaded=await loadIssueRecordsForProfile(profile,window);
+ const editorialReviews=[];
+ for(const issue of loaded.issues)editorialReviews.push(await reviewNewsletterEditorial(issue,profile,{request}));
+ const sample=selectNewsletterImageSample(loaded.issues,5),imageReviews=[];
+ for(const issue of sample.selected)imageReviews.push(await reviewNewsletterImage(issue,profile,{auditImage,readImage}));
+ const audience=await summariseAudience(profile),campaignPerformance=await summariseCampaignPerformance(loaded.issues);
+ const editorialSummary={issueCount:editorialReviews.length,reviewed:editorialReviews.filter(r=>r.status==="reviewed").length,
+  unverified:editorialReviews.filter(r=>r.status==="unverified"||r.status==="partial").length,
+  pass:editorialReviews.filter(r=>r.disposition==="pass").length,revise:editorialReviews.filter(r=>r.disposition==="revise").length,
+  quarantine:editorialReviews.filter(r=>r.disposition==="quarantine").length};
+ const evidenceComplete=loaded.coverage.status==="complete"&&editorialReviews.every(r=>r.status==="reviewed"&&r.disposition!=="unverified")&&
+  imageReviews.every(r=>r.status==="reviewed");
+ return{profileId:profile.id,displayName:profile.displayName,evidenceComplete,
+  window:{start:window.start.toISOString(),end:window.end.toISOString(),timezone:"UTC",interpretation:"rolling 30 x 24-hour interval"},
+  sourceMethod:"private R2 issue artefacts and AIMS delivery status API",
+  qa:summariseQa(loaded.issues),audience,campaignPerformance,sourceCoverage:loaded.coverage,
+  editorialSummary,editorialReviews,imageReviews,imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
 }
 
-function renderHtml(report) {
-  const rows = report.profiles
-    .map(
-      (p) => `<tr>
-<td>${escapeHtml(p.displayName)}</td>
-<td>${p.qa.issueCount}</td>
-<td>${p.qa.passRate ?? "—"}%</td>
-<td>${p.qa.avgIterations ?? "—"}</td>
-<td>${p.qa.quarantineCount}</td>
-<td>${p.audience.active ?? "—"}</td>
-<td>${p.campaignPerformance.available ? `${p.campaignPerformance.sent ?? 0} sent / ${p.campaignPerformance.failed ?? 0} failed` : "—"}</td>
-</tr>`
-    )
-    .join("\n");
-
-  return `<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"/>
-<title>Newsletter Audit — ${escapeHtml(report.generatedAt)}</title></head>
-<body>
-<h1>Newsletter Engine — Monthly Audit</h1>
-<p>Window: ${escapeHtml(report.window.start)} to ${escapeHtml(report.window.end)}</p>
-<table border="1" cellpadding="6" cellspacing="0">
-<tr><th>Profile</th><th>Issues</th><th>QA pass rate</th><th>Avg rewrite iterations</th><th>Quarantined</th><th>Active subscribers</th><th>Delivery</th></tr>
-${rows}
-</table>
-</body></html>`;
+export function renderNewsletterAuditHtml(report){
+ const rows=report.profiles.map(p=>"<tr><td>"+escapeHtml(p.displayName)+"</td><td>"+p.qa.issueCount+"</td><td>"+(p.qa.passRate??"—")+"%</td><td>"+
+  (p.qa.avgIterations??"—")+" ("+p.qa.iterationSum+"/"+p.qa.iterationDenominator+")</td><td>"+p.qa.quarantineCount+"</td><td>"+
+  escapeHtml(p.campaignPerformance.status)+"</td><td>"+p.campaignPerformance.sent+" sent / "+p.campaignPerformance.failed+
+  " failed / "+p.campaignPerformance.reconciliationRequired+" reconciliation required</td><td>"+escapeHtml(p.sourceCoverage.status)+"</td></tr>").join("\n");
+ const sections=report.profiles.map(p=>{
+  const editorial=p.editorialReviews.map(r=>"<article><h3>"+escapeHtml(r.issueId)+" — "+escapeHtml(r.disposition)+"</h3><p>"+escapeHtml(r.summary||"")+
+   "</p>"+(r.findings||[]).map(f=>"<p><strong>"+escapeHtml(f.severity)+" · "+escapeHtml(f.dimension)+"</strong> — <q>"+escapeHtml(f.evidenceAnchor)+
+   "</q><br>"+escapeHtml(f.explanation)+"<br><strong>Correction:</strong> "+escapeHtml(f.correction)+"<br><strong>Verify:</strong> "+
+   escapeHtml(f.verificationCriterion)+" <small>["+escapeHtml(f.findingId)+"]</small></p>").join("")+"</article>").join("");
+  const images=p.imageReviews.map(i=>"<article><h3>"+escapeHtml(i.issueId)+" — "+escapeHtml(i.disposition||"unverified")+"</h3><p>"+
+   escapeHtml(i.visualReview?.summary||i.reason||"No image review result.")+"; sample dimensions "+escapeHtml(i.image?.width||"unavailable")+" × "+
+   escapeHtml(i.image?.height||"unavailable")+"; responsive markup "+escapeHtml(i.placement?.responsiveRule?"verified":"unverified")+
+   "; viewport screenshots "+escapeHtml(i.placement?.viewportCaptures?.map(row=>row.viewport.width+"px "+(row.imageLoaded?"loaded":"not loaded"))
+    .join(", ")||i.placement?.viewportScreenshot||"unavailable")+"; visual score "+escapeHtml(i.visualReview?.score??"unverified")+
+   "; alt "+escapeHtml(i.placement?.altTextStatus||"unverified")+"; licence/provenance "+escapeHtml(i.licence||"unverified")+
+   "; asset "+escapeHtml(i.assetId||"unavailable")+"</p></article>").join("");
+  return"<section><h2>"+escapeHtml(p.displayName)+" editorial review</h2><p>Issues: "+p.editorialSummary.reviewed+" reviewed, "+
+   p.editorialSummary.unverified+" unverified/partial; "+p.editorialSummary.pass+" pass, "+p.editorialSummary.revise+" revise, "+
+   p.editorialSummary.quarantine+" quarantine. Source coverage: "+escapeHtml(p.sourceCoverage.status)+" ("+
+   escapeHtml(JSON.stringify(p.sourceCoverage))+").</p>"+editorial+"<h2>Hero image brand-fit sample</h2><p>"+escapeHtml(JSON.stringify(p.imageSample))+"</p>"+images+"</section>";
+ }).join("");
+ return"<!doctype html><html lang=\"en-GB\"><head><meta charset=\"utf-8\"><title>Newsletter audit "+escapeHtml(report.generatedAt)+
+  "</title></head><body><h1>Newsletter editorial and evidence audit</h1><p>Window: "+escapeHtml(report.window.start)+" to "+escapeHtml(report.window.end)+
+  "; UTC; rolling 30 x 24 hours.</p><p>Editorial quality is separate from QA and delivery metrics. Source links are not fetched;</p>"+
+  "<p>factual accuracy remains unverified without retained source content.</p>"+
+  "<table border=\"1\" cellpadding=\"6\"><tr><th>Profile</th><th>Issues</th><th>QA pass rate</th><th>Average iterations (sum/denominator)</th>"+
+  "<th>Quarantined</th><th>Campaign status</th><th>Delivery evidence</th><th>Source coverage</th></tr>"+rows+
+  "</table>"+sections+"</body></html>";
 }
 
-export async function runNewsletterAudit({ sessionId = `newsletter-audit-${Date.now()}` } = {}) {
-  const window = monthWindow();
-  const profiles = listNewsletterProfiles();
-
-  const profileSections = [];
-  for (const profile of profiles) {
-    profileSections.push(await buildProfileSection(profile, window));
-  }
-
-  const report = {
-    auditType: AUDIT_TYPE,
-    sessionId,
-    generatedAt: new Date().toISOString(),
-    window: { start: window.start.toISOString(), end: window.end.toISOString() },
-    profiles: profileSections,
-  };
-
-  const reportPrefix = buildAuditPrefix(AUDIT_TYPE, sessionId);
-  const html = renderHtml(report);
-
-  const [reportJson, reportHtml] = await Promise.all([
-    publishAuditJson({ key: `${reportPrefix}/report.json`, payload: report }),
-    publishAuditText({ key: `${reportPrefix}/report.html`, text: html, contentType: "text/html; charset=utf-8" }),
-  ]);
-
-  const latest = await publishAuditLatest({
-    auditType: AUDIT_TYPE,
-    sessionId,
-    payload: {
-      reportPrefix,
-      reportUrl: reportHtml.url,
-      reportJsonUrl: reportJson.url,
-      profiles: profileSections.map((p) => ({ profileId: p.profileId, qa: p.qa, campaignPerformance: p.campaignPerformance })),
-    },
-  });
-
-  info("audit.newsletter.complete", { sessionId, reportPrefix, profileCount: profileSections.length });
-
-  return {
-    ok: true,
-    auditType: AUDIT_TYPE,
-    sessionId,
-    reportPrefix,
-    reportUrl: reportHtml.url,
-    reportJsonUrl: reportJson.url,
-    latestUrl: latest.url,
-    profiles: profileSections,
-  };
+export async function runNewsletterAudit({sessionId="newsletter-audit-"+Date.now(),request,auditImage,readImage,now=new Date()}={}){
+ const window=windowValue(now),profiles=listNewsletterProfiles(),profileSections=[];
+ for(const profile of profiles)profileSections.push(await buildProfileSection(profile,window,{request,auditImage,readImage}));
+ const evidenceComplete=profileSections.every(profile=>profile.evidenceComplete);
+ const report={schemaVersion:"newsletter-audit-report/v2",auditType:AUDIT_TYPE,auditCompletionState:evidenceComplete?"complete":"partial",sessionId,generatedAt:new Date().toISOString(),
+  window:{start:window.start.toISOString(),end:window.end.toISOString(),timezone:"UTC",interpretation:"rolling 30 x 24-hour interval"},
+  methodology:{profileScope:profiles.map(p=>p.id),sourceMethod:"private R2 and AIMS delivery status APIs",campaignStatusRequiredForComplete:true,
+   sourceCoverageGate:"unavailable if listing fails; partial when any metadata, issue text, QA, date, campaign or duplicate-record gap is observed",
+   editorialScale:"qualitative, unscored; missing source material is unverified",imageSampleMaximumPerProfile:5},
+  profiles:profileSections};
+ const prefix=buildAuditPrefix(AUDIT_TYPE,sessionId),html=renderNewsletterAuditHtml(report);
+ const[json,htmlArtifact]=await Promise.all([publishAuditJson({key:prefix+"/report.json",payload:report}),
+  publishAuditText({key:prefix+"/report.html",text:html,contentType:"text/html; charset=utf-8"})]);
+ const latest=await publishAuditLatest({auditType:AUDIT_TYPE,sessionId,payload:{schemaVersion:"newsletter-audit-latest/v2",partial:!evidenceComplete,reportPrefix:prefix,
+  reportUrl:htmlArtifact.url,reportJsonUrl:json.url,profiles:profileSections.map(p=>({profileId:p.profileId,qa:p.qa,
+   campaignPerformance:p.campaignPerformance,sourceCoverage:p.sourceCoverage,editorialSummary:p.editorialSummary,imageSample:p.imageSample}))}});
+ info("audit.newsletter.complete",{sessionId,reportPrefix:prefix,profileCount:profileSections.length});
+ return{ok:true,auditType:AUDIT_TYPE,auditCompletionState:report.auditCompletionState,sessionId,reportPrefix:prefix,
+  reportUrl:htmlArtifact.url,reportJsonUrl:json.url,latestUrl:latest.url,profiles:profileSections};
 }
-
-export function getNewsletterAuditStatus() {
-  return {
-    ok: true,
-    auditType: AUDIT_TYPE,
-    profiles: listNewsletterProfiles().map((p) => p.id),
-    output: ["report.html", "report.json", "latest.json"],
-    note: "Feeds the monthly RAMS audit pass, same governance lane as brand-social-council and the unified website audit.",
-  };
-}
-
+export function getNewsletterAuditStatus(){return{ok:true,auditType:AUDIT_TYPE,profiles:listNewsletterProfiles().map(p=>p.id),
+ output:["report.html","report.json","latest.json"],schemaVersion:"newsletter-audit-report/v2",
+ note:"Issue-level editorial reviews and sampled stored hero-image brand-fit results feed the monthly content council. Incomplete evidence remains explicit."};}
 export default runNewsletterAudit;

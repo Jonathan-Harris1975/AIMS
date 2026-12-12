@@ -44,7 +44,9 @@ deterministic check is not a 10/10 editorial assessment.
 - Blotato text/analytics do not verify rendered video, first frames, image alignment, motion or pacing. Mark those visual dimensions unverified unless actual visual evidence is
 supplied.
 - Newsletter: use AI Edge format principles: opening note, Big Three with what happened/why it matters/Jonathan's take, Worth Using, On the Radar, Reality Check, Turing's \
-Torch, Your Turn. Tuesday may promote the featured book; Thursday may promote Turing's Torch. Promotion must remain subordinate to reader value.
+Torch, Your Turn. Tuesday may promote the featured book; Thursday may promote Turing's Torch. Promotion must remain subordinate to reader value. Keep the newsletter issue-level \
+assessment separate from cross-channel synthesis. Cite its stable finding IDs and exact text/image evidence anchors. Text and analytics never prove image fit; image generation metadata never proves \
+rendered placement. If newsletter source evidence is partial or absent, keep affected dimensions unverified and do not raise the score.
 - Cross-channel: flag copy-paste duplication but allow intentional thematic reinforcement.
 - Prefer surgical correction: identify the exact defect, prescribe a bounded correction, regenerate only the affected component, then re-review.
 - Retry policy is five total attempts for recoverable content-quality failures. A retry must carry prior defects and target only failed components. Source/factual integrity \
@@ -60,6 +62,7 @@ Return only JSON with this shape:
  "scorecard":{"overallContentQuality":{"score":0-10|null,"basis":"..."},"zernioSocial":{"score":0-10|null,"basis":"..."},"blotatoShorts":{"score":0-10|null,"basis":"..."},\
 "ebookConversion":{"score":0-10|null,"basis":"..."},"hashtagStrategy":{"score":0-10|null,"basis":"..."},"weeklyBlog":{"score":0-10|null,"basis":"..."},"blogSocial":{"score":0-\
 10|null,"basis":"..."},"podcastTranscript":{"score":0-10|null,"basis":"..."},"podcastKeywords":{"score":0-10|null,"basis":"..."},"newsletter":{"score":0-10|null,"basis":"..."},\
+"newsletterImageBrandFit":{"score":null,"basis":"...","status":"sample-only or unverified; never infer a 0-10 score from 0-100 visual QA"},\
 "crossChannelCoherence":{"score":0-10|null,"basis":"..."},"councilConfidence":{"score":0-10|null,"basis":"..."}},
  "councilVerdict":{"overallDiagnosis":"...","strongestAssets":[],"biggestQualityWeakness":"...","biggestEngagementOpportunity":"...","biggestCommercialOpportunity":"...",\
 "biggestAuthorityOpportunity":"..."},
@@ -130,16 +133,60 @@ function normalise(source, sources, evidenceKeys = []) {
   const s = obj(source);
   const sc = obj(s.scorecard);
   const scoreKeys = ["overallContentQuality", "zernioSocial", "blotatoShorts", "ebookConversion", "hashtagStrategy", "weeklyBlog",
-    "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "crossChannelCoherence", "councilConfidence"];
+    "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "newsletterImageBrandFit", "crossChannelCoherence", "councilConfidence"];
   const scorecard = Object.fromEntries(scoreKeys.map(key => {
     const row = obj(sc[key]);
     return [key, { score: clamp(row.score), basis: text(row.basis), status: text(row.status) }];
   }));
+  const newsletterReport = obj(sources?.newsletter?.report);
+  if (sources?.newsletter?.status !== "complete" || newsletterReport.auditCompletionState === "partial") {
+    scorecard.newsletter = {
+      score: null,
+      basis: "The issue-level newsletter evidence bundle is partial; findings and source gaps are shown below.",
+      status: "Not verified",
+    };
+  }
+  const newsletterImageReviews = arr(newsletterReport.profiles).flatMap(profile => arr(profile.imageReviews));
+  const imageSampleEligible = arr(newsletterReport.profiles).reduce((total, profile) => total + (Number(profile.imageSample?.eligibleAssetCount) || 0), 0);
+  const imageSampleReviewed = newsletterImageReviews.filter(review => review.status === "reviewed").length;
+  scorecard.newsletterImageBrandFit = {
+    score: null,
+    basis: imageSampleReviewed
+      ? "Image QA inspected " + imageSampleReviewed + " of " + imageSampleEligible +
+        " eligible stored hero asset(s); no 0-10 score is inferred from the 0-100 visual scale. Viewport, licence and provenance remain qualified."
+      : "No reviewed stored hero-image evidence is available; image fit remains unverified.",
+    status: imageSampleReviewed ? "Sample only" : "Not verified",
+  };
+  const newsletterSpecificAssessment = {
+    schemaVersion: "newsletter-council-assessment/v1",
+    status: sources?.newsletter?.status === "complete" &&
+      newsletterReport.auditCompletionState !== "partial" &&
+      newsletterReport.schemaVersion === "newsletter-audit-report/v2" ? "available" : "partial",
+    basis: "Newsletter-specific issue reviews are retained from the newsletter audit; cross-channel council findings remain a separate synthesis.",
+    profiles: arr(newsletterReport.profiles).map(profile => ({
+      profileId: text(profile.profileId), sourceCoverage: text(profile.sourceCoverage?.status) || "unverified",
+      editorialSummary: obj(profile.editorialSummary), imageSample: obj(profile.imageSample),
+      editorialReviews: arr(profile.editorialReviews).map(review => ({
+        issueId: text(review.issueId), disposition: text(review.disposition) || "unverified", status: text(review.status) || "unverified",
+        summary: text(review.summary), dimensions: arr(review.dimensions).map(row => ({ name: text(row.name), status: text(row.status), basis: text(row.basis) })),
+        findingIds: arr(review.findings).map(row => text(row.findingId)).filter(Boolean),
+        evidenceAnchors: arr(review.findings).map(row => ({ findingId: text(row.findingId), anchor: text(row.evidenceAnchor), source: "newsletter issue text" })),
+      })),
+      imageReviews: arr(profile.imageReviews).map(review => ({
+        assetId: text(review.assetId), issueId: text(review.issueId), disposition: text(review.disposition) || "unverified",
+        status: text(review.status) || "unverified", imageKey: text(review.evidenceAnchor?.imageKey),
+        visualReview: obj(review.visualReview), placement: obj(review.placement),
+        findingIds: arr(review.findings).map(row => text(row.findingId)).filter(Boolean),
+        evidenceAnchors: arr(review.findings).map(row => ({ findingId: text(row.findingId), anchor: text(row.evidenceAnchor), source: "stored image asset" })),
+      })),
+    })),
+  };
   return {
     registryVersion: AUDIT_COUNCILS.schemaVersion,
     synthesisState: text(s.synthesisState) || "Incomplete",
     executiveSummary: text(s.executiveSummary),
     scorecard,
+    newsletterSpecificAssessment,
     councilVerdict: obj(s.councilVerdict),
     topActions: arr(s.topActions).slice(0, 30),
     laneFindings: obj(s.laneFindings),
@@ -178,7 +225,7 @@ export function validateContentMasterSynthesis(value, evidenceKeys = []) {
     throw new Error("Content council did not return a complete substantive synthesis");
   }
   const scoreKeys = ["overallContentQuality", "zernioSocial", "blotatoShorts", "ebookConversion", "hashtagStrategy", "weeklyBlog",
-    "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "crossChannelCoherence", "councilConfidence"];
+    "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "newsletterImageBrandFit", "crossChannelCoherence", "councilConfidence"];
   for (const key of scoreKeys) {
     const row = value.scorecard?.[key];
     if (!row || !text(row.basis) || !(row.score === null || (typeof row.score === "number" && row.score >= 0 && row.score <= 10))) {
@@ -284,9 +331,26 @@ function list(items){const a=arr(items);return a.length?`<ul>${a.map(x=>`<li>${e
   x)))}</li>`).join('')}</ul>`:"<p class='muted'>None recorded.</p>";}
 function table(headers,rows){return rows.length?`<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(
   c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`:"<p class='muted'>No records.</p>";}
+function newsletterSpecificHtml(value={}) {
+  return "<section class=\"pagebreak\"><h2>Newsletter-specific assessment</h2><p>Status: "+esc(value.status)+
+    ". This issue-level review is separate from cross-channel synthesis. Source claims, image licensing and unrendered viewport behaviour remain unverified where evidence is absent.</p>"+
+    arr(value.profiles).map(profile=>"<h3>"+esc(profile.profileId)+" — source coverage "+esc(profile.sourceCoverage)+"</h3><p>Editorial issues reviewed: "+
+      esc(profile.editorialSummary?.reviewed)+"; unverified: "+esc(profile.editorialSummary?.unverified)+"; image sample "+
+      esc(profile.imageSample?.reviewedCount)+"/"+esc(profile.imageSample?.eligibleAssetCount)+"; skipped/unavailable: "+
+      esc(profile.imageSample?.skippedOrUnavailableCount)+". Selection: "+esc(profile.imageSample?.selectionMethod)+"</p>"+
+      arr(profile.editorialReviews).map(issue=>"<article><h4>"+esc(issue.issueId)+" — "+esc(issue.disposition)+"</h4><p>"+esc(issue.summary)+
+        "</p><p>Dimension outcomes: "+arr(issue.dimensions).map(d=>esc(d.name)+": "+esc(d.status)).join("; ")+
+        "</p>"+arr(issue.evidenceAnchors).map(anchor=>"<p><strong>"+esc(anchor.findingId)+"</strong>: "+esc(anchor.anchor)+"</p>").join("")+"</article>").join("")+
+      arr(profile.imageReviews).map(image=>"<article><h4>"+esc(image.assetId)+" — "+esc(image.disposition)+"</h4><p>Issue "+esc(image.issueId)+
+        "; asset "+esc(image.imageKey)+"; visual assessment: "+esc(image.visualReview?.summary||"unverified")+
+        "; mobile/desktop responsive rule: "+esc(image.placement?.responsiveRule?"verified":"unverified")+"</p>"+
+        arr(image.evidenceAnchors).map(anchor=>"<p><strong>"+esc(anchor.findingId)+"</strong>: "+
+          esc(anchor.anchor)+"</p>").join("")+"</article>").join("")).join("")+"</section>";
+}
 export function buildContentMasterHtml({sessionId,generatedAt=new Date().toISOString(),council}){const labels={overallContentQuality:"Overall Content Quality",zernioSocial:
   "Zernio Social",blotatoShorts:"Blotato Shorts",ebookConversion:"Ebook Conversion",hashtagStrategy:"Hashtag Strategy",weeklyBlog:"Weekly Blog",blogSocial:"Blog Social",
-    podcastTranscript:"Podcast Transcript",podcastKeywords:"Podcast Keywords",newsletter:"AI Edge Newsletter",crossChannelCoherence:"Cross-Channel Coherence",councilConfidence:
+    podcastTranscript:"Podcast Transcript",podcastKeywords:"Podcast Keywords",newsletter:"AI Edge Newsletter",
+    newsletterImageBrandFit:"Newsletter Hero Image Brand Fit",crossChannelCoherence:"Cross-Channel Coherence",councilConfidence:
       "Council Confidence"}; const scoreRows=Object.entries(labels).map(([k,l])=>{const r=obj(council.scorecard?.[k]);return [`<strong>${esc(l)}</strong>`,r.score==null?
         "Not scored":`${esc(r.score)}/10`,esc(r.status||""),esc(r.basis||"")];}); const actionRows=arr(council.topActions).map((x,i)=>[esc(x.rank??i+1),`<strong>${esc(
           x.actionId||`C-${i+1}`)}</strong>`,esc(x.exactChange||""),esc(arr(x.contentLanes).join(', ')),esc(x.impact||""),esc(x.effort||""),esc(x.owner||""),esc(
@@ -307,7 +371,8 @@ Synthesis:</strong> ${esc(council.synthesisState)}</p></div></section><section><
   scoreRows)}<div class="callout"><strong>Executive synthesis.</strong> ${esc(council.executiveSummary)}</div></section><section><h2>2. Council Verdict</h2><p>${esc(
     council.councilVerdict?.overallDiagnosis||"")}</p><h3>Strongest assets</h3>${list(
       council.councilVerdict?.strongestAssets)}</section><section><h2>3. Top Actions</h2>${table(["Rank","ID","Exact change","Lanes","Impact","Effort","Owner","Acceptance"],
-        actionRows)}</section><section class="pagebreak"><h2>4. Lane Findings</h2>${laneSections}</section><section><h2>5. Cross-Channel Findings</h2>${list(
+        actionRows)}</section>${newsletterSpecificHtml(council.newsletterSpecificAssessment)}
+<section class="pagebreak"><h2>4. Lane Findings</h2>${laneSections}</section><section><h2>5. Cross-Channel Findings</h2>${list(
           council.crossChannelFindings)}</section><section><h2>6. Retry & Quarantine Policy</h2><p><strong>Maximum total attempts:</strong> ${esc(
             council.retryAndQuarantinePolicy?.maxTotalAttempts||5)}</p>${list(
               council.retryAndQuarantinePolicy?.rules)}</section><section><h2>7. Model Routing Recommendations</h2>${table(["Task","Route","Reason"],arr(

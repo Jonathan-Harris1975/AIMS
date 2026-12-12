@@ -63,8 +63,8 @@ function assertFreshSources(sources, refreshed) {
   for (const [label, expectedSessionId] of Object.entries(expectedSessions)) {
     const bundle = sources?.[label];
     const actualSessionId = String(bundle?.latest?.sessionId || "").trim();
-    if (bundle?.status !== "complete") {
-      failures.push(`${label}: expected complete source bundle, got ${bundle?.status || "missing"}`);
+    if (!['complete', 'partial'].includes(bundle?.status)) {
+      failures.push(`${label}: expected a readable fresh source bundle, got ${bundle?.status || "missing"}`);
     }
     if (!expectedSessionId || actualSessionId !== String(expectedSessionId)) {
       failures.push(`${label}: latest session '${actualSessionId || "missing"}' does not match current refresh '${expectedSessionId || "missing"}'`);
@@ -95,7 +95,7 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     collectMonthlyGrowthEvidence().catch(() => normaliseMonthlyGrowthEvidence()),
     collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
   ]);
-  const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality });
+  const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality, newsletterAudit: sources.newsletter?.report || {} });
   const council = await runContentMasterCouncil(sources, null, mediaEvidence);
   const sourceHtml = buildContentMasterHtml({ sessionId, generatedAt, council });
   const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality);
@@ -232,3 +232,5 @@ export function getContentMasterAuditStatus() {
     },
   };
 }
+
+export const __contentMasterPipelineTestHooks = { assertFreshSources };
