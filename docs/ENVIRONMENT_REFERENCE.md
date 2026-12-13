@@ -4,9 +4,9 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **549**
-- Present in curated templates: **411**
-- Not present in curated templates: **138**
+- Runtime variables referenced in production code: **545**
+- Present in curated templates: **410**
+- Not present in curated templates: **135**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
@@ -372,7 +372,6 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `PODCAST_REPAIR_TIMEOUT_MS` | Yes | services/script/utils/orchestrator.js:94 |
 | `PODCAST_RSS_EP` | Yes | services/script/utils/episodeCounter.js:17<br>services/script/utils/episodeCounter.js:60 |
 | `PODCAST_RSS_FEED_URL` | Yes | services/zernio/utils/config.js:226<br>services/zernio/utils/podcastRssFeed.js:50 |
-| `PODCAST_SPOTIFY_URL` | No | services/zernio/utils/config.js:227 |
 | `PODCAST_TARGET_MINS` | No | services/script/utils/durationCalculator.js:78 |
 | `PODCAST_TARGET_MINUTES` | Yes | services/script/utils/durationCalculator.js:79 |
 | `PODCAST_TRANSCRIPT_HARD_MAX_SENTENCE_WORDS` | Yes | services/script/utils/orchestrator.js:117 |
@@ -488,9 +487,9 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ZERNIO_DEFAULT_DRY_RUN` | Yes | services/zernio/utils/config.js:79 |
 | `ZERNIO_DUPLICATE_RECONCILIATION_TOLERANCE_MS` | Yes | services/zernio/utils/socialScheduler.js:998 |
 | `ZERNIO_EBOOK_MAX_TOKENS` | No | services/zernio/utils/socialScheduler.js:53 |
-| `ZERNIO_EBOOK_SATURDAY_TIME` | Yes | services/zernio/utils/config.js:246 |
-| `ZERNIO_EBOOK_THURSDAY_TIME` | Yes | services/zernio/utils/config.js:245 |
-| `ZERNIO_EBOOK_TUESDAY_TIME` | Yes | services/zernio/utils/config.js:244 |
+| `ZERNIO_EBOOK_SATURDAY_TIME` | Yes | services/zernio/utils/config.js:244 |
+| `ZERNIO_EBOOK_THURSDAY_TIME` | Yes | services/zernio/utils/config.js:243 |
+| `ZERNIO_EBOOK_TUESDAY_TIME` | Yes | services/zernio/utils/config.js:242 |
 | `ZERNIO_FRIDAY_BUILD_CONTEXT` | No | services/zernio/utils/socialScheduler.js:85 |
 | `ZERNIO_FRIDAY_BUILD_CONTEXT_TTL_DAYS` | No | services/zernio/utils/socialScheduler.js:108 |
 | `ZERNIO_FRIDAY_IMAGE_URL` | No | services/zernio/utils/config.js:152 |
@@ -516,14 +515,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ZERNIO_MONDAY_TIME` | Yes | services/zernio/utils/config.js:115 |
 | `ZERNIO_NEWSLETTER_FRIDAY_TIME` | No | services/zernio/utils/config.js:218 |
 | `ZERNIO_NEWSLETTER_MONDAY_TIME` | No | services/zernio/utils/config.js:216 |
-| `ZERNIO_NEWSLETTER_SIGNUP_URL` | No | services/zernio/utils/config.js:214 |
 | `ZERNIO_NEWSLETTER_WEDNESDAY_TIME` | No | services/zernio/utils/config.js:217 |
-| `ZERNIO_PODCAST_PROMO_IMAGE_URL` | Yes | services/zernio/utils/config.js:230 |
-| `ZERNIO_PODCAST_PROMO_LINK_MODE` | No | services/zernio/utils/config.js:229 |
+| `ZERNIO_PODCAST_PROMO_IMAGE_URL` | Yes | services/zernio/utils/config.js:228 |
 | `ZERNIO_PODCAST_PROMO_MAX_TOKENS` | Yes | services/zernio/utils/socialScheduler.js:52 |
 | `ZERNIO_PODCAST_PROMO_TIME` | Yes | services/zernio/utils/config.js:225 |
 | `ZERNIO_PODCAST_RSS_FEED_URL` | Yes | services/zernio/utils/config.js:226<br>services/zernio/utils/podcastRssFeed.js:50 |
-| `ZERNIO_PODCAST_SPOTIFY_URL` | Yes | services/zernio/utils/config.js:227 |
 | `ZERNIO_POST_MAX_CHARACTERS` | Yes | services/zernio/utils/config.js:84 |
 | `ZERNIO_PROFILE_NAME_EBOOKS` | Yes | services/zernio/utils/config.js:60 |
 | `ZERNIO_PROFILE_NAME_GENERAL` | Yes | services/zernio/utils/config.js:59 |

@@ -98,11 +98,11 @@ function shortExcerpt(value, max = 340) {
   return kept.trim();
 }
 
-export function buildNewsletterPromoPost({ context, weekday, signupUrl = NEWSLETTER_PROMO_CONFIG.signupUrl } = {}) {
+export function buildNewsletterPromoPost({ context, weekday } = {}) {
   if (!DAYS.includes(weekday)) throw invalid("Unsupported AI Edge promotional day.");
   const { lead, sourceDate, heroImageUrl } = context || {};
   if (!lead?.title || !sourceDate || !heroImageUrl) throw invalid("No verified AI Edge lead context.");
-  const link = new URL(validatedHttps(signupUrl, "subscription destination"));
+  const link = new URL(validatedHttps(NEWSLETTER_PROMO_CONFIG.websiteUrl, "newsletter webpage"));
   link.searchParams.set("utm_source", "zernio");
   link.searchParams.set("utm_medium", "social");
   link.searchParams.set("utm_campaign", "ai-edge");
