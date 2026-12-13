@@ -321,9 +321,11 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
       sections: [
         ["editorial", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict", "laneFindings", "crossChannelFindings"],
           "Use one short executive verdict and at most three findings per lane. Give every score a score from 0–10 or null with a clear evidence limitation; never use an empty basis."],
-        ["specialists", ["councilRecord"], `${councilSeatPrompt("content", evidenceKeys)} Each required seat must provide an evidence-grounded review note; identify missing specialist evidence explicitly.`],
+        ["specialists", ["councilRecord"], `${councilSeatPrompt("content", evidenceKeys)} ` +
+          "Each required seat must provide an evidence-grounded review note; identify missing specialist evidence explicitly."],
         ["remediation", ["topActions", "retryAndQuarantinePolicy", "modelRoutingRecommendations", "masterIssueLedger", "ramsUpdateContract", "definitionOfDone"],
-          "Provide non-empty substantive definitionOfDone criteria. Every proposed action and ledger finding must cite supplied sourceFindingIds. Do not add placeholders; use empty action arrays only when no action is justified by evidence."],
+          "Provide non-empty substantive definitionOfDone criteria. Every proposed action and ledger finding must cite supplied sourceFindingIds. " +
+          "Do not add placeholders; use empty action arrays only when no action is justified by evidence."],
       ], parse: firstJson,
       options: {
         section: "content-master-editorial-board",
