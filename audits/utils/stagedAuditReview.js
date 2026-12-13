@@ -78,35 +78,75 @@ export function retryTruncatedAuditSection(request) {
 // Keep council output sections independently within the economy model budget.
 // Only declared keys can enter the combined report; source evidence is reviewed
 // once and reused, while all paid calls remain sequential with no hidden retry.
-export async function synthesiseAuditSections(request, { sections, system, user, options = {}, parse = JSON.parse, previous = {}, validateSection = () => {} }) {
+export async function synthesiseAuditSections(request, { sections, system, user, options = {}, parse = JSON.parse, previous = {},
+  validateSection = () => {}, correctInvalidSections = false, revalidatePreviousSections = false }) {
   const combined = { ...previous };
   for (const [name, keys, instructions = ''] of sections) {
-    if (keys.every(key => Object.hasOwn(combined, key))) continue;
+    if (keys.every(key => Object.hasOwn(combined, key))) {
+      if (!revalidatePreviousSections) continue;
+      try {
+        validateSection(name, combined);
+        continue;
+      } catch {
+        // A checkpoint is reusable only after its current validator accepts it.
+        for (const key of keys) delete combined[key];
+      }
+    }
     try {
-    const sectionSystem = typeof system === 'function' ? system(keys) : system;
-    // Reuse already validated decisions without repeating the full prior sections.
-    const prior = JSON.stringify({ scorecard: combined.scorecard, synthesisState: combined.synthesisState,
-      verdict: combined.councilVerdict?.overallDiagnosis,
-      findings: (Array.isArray(combined.masterIssueLedger) ? combined.masterIssueLedger : []).slice(0, 8).map(row => ({
-        findingId: row.findingId, title: row.title, classification: row.classification,
-         sourceFindingIds: row.sourceFindingIds })) });
-    const raw = await request('auditFinalReport', {
-      ...options, section: `${options.section || 'monthly-final'}-${name}`, maxRetries: 0,
-      reasoning: { effort: 'none', exclude: true }, response_format: {type:'json_object'},
-      messages: [
-        {role:'system',content:sectionSystem + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
-          '. Other report sections are produced separately. Keep narrative fields below 40 words and prioritisation tables to 8 aggregated rows. ' +
-          'Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
-        {role:'user',content:user + (prior.length > 2 && prior.length <= 5000 ? '\nPrior validated section context (reconcile with original source facts; ' +
-          'do not contradict without an explicit evidence reason): ' + prior : '')},
-      ],
-    });
-    const value = parse(raw);
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid monthly final section: ${name}`);
-    const missing = keys.filter(key => !(key in value));
-    if (missing.length) throw new Error(`Monthly final section ${name} missing ${missing.join(', ')}`);
-    validateSection(name, value);
-    for (const key of keys) combined[key] = value[key];
+      const sectionSystem = typeof system === 'function' ? system(keys) : system;
+      // Reuse already validated decisions without repeating the full prior sections.
+      const prior = JSON.stringify({ scorecard: combined.scorecard, synthesisState: combined.synthesisState,
+        verdict: combined.councilVerdict?.overallDiagnosis,
+        findings: (Array.isArray(combined.masterIssueLedger) ? combined.masterIssueLedger : []).slice(0, 8).map(row => ({
+          findingId: row.findingId, title: row.title, classification: row.classification,
+          sourceFindingIds: row.sourceFindingIds })) });
+      let accepted = false;
+      let correctionFailure;
+      for (let correction = 0; correction <= (correctInvalidSections ? 1 : 0); correction += 1) {
+        let failure;
+        const raw = await request('auditFinalReport', {
+          ...options, section: `${options.section || 'monthly-final'}-${name}${correction ? '-correction' : ''}`, maxRetries: 0,
+          reasoning: { effort: 'none', exclude: true }, response_format: {type:'json_object'},
+          messages: [
+            {role:'system',content:sectionSystem + '\nSECTION OUTPUT CONTRACT: Produce ONLY these keys for this call: ' + keys.join(', ') +
+              '. Other report sections are produced separately. Keep narrative fields below 40 words and prioritisation tables to 8 aggregated rows. ' +
+              'Group repeated defects by root cause with every relevant source finding ID. Return compact JSON.\n' + instructions},
+            {role:'user',content:user + (prior.length > 2 && prior.length <= 5000 ? '\nPrior validated section context (reconcile with original source facts; ' +
+              'do not contradict without an explicit evidence reason): ' + prior : '') +
+              (correction ? `\nCorrect only this section. The previous response failed validation: ${correctionFailure.message}. Keep the original evidence constraints.` : '')},
+          ],
+        });
+        let value;
+        try {
+          value = parse(raw);
+        } catch (error) {
+          if (!correctInvalidSections) throw error;
+          failure = Object.assign(new Error(`Monthly final section ${name} returned invalid JSON`), { sectionContractFailure: true });
+        }
+        if (!failure) {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            failure = Object.assign(new Error(`Monthly final section ${name} must be a JSON object`), { sectionContractFailure: true });
+          } else {
+            const missing = keys.filter(key => !(key in value));
+            if (missing.length) failure = Object.assign(new Error(`Monthly final section ${name} missing ${missing.join(', ')}`), { sectionContractFailure: true });
+            else {
+              try { validateSection(name, value); }
+              catch (error) { failure = Object.assign(new Error(error?.message || `Monthly final section ${name} failed validation`), { sectionContractFailure: true }); }
+            }
+          }
+        }
+        if (!failure) {
+          for (const key of keys) combined[key] = value[key];
+          accepted = true;
+          break;
+        }
+        if (correctInvalidSections && correction === 0 && failure.sectionContractFailure) {
+          correctionFailure = failure;
+          continue;
+        }
+        throw failure;
+      }
+      if (!accepted) throw failure || new Error(`Monthly final section ${name} was not accepted`);
     } catch (error) {
       error.auditPartial = { ...combined };
       error.partialResult = { ...combined };

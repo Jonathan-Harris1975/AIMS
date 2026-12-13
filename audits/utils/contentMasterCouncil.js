@@ -245,6 +245,60 @@ export function validateContentMasterSynthesis(value, evidenceKeys = []) {
   }
 }
 
+function validateContentMasterSection(name, value, evidenceKeys, sourceFindingIds) {
+  const substantive = (candidate, field) => {
+    const content = text(candidate);
+    if (!content || /^(?:tbd|todo|n\/a|none|complete the audit|pass tests?)\.?$/i.test(content)) {
+      throw new Error(`${field} must contain a substantive, evidence-based value`);
+    }
+  };
+  if (name === "editorial") {
+    if (value.synthesisState !== "Complete") throw new Error("synthesisState must be Complete");
+    substantive(value.executiveSummary, "executiveSummary");
+    substantive(value.councilVerdict?.overallDiagnosis, "councilVerdict.overallDiagnosis");
+    const scoreKeys = ["overallContentQuality", "zernioSocial", "blotatoShorts", "ebookConversion", "hashtagStrategy", "weeklyBlog",
+      "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "newsletterImageBrandFit", "crossChannelCoherence", "councilConfidence"];
+    for (const key of scoreKeys) {
+      const row = value.scorecard?.[key];
+      if (!row || !text(row.basis) || !(row.score === null || (typeof row.score === "number" && row.score >= 0 && row.score <= 10))) {
+        throw new Error(`scorecard.${key} needs a bounded score or explicit unscored basis`);
+      }
+    }
+    const lanes = ["zernioSocial", "blotatoShorts", "ebookPosts", "hashtagStrategy", "weeklyBlog", "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter"];
+    for (const lane of lanes) if (!Array.isArray(value.laneFindings?.[lane])) throw new Error(`laneFindings.${lane} must be an array`);
+    if (!Array.isArray(value.crossChannelFindings)) throw new Error("crossChannelFindings must be an array");
+  } else if (name === "specialists") {
+    if (!hasCanonicalCouncilSeats("content", value.councilRecord?.seats, evidenceKeys)) {
+      throw new Error("councilRecord.seats must include substantive canonical specialist reviews");
+    }
+  } else if (name === "remediation") {
+    if (!Array.isArray(value.topActions)) throw new Error("topActions must be an array");
+    if (!Array.isArray(value.masterIssueLedger)) throw new Error("masterIssueLedger must be an array");
+    if (!Array.isArray(value.definitionOfDone) || value.definitionOfDone.length === 0) {
+      throw new Error("definitionOfDone must contain at least one substantive acceptance criterion");
+    }
+    value.definitionOfDone.forEach((item, index) => substantive(item, `definitionOfDone[${index}]`));
+    for (const [index, row] of value.masterIssueLedger.entries()) {
+      for (const field of ["findingId", "title", "owner", "exactRemediation", "acceptanceCriterion", "verificationMethod"]) {
+        substantive(row?.[field], `masterIssueLedger[${index}].${field}`);
+      }
+      if (!Array.isArray(row.sourceFindingIds) || !row.sourceFindingIds.length ||
+          row.sourceFindingIds.some(id => !sourceFindingIds.has(id))) {
+        throw new Error(`masterIssueLedger[${index}].sourceFindingIds must reference supplied source findings`);
+      }
+    }
+    for (const [index, action] of value.topActions.entries()) {
+      for (const field of ["actionId", "exactChange", "owner", "acceptanceCriterion", "verificationMethod"]) {
+        substantive(action?.[field], `topActions[${index}].${field}`);
+      }
+      if (!Array.isArray(action.sourceFindingIds) || !action.sourceFindingIds.length ||
+          action.sourceFindingIds.some(id => !sourceFindingIds.has(id))) {
+        throw new Error(`topActions[${index}].sourceFindingIds must reference supplied source findings`);
+      }
+    }
+  }
+}
+
 export async function runContentMasterCouncil(sources, request = null, mediaEvidence = null) {
   try {
     const resilientRequest = request || (await import("../../services/shared/utils/ai-service.js")).resilientRequest;
@@ -266,9 +320,10 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
     const parsed = await synthesiseAuditSections(retryTruncatedAuditSection(resilientRequest), {
       sections: [
         ["editorial", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict", "laneFindings", "crossChannelFindings"],
-          "Use one short executive verdict and at most three findings per lane."],
-        ["specialists", ["councilRecord"], councilSeatPrompt("content", evidenceKeys)],
-        ["remediation", ["topActions", "retryAndQuarantinePolicy", "modelRoutingRecommendations", "masterIssueLedger", "ramsUpdateContract", "definitionOfDone"]],
+          "Use one short executive verdict and at most three findings per lane. Give every score a score from 0–10 or null with a clear evidence limitation; never use an empty basis."],
+        ["specialists", ["councilRecord"], `${councilSeatPrompt("content", evidenceKeys)} Each required seat must provide an evidence-grounded review note; identify missing specialist evidence explicitly.`],
+        ["remediation", ["topActions", "retryAndQuarantinePolicy", "modelRoutingRecommendations", "masterIssueLedger", "ramsUpdateContract", "definitionOfDone"],
+          "Provide non-empty substantive definitionOfDone criteria. Every proposed action and ledger finding must cite supplied sourceFindingIds. Do not add placeholders; use empty action arrays only when no action is justified by evidence."],
       ], parse: firstJson,
       options: {
         section: "content-master-editorial-board",
@@ -288,6 +343,10 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
         return rules + "\nSchema for the requested fields:\n{\n" + selected.join("\n").replace(/,\s*$/, "") + "\n}\n" + notes.join("\n");
       },
       user: `Produce the final report from these source-by-source reviews.\n${JSON.stringify({reviews, sourceFindingLedger, mediaEvidence})}`,
+      validateSection: (name, value) => validateContentMasterSection(name, value, evidenceKeys,
+        new Set(sourceFindingLedger.map(row => row.finding?.findingId || row.finding?.issueId).filter(Boolean))),
+      correctInvalidSections: true,
+      revalidatePreviousSections: true,
     });
     validateContentMasterSynthesis(parsed, evidenceKeys);
     const council = normalise(parsed, sources, evidenceKeys);
