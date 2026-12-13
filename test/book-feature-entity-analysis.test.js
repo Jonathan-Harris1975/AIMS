@@ -73,3 +73,16 @@ test("untrusted manuscript instructions are explicitly framed as evidence in the
       mentionType: "unclear", confidence: 70, rationale: "The text is not reliable entity evidence." }] }) };
   } });
 });
+
+test("entity analysis distinguishes evidence, provider and output failures", async () => {
+  await assert.rejects(analyseCandidateContext([{ name: "Acme Group", occurrences: [] }], {
+    request: async () => assert.fail("Invalid evidence must not reach the provider."),
+  }), { code: "BOOK_FEATURE_ENTITY_EVIDENCE_INVALID" });
+
+  const failure = new Error("Provider unavailable");
+  await assert.rejects(analyseCandidateContext(candidates, { request: async () => { throw failure; } }),
+    (error) => error.code === "BOOK_FEATURE_ENTITY_PROVIDER_FAILED" && error.cause === failure);
+
+  await assert.rejects(analyseCandidateContext(candidates, { request: async () => ({ content: "{invalid" }) }),
+    { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID" });
+});
