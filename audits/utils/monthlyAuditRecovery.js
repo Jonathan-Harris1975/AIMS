@@ -1,3 +1,5 @@
+import { verifiedRamsReplacement } from "./ramsRemediationCompletion.js";
+
 const policy = Object.freeze({
   website: { occurrence: 1, jobPrefix: "website", sessionPrefix: "AUD-WEBSITE-monthly", statusPath: "website" },
   aims: { occurrence: 2, jobPrefix: "aims", sessionPrefix: "content-master-monthly", statusPath: "content-master" },
@@ -52,7 +54,7 @@ export function isVerifiedMonthlyCompletion(kind, job) {
       (!completion.batches.length && completion.completionBasis !== "no actionable findings") ||
       completion.batches.some(batch => batch?.status !== "verified" || !/^[a-f0-9]{40}$/.test(batch.mergeSha || "") ||
         !/^[a-f0-9]{40}$/.test(batch.verification?.deployedSha || "") ||
-        !batch.verification?.regressionTestPath || !batch.verification?.productionCheck)) return false;
+        !batch.verification?.regressionTestPath || !batch.verification?.productionCheck || !verifiedRamsReplacement(batch, completion))) return false;
   if (String(evidence.synthesisState).toLowerCase() !== "complete") return false;
   return website
     ? Boolean(evidence.sourceStageHealth?.ok === true && evidence.finalReportPdfUrl && evidence.finalReportHtmlUrl && evidence.finalReportJsonUrl)
@@ -117,6 +119,9 @@ export async function coordinateMonthlyAudit(trigger, { store, findLegacy, getJo
         return receipt(kind, sessionId, job || { status: "failed" }, { recoveryHeld: operation });
       }
       if (operation) {
+        if (operation === "resume-content-finalisation" && state.actions.some(action => action.operation === operation)) {
+          return receipt(kind, sessionId, job || { status: "failed" }, { recoveryHeld: "hold-content-finalisation-allowance-exhausted" });
+        }
         if (!await write({ ...state, actions: [...state.actions, { sessionId, slot, operation }] })) continue;
         return receipt(kind, sessionId, await recoverPublished.run(operation, sessionId, month, job), { recovery: operation });
       }

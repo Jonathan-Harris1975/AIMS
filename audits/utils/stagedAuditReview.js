@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 // Sequential, bounded evidence reviews keep free-provider pressure low. The
 // existing requester still owns credentials, Headroom, usage and failover.
 export function evidenceChunks(sources, limit = 24000) {
@@ -17,9 +19,17 @@ export function evidenceChunks(sources, limit = 24000) {
   return chunks;
 }
 
-export async function reviewAuditEvidence(sources, request) {
+export async function reviewAuditEvidence(sources, request, { previous = [], onReview = async () => {} } = {}) {
   const reviews = [];
   for (const chunk of evidenceChunks(sources)) {
+    const evidenceDigest = crypto.createHash('sha256').update(JSON.stringify(chunk)).digest('hex');
+    const retained = previous.find(row => row.source === chunk.source && row.offset === chunk.offset && row.evidenceDigest === evidenceDigest);
+    if (retained && ((retained.status === 'reviewed' && typeof retained.review?.summary === 'string' && retained.review.summary.trim() &&
+        Array.isArray(retained.review.findings) && Array.isArray(retained.review.limitations)) ||
+        (retained.status === 'free_review_unavailable' && retained.evidence === chunk.evidence))) {
+      reviews.push(retained);
+      continue;
+    }
     try {
       const result = await request("auditEvidenceReview", {
         section: `monthly-evidence-${chunk.source}-${chunk.offset}`,
@@ -47,13 +57,14 @@ export async function reviewAuditEvidence(sources, request) {
         ],
       });
       reviews.push({ source: chunk.source, context: chunk.context, offset: chunk.offset, status: "reviewed",
-        model: result.model, usage: result.usage, review: JSON.parse(result.content) });
+        model: result.model, usage: result.usage, evidenceDigest, review: JSON.parse(result.content) });
     } catch (error) {
       // An unavailable free tier must not silently discard its evidence. The
       // economy final pass receives the original fragment, explicitly labelled.
       reviews.push({ source: chunk.source, context: chunk.context, offset: chunk.offset,
-        status: "free_review_unavailable", error: error.message, evidence: chunk.evidence });
+        status: "free_review_unavailable", error: error.message, evidenceDigest, evidence: chunk.evidence });
     }
+    await onReview([...reviews]);
   }
   return reviews;
 }
@@ -79,8 +90,9 @@ export function retryTruncatedAuditSection(request) {
 // Only declared keys can enter the combined report; source evidence is reviewed
 // once and reused, while all paid calls remain sequential with no hidden retry.
 export async function synthesiseAuditSections(request, { sections, system, user, options = {}, parse = JSON.parse, previous = {},
-  validateSection = () => {}, correctInvalidSections = false, revalidatePreviousSections = false }) {
-  const combined = { ...previous };
+  validateSection = () => {}, correctInvalidSections = false, revalidatePreviousSections = false, onSectionAccepted = async () => {} }) {
+  const allowed = new Set(sections.flatMap(([, keys]) => keys));
+  const combined = Object.fromEntries(Object.entries(previous).filter(([key]) => allowed.has(key)));
   for (const [name, keys, instructions = ''] of sections) {
     if (keys.every(key => Object.hasOwn(combined, key))) {
       if (!revalidatePreviousSections) continue;
@@ -104,7 +116,8 @@ export async function synthesiseAuditSections(request, { sections, system, user,
       let correctionFailure;
       for (let correction = 0; correction <= (correctInvalidSections ? 1 : 0); correction += 1) {
         let failure;
-        const raw = await request('auditFinalReport', {
+        let raw;
+        try { raw = await request('auditFinalReport', {
           ...options, section: `${options.section || 'monthly-final'}-${name}${correction ? '-correction' : ''}`, maxRetries: 0,
           reasoning: { effort: 'none', exclude: true }, response_format: {type:'json_object'},
           messages: [
@@ -115,11 +128,14 @@ export async function synthesiseAuditSections(request, { sections, system, user,
               'do not contradict without an explicit evidence reason): ' + prior : '') +
               (correction ? `\nCorrect only this section. The previous response failed validation: ${correctionFailure.message}. Keep the original evidence constraints.` : '')},
           ],
-        });
+        }); } catch (error) {
+          if (!correctInvalidSections || error?.code !== 'AI_TRUNCATED_COMPLETION') throw error;
+          failure = Object.assign(new Error(`Monthly final section ${name} was truncated; keep required evidence and shorten narrative fields`), { sectionContractFailure: true });
+        }
         let value;
-        try {
+        try { if (!failure) {
           value = parse(raw);
-        } catch (error) {
+        } } catch (error) {
           if (!correctInvalidSections) throw error;
           failure = Object.assign(new Error(`Monthly final section ${name} returned invalid JSON`), { sectionContractFailure: true });
         }
@@ -137,6 +153,7 @@ export async function synthesiseAuditSections(request, { sections, system, user,
         }
         if (!failure) {
           for (const key of keys) combined[key] = value[key];
+          await onSectionAccepted({ ...combined });
           accepted = true;
           break;
         }
@@ -146,7 +163,7 @@ export async function synthesiseAuditSections(request, { sections, system, user,
         }
         throw failure;
       }
-      if (!accepted) throw failure || new Error(`Monthly final section ${name} was not accepted`);
+      if (!accepted) throw new Error(`Monthly final section ${name} was not accepted`);
     } catch (error) {
       error.auditPartial = { ...combined };
       error.partialResult = { ...combined };

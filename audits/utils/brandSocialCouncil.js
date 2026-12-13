@@ -1,5 +1,6 @@
 import { AUDIT_COUNCILS } from "./auditCouncilGovernance.js";
 import { loadPublishingEvidence } from "./brandSocialPublishingEvidence.js";
+import { refreshPublishingOutcomes } from "../../services/social/publishingOutcomes.js";
 import crypto from "node:crypto";
 import { buildAuditPrefix } from "./auditPaths.js";
 import {
@@ -83,7 +84,10 @@ function councilMembers(findings, publishing, growth) {
     if (member.seat === 11) {
       const confirmed = publishing.slots.filter(slot => slot.status === "scheduled").length;
       const failed = publishing.slots.filter(slot => slot.status === "failed").length;
-      reviewNote = `Exact receipts support ${confirmed} scheduled and ${failed} failed slots out of ${publishing.slots.length} inspected. Publication is checked separately.`;
+      const slo = publishing.publishingSlo;
+      reviewNote = `Exact receipts support ${confirmed} scheduled and ${failed} failed slots out of ${publishing.slots.length} inspected. ` +
+        (slo ? `Actual publication: ${slo.onTime} on time / ${slo.due} due; ${slo.missingOrUnverified} missing or unverified; ${slo.late} late; ${slo.duplicate} duplicate.` :
+          "Publication timing evidence is unavailable.");
     }
     if (member.seat === 12) reviewNote = growth.length
       ? `Comparable samples were available for ${growth.length} account and platform groups. No controlled experiment was supplied.`
@@ -634,7 +638,9 @@ strong{font-size:24px;display:block}.pill{display:inline-block;border-radius:999
 <section><h2>Council members</h2><table><thead><tr><th>Role</th><th>Evidence status</th><th>Review</th></tr></thead><tbody>${report.councilMembers.map((member) => `<tr><td>${escapeHtml(
   member.role)}</td><td>${escapeHtml(member.evidenceStatus)}</td><td>${escapeHtml(member.reviewNote)}</td></tr>`).join("\n")}</tbody></table></section>
 <section><h2>Publishing reliability</h2><p>${escapeHtml(report.publishingReliability?.status || "unverified")}</p><ul>${arr(
-  report.publishingReliability?.limitations).map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul></section>
+  report.publishingReliability?.limitations).map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul>
+<p>Original slots and actual destination publication observations:</p><pre>${escapeHtml(JSON.stringify(report.publishingReliability?.publishingSlo || {
+  status: "unavailable" }, null, 2))}</pre></section>
 <section><h2>RAMS policy</h2><p>${escapeHtml(report.ramsPolicy.reason)}</p></section>
 <section><h2>RAMS-readable findings</h2>${renderFindings(report.findings)}</section>
 <section><h2>Source coverage</h2><pre>${escapeHtml(JSON.stringify(report.coverage, null, 2))}</pre></section>
@@ -663,7 +669,16 @@ export async function runBrandSocialCouncilReport(options = {}) {
     loadSourceBundle("podcast-episode", SOURCE_LATEST_KEYS.podcastEpisode),
     loadSourceBundle("podcast-transcript", SOURCE_LATEST_KEYS.podcastTranscript),
   ]);
-  const publishing = await loadPublishingEvidence(socialBundle.report);
+  let publishing = await loadPublishingEvidence(socialBundle.report);
+  if (socialBundle.report?.period?.fromDate && socialBundle.report?.period?.toDate) {
+    try {
+      const current = publishing;
+      const refreshed = await refreshPublishingOutcomes(socialBundle.report.period, { load: async () => current });
+      if (refreshed.report) publishing = refreshed.report;
+    } catch {
+      publishing.limitations.push("Bounded provider readback could not be persisted; retained exact evidence alone was assessed.");
+    }
+  }
   const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle, publishing });
   const html = renderBrandSocialCouncilHtml(report);
   const appendix = repositoryIssueAppendix(report);

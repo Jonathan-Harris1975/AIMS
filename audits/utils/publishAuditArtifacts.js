@@ -191,7 +191,7 @@ export async function readAuditJson({ key }) {
   return JSON.parse(text);
 }
 
-async function putObject({ key, body, contentType }) {
+async function putObject({ key, body, contentType, ifMatch, ifNoneMatch }) {
   const cleanKey = normaliseAuditKey(key);
   if (!cleanKey) throw new Error("Audit publish requires a valid key");
   const { bucket } = assertAuditR2Config();
@@ -202,22 +202,25 @@ async function putObject({ key, body, contentType }) {
     Body: body,
     ContentType: contentType,
     CacheControl: "no-store, max-age=0",
+    ...(ifMatch ? { IfMatch: ifMatch } : {}),
+    ...(ifNoneMatch ? { IfNoneMatch: ifNoneMatch } : {}),
   }));
   const uri = buildPrivateReference(cleanKey);
   return { key: cleanKey, url: uri, uri, bucketAlias: AUDIT_BUCKET_ALIAS };
 }
 
-async function putJson(key, payload) {
+async function putJson(key, payload, conditions = {}) {
   return putObject({
     key,
     body: JSON.stringify(payload, null, 2),
     contentType: "application/json; charset=utf-8",
+    ...conditions,
   });
 }
 
-export async function publishAuditJson({ key, payload }) {
+export async function publishAuditJson({ key, payload, ifMatch, ifNoneMatch }) {
   if (!key) throw new Error("publishAuditJson requires key");
-  return putJson(key, payload);
+  return putJson(key, payload, { ifMatch, ifNoneMatch });
 }
 
 export async function publishAuditText({ key, text, contentType = "text/plain; charset=utf-8" }) {
@@ -245,7 +248,7 @@ export async function publishAuditRequest({ auditType, sessionId, payload, repor
   return { key, url: published.url, uri: published.uri };
 }
 
-export async function publishAuditLatest({ auditType, sessionId, payload }) {
+export async function publishAuditLatest({ auditType, sessionId, payload, ifMatch, ifNoneMatch }) {
   const key = `audits/${auditType}/latest.json`;
   const document = {
     auditType,
@@ -253,7 +256,7 @@ export async function publishAuditLatest({ auditType, sessionId, payload }) {
     updatedAt: new Date().toISOString(),
     ...payload,
   };
-  const published = await putJson(key, document);
+  const published = await putJson(key, document, { ifMatch, ifNoneMatch });
   return { key, url: published.url, uri: published.uri };
 }
 
@@ -364,7 +367,7 @@ export async function headAuditArtifact(key) {
   if (!safeKey) throw new Error("Invalid audit artefact object key");
   try {
     const result = await getClient().send(new HeadObjectCommand({ Bucket: bucket, Key: safeKey }));
-    return { bytes: Number(result.ContentLength) || 0, url: buildPrivateReference(safeKey) };
+    return { bytes: Number(result.ContentLength) || 0, url: buildPrivateReference(safeKey), etag: result.ETag || null };
   } catch (error) {
     if (error?.$metadata?.httpStatusCode === 404 || ["NoSuchKey", "NotFound"].includes(error?.name || error?.code)) return null;
     throw error;

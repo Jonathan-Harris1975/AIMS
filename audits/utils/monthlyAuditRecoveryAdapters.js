@@ -1,12 +1,13 @@
 import { getRamsWebsiteDispatchConfig } from "./ramsWebsiteDispatch.js";
 import {
-  getObjectAsTextWithMetadata, uploadPrivateText,
+  getObjectAsTextWithMetadata, getObjectAsBuffer, uploadPrivateText,
 } from "../../services/shared/utils/r2-client.js";
 import {
   flushJobStoreWrites, getPublicJobFresh, getPublicJobsByType, refreshJobStoreFromState, updateJob,
 } from "../../services/shared/utils/jobStore.js";
 import { asyncAuditJobType, getAsyncAuditRouteJobFresh, startAsyncAuditRouteJob } from "./asyncAuditRouteJobs.js";
-import { runContentMasterAudit } from "./contentMasterPipeline.js";
+import { runContentMasterAudit, retryContentAuditFinalisation } from "./contentMasterPipeline.js";
+import { CONTENT_FINALISATION_POLICY, contentEvidenceDigest, contentFinalisationKeys, contentFinalisationStore, loadContentSourceSnapshot } from "./contentMasterCheckpoint.js";
 import { isVerifiedMonthlyCompletion, londonAuditDate } from "./monthlyAuditRecovery.js";
 import { headAuditArtifact, listMonthlyAuditReportKeys, readAuditJson } from "./publishAuditArtifacts.js";
 import { dispatchContentAuditToRams, getRamsContentDispatchConfig } from "./ramsContentDispatch.js";
@@ -46,11 +47,12 @@ export const monthlyAuditLedger = {
 
 export async function readCompleteMonthlyReport(kind, sessionId, month, {
   read = readAuditJson, head = headAuditArtifact,
+  readArtifact = key => getObjectAsBuffer("audits", key, { maxBytes: 32 * 1024 * 1024 }),
 } = {}) {
   const family = kind === "website" ? "website" : CONTENT;
   const base = kind === "website" ? "website-audit" : "content-audit";
   const prefix = `audits/${family}/${month}/${sessionId}`;
-  const keys = Object.fromEntries(["pdf", "html", "json"].map(ext => [ext, `${prefix}/${base}.${ext}`]));
+  let keys = Object.fromEntries(["pdf", "html", "json"].map(ext => [ext, `${prefix}/${base}.${ext}`]));
   let report;
   try { report = await read({ key: keys.json }); } catch (error) {
     if (missing(error)) return null;
@@ -64,6 +66,12 @@ export async function readCompleteMonthlyReport(kind, sessionId, month, {
       report.council?.synthesisMode === "ai-council" && report.operational?.ramsDispatchPermitted === true
     : report.sourceRefresh?.freshnessLocked === true;
   if (!sourceComplete || String(report.council?.synthesisState).toLowerCase() !== "complete") return null;
+  if (kind !== "website" && report.sourceCheckpoint) {
+    if (report.council.councilVerification?.status !== "verified" ||
+        report.sourceCheckpoint.key !== `${prefix}/source-snapshot.json`) throw new Error("Saved Content checkpoint verification mismatch");
+    const expectedPrefix = report.finalisation?.recovered === true ? `${prefix}/finalisation-1` : prefix;
+    keys = { pdf: `${expectedPrefix}/${base}.pdf`, html: `${expectedPrefix}/${base}.html`, json: keys.json };
+  }
   if (Object.entries(keys).some(([type, key]) => report.reportSet?.[type]?.key !== key)) {
     throw new Error("Saved monthly audit report set key mismatch");
   }
@@ -71,7 +79,33 @@ export async function readCompleteMonthlyReport(kind, sessionId, month, {
   if ([pdf, html, json].some(item => !item || !(item.bytes > 0) || !item.url)) {
     throw new Error("Saved monthly audit report set is empty");
   }
+  if (kind !== "website" && report.sourceCheckpoint) {
+    const [pdfBody, htmlBody] = await Promise.all([readArtifact(keys.pdf), readArtifact(keys.html)]);
+    if (contentEvidenceDigest([...pdfBody]) !== report.reportSet.pdf.digest ||
+        contentEvidenceDigest(htmlBody.toString("utf8")) !== report.reportSet.html.digest) throw new Error("Saved Content report set digest mismatch");
+  }
   return { report, prefix, keys, pdf, html, json };
+}
+
+export async function inspectContentFinalisation(sessionId, month, { store = contentFinalisationStore,
+  read = readAuditJson, load = loadContentSourceSnapshot } = {}) {
+  const keys = contentFinalisationKeys(sessionId, month);
+  const snapshot = await store.read(keys.snapshot);
+  if (!snapshot) {
+    let report;
+    try { report = await read({ key: `${keys.prefix}/content-audit.json` }); }
+    catch (error) { if (missing(error)) return null; throw error; }
+    return report?.sourceRefresh?.freshnessLocked ? "hold-content-exact-input-snapshot-unavailable" : null;
+  }
+  try { await load(sessionId, month, { store, read }); }
+  catch { return "hold-content-source-integrity-freshness-or-policy"; }
+  const state = (await store.read(keys.state))?.value;
+  if (!state) return "resume-content-finalisation";
+  if (state.snapshotDigest !== snapshot.value.digest || !Array.isArray(state.attempts)) return "hold-content-checkpoint-incompatible";
+  if ((state.attempts || []).filter(attempt => attempt.kind === "recovery").length >= CONTENT_FINALISATION_POLICY.maxRecoveryAttempts) {
+    return "hold-content-finalisation-allowance-exhausted";
+  }
+  return "resume-content-finalisation";
 }
 
 function inMonth(job, month) {
@@ -142,6 +176,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
           return dispatch?.runId || config.enabled ? "resume-remediation" : "hold-remediation-disabled";
         }
         if (disabled) return "hold-retained-report-unverified";
+        if (!website) return inspectContentFinalisation(sessionId, month);
         const sourceComplete = job?.sourceStageHealth?.ok || (job?.finalising &&
           WEBSITE_PIPELINE_STAGES.every(stage => job.stages?.[stage.key]?.status === "completed"));
         if (website && sourceComplete && !dispatch?.runId && Number(job.finalisationAttempt || 0) < 2) {
@@ -151,6 +186,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
       },
       async run(operation, sessionId, month, job) {
         if (operation === "resume-finalisation") return (await retryWebsiteAuditFinalisation(sessionId)).job;
+        if (operation === "resume-content-finalisation") return (await retryContentAuditFinalisation(sessionId, month)).job;
         const saved = await readCompleteMonthlyReport(kind, sessionId, month);
         if (!saved) throw new Error("No complete retained report is available for monthly recovery");
         if (website) {

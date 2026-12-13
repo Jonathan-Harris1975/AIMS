@@ -8,7 +8,7 @@
 // former services/oneup/utils/oneupClient.js OneUp API wrapper.
 
 import crypto from "node:crypto";
-import { fetchWithTimeout } from "../../shared/http-client.js";
+import { fetchWithTimeout, fetchTextWithTimeout } from "../../shared/http-client.js";
 
 export const ZERNIO_KEY_ENV_NAMES = Object.freeze(["ZERNIO_META_API_KEY", "ZERNIO_API_KEY"]);
 const ZERNIO_REQUEST_ID_NAMESPACE = Buffer.from("6ba7b8109dad11d180b400c04fd430c8", "hex");
@@ -109,11 +109,13 @@ function retryDelayMs(attempt, config) {
   return Math.min(config.maxDelayMs, exponential + jitter);
 }
 
-async function withZernioRetry(operation, fn) {
+async function withZernioRetry(operation, fn, { maxAttempts, signal } = {}) {
   const config = getZernioRetryConfig();
+  if (maxAttempts === 1) config.attempts = 1;
   let lastError;
 
   for (let attempt = 1; attempt <= config.attempts; attempt += 1) {
+    signal?.throwIfAborted();
     try {
       const result = await fn(attempt);
       if (result && typeof result === "object" && attempt > 1) {
@@ -184,7 +186,7 @@ function compactAccount(account) {
   };
 }
 
-async function zernioGet(endpoint, params = {}, apiKey) {
+async function zernioGet(endpoint, params = {}, apiKey, options = {}) {
   return withZernioRetry(`GET ${endpoint}`, async () => {
     const key = requireApiKey(apiKey);
     const url = new URL(`${getZernioApiBase()}/${endpoint}`);
@@ -193,14 +195,18 @@ async function zernioGet(endpoint, params = {}, apiKey) {
       url.searchParams.set(param, String(value));
     });
 
-    const response = await fetchWithTimeout(url, {
+    const { response, text } = await fetchTextWithTimeout(url, {
       method: "GET",
+      signal: options.signal,
+      ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
       headers: {
         Authorization: `Bearer ${key}`,
         Accept: "application/json",
       },
     });
-    const payload = await parseJsonSafe(response);
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    const payload = { text, json };
 
     if (!response.ok) {
       const err = new Error(payload.json?.error || payload.json?.message || payload.text || `Zernio GET ${endpoint} failed with ${response.status}`);
@@ -210,7 +216,7 @@ async function zernioGet(endpoint, params = {}, apiKey) {
     }
 
     return payload.json;
-  });
+  }, options);
 }
 
 function stableRequestId(endpoint, body = {}, idempotencySeed = "") {
@@ -331,14 +337,14 @@ export async function createPost(body, apiKey, options = {}) {
   return zernioPost("posts", body, apiKey, options);
 }
 
-export async function getPost(postId, apiKey) {
+export async function getPost(postId, apiKey, options = {}) {
   const id = trimString(postId);
   if (!id) {
     const err = new Error("Zernio post ID is required");
     err.statusCode = 400;
     throw err;
   }
-  return zernioGet(`posts/${encodeURIComponent(id)}`, {}, apiKey);
+  return zernioGet(`posts/${encodeURIComponent(id)}`, {}, apiKey, options);
 }
 
 export async function deletePost(postId, apiKey) {

@@ -187,3 +187,20 @@ test("an ambiguous recovery response consumes its slot without replaying work", 
   assert.deepEqual(f.resumed.map(row => row[2]), ["original-run", "original-run"]);
   assert.equal(f.started.length, 0);
 });
+
+test("two exhausted full attempts retain only one persistent Content finalisation action", async () => {
+  const f = fixtures();
+  const first = await coordinateMonthlyAudit(trigger("aims", "2026-12-11"), f.deps);
+  f.jobs.set(first.sessionId, { status: "failed" });
+  const second = await coordinateMonthlyAudit(trigger("aims", "2026-12-12", true), f.deps);
+  f.jobs.set(second.sessionId, { status: "failed" });
+  f.deps.recoverPublished.inspect = async () => "resume-content-finalisation";
+  const recovery = trigger("aims", "2026-12-14", true);
+  await Promise.all([coordinateMonthlyAudit(recovery, f.deps), coordinateMonthlyAudit(recovery, f.deps)]);
+  assert.equal(f.resumed.length, 1);
+  assert.equal(f.started.length, 2);
+  const later = await coordinateMonthlyAudit(trigger("aims", "2026-12-19", true), f.deps);
+  assert.equal(later.recoveryHeld, "hold-content-finalisation-allowance-exhausted");
+  assert.equal(f.resumed.length, 1);
+  assert.equal((await f.deps.store.read()).state.attempts.length, 2);
+});
