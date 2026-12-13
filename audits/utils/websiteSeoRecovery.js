@@ -93,7 +93,8 @@ export function websiteSeoRecoveryReferenceKeys(parent) {
   for (const [name, type] of [["digitalGrowth", "digital-growth"], ["seoAeoGeo", "seo-aeo-geo"], ["mobileUx", "mobile-ux"]]) {
     if (stages?.[name]?.reportPrefix !== `audits/_tmp/website/${parent.sessionId}/${type}`) throw fail("Original Website source prefix identity mismatch");
   }
-  if (!new RegExp(`^audits/website/\\d{4}-(?:0[1-9]|1[0-2])/${parent.sessionId}/website-audit\\.json$`).test(parent?.finalReportKeys?.json || "")) {
+  const reportKeyMatch = /^audits\/website\/\d{4}-(?:0[1-9]|1[0-2])\/([A-Za-z0-9_-]{1,80})\/website-audit\.json$/.exec(parent?.finalReportKeys?.json || "");
+  if (!reportKeyMatch || reportKeyMatch[1] !== parent?.sessionId) {
     throw fail("Original Website report key identity mismatch");
   }
   const keys = [parent?.finalReportKeys?.json, `${stages?.seoAeoGeo?.reportPrefix}/report.json`,
