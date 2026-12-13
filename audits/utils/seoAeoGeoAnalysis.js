@@ -2053,8 +2053,9 @@ export function forensicCheckpointDigest(payload, evidence = buildSeoEvidence(pa
   })).digest("hex");
 }
 
-export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint = async () => {} } = {}) {
-  const { resilientRequest, getProviderDiagnosticsForRoute } = await import("../../services/shared/utils/ai-service.js");
+export async function runSeoAeoGeoAnalysis(payload, { checkpoint, onCheckpoint = async () => {},
+  loadAi = () => import("../../services/shared/utils/ai-service.js") } = {}) {
+  const { resilientRequest, getProviderDiagnosticsForRoute } = await loadAi();
   const diagnostics = getProviderDiagnosticsForRoute("auditFinalReport");
   const configuredProviders = asArray(diagnostics.configuredProviders).filter((provider) => provider.configured);
 

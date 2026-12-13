@@ -77,6 +77,7 @@ export async function startAuditRun({
   workflowId,
   body,
   callbackPath,
+  recoveryAdmission,
 }) {
   const sessionId = sanitizeSessionId(
     body.sessionId || `${auditType}-${Date.now()}`,
@@ -84,6 +85,10 @@ export async function startAuditRun({
   );
   const reportPrefix = body.reportPrefix || buildAuditPrefix(auditType, sessionId);
   const jobType = makeAuditJobType(auditType);
+  if (sessionId.includes("seo-recovery-") && (auditType !== "seo-aeo-geo" || recoveryAdmission?.seoSessionId !== sessionId ||
+      recoveryAdmission?.dispatch?.status !== "uncertain" || recoveryAdmission?.sessionId !== body.pipelineSessionId)) {
+    throw new Error("Reserved linked SEO identities require their original durable dispatch admission");
+  }
   const pipelineSessionId = String(body.pipelineSessionId || "").trim() || null;
   const suppressLatest = body.suppressLatest === true || body.temporaryArtifacts === true || Boolean(pipelineSessionId);
   const temporaryArtifacts = body.temporaryArtifacts === true || Boolean(pipelineSessionId);
@@ -234,6 +239,7 @@ export async function startAuditRun({
       ref: payload.workflowRef,
       sessionId,
       dispatchedAt: dispatch.dispatchedAt,
+      requireExactSession: body.requireExactWorkflowSession === true,
     });
 
     await publishAuditRequest({ auditType, sessionId, payload, reportPrefix });
@@ -286,6 +292,7 @@ export async function startAuditRun({
         ...dispatch,
         workflowRunUrl: workflowRun.workflowRunUrl || null,
         workflowRunId: workflowRun.runId || null,
+        workflowHeadSha: workflowRun.headSha || null,
       },
       job: getPublicJob(jobType, sessionId),
     };

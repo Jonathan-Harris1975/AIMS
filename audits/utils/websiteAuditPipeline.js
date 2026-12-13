@@ -34,6 +34,16 @@ import {
 import { assertRamsWebsiteDispatchConfigured, dispatchWebsiteAuditToRams } from "./ramsWebsiteDispatch.js";
 import { compactWebsiteAuditPolicy, websiteAuditDefaultExclusions } from "./websiteAuditPolicy.js";
 import { buildWebsiteIssue170Coverage, issue170CoverageLedger } from "./websiteIssue170Coverage.js";
+import {
+  acceptWebsiteSeoRecoverySource, budgetWebsiteSeoRecoveryRequest, claimWebsiteSeoRecoveryDispatch,
+  claimWebsiteSeoRecoveryPhase, finishWebsiteSeoRecoveryPhase, loadWebsiteSeoRecoverySnapshot,
+  loadVerifiedWebsiteSeoRecoverySource,
+  makeWebsiteSeoRecoverySnapshot, prepareWebsiteSeoRecovery, readWebsiteSeoRecovery, updateWebsiteSeoRecovery,
+  websiteRecoveryDigest, websiteSeoRecoveryForSuccessor, websiteSeoRecoveryIds, websiteSeoRecoveryProvenance,
+  websiteSeoRecoveryReferenceKeys, websiteSeoRecoveryStore,
+  websiteSeoRecoveryStageProjection,
+  websiteSeoRecoveryStatus,
+} from "./websiteSeoRecovery.js";
 
 export const WEBSITE_PIPELINE_AUDIT_TYPE = "website";
 export const WEBSITE_PIPELINE_JOB_TYPE = makeAuditJobType(WEBSITE_PIPELINE_AUDIT_TYPE);
@@ -352,6 +362,7 @@ async function continueAfterDispatchFailure(parentSessionId, failedAuditType) {
 }
 
 export async function startWebsiteAuditPipeline(body = {}) {
+  if (String(body.sessionId || "").includes("seo-recovery-")) throw new Error("Use the governed SEO-only recovery admission for reserved successor identities");
   // Fail before dispatching expensive audit workflows when the final RAMS handoff
   // cannot possibly succeed. RAMS availability is handled by MAST wake-up, but
   // the URL and shared bearer secret must already be configured in AIMS.
@@ -366,6 +377,7 @@ export async function startWebsiteAuditPipeline(body = {}) {
   if (!explicitSessionId && !forceNewRun) {
     const active = await getMostRecentActiveJobFresh(WEBSITE_PIPELINE_JOB_TYPE, {
       maxAgeMs: WEBSITE_ACTIVE_RUN_REUSE_MS,
+      excludeLinkedRecovery: true,
     });
     if (active) {
       return {
@@ -450,6 +462,88 @@ export async function startWebsiteAuditPipeline(body = {}) {
     finalReportKeys,
     job,
   };
+}
+
+export async function startWebsiteSeoRecovery(rootSessionId, body = {}, {
+  store = websiteSeoRecoveryStore, getJob = id => getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, id),
+  read = readAuditJson, loadStage = loadChildStage, startSource = startAuditRun,
+  assertReady = assertRamsWebsiteDispatchConfigured,
+  saveParent = async (id, metadata) => {
+    queueJob(WEBSITE_PIPELINE_JOB_TYPE, id, metadata);
+    startJob(WEBSITE_PIPELINE_JOB_TYPE, id, metadata);
+    await flushJobStoreWrites({ throwOnError: true });
+  }, now = new Date(),
+} = {}) {
+  if (body.reason !== "exact-analysis-inputs-unavailable" || !/^[a-f0-9]{64}$/.test(body.originalReportDigest || "")) {
+    throw Object.assign(new Error("SEO recovery requires the original report digest and exact-input limitation"), { status: 400 });
+  }
+  const ids = websiteSeoRecoveryIds(rootSessionId);
+  let state = await readWebsiteSeoRecovery(rootSessionId, store), snapshot;
+  if (!state) {
+    const parent = await getJob(rootSessionId);
+    if (!parent?.finalReportKeys?.json) throw new Error("Original Website failure report is unavailable");
+    const report = await read({ key: parent.finalReportKeys.json });
+    const stages = await Promise.all(WEBSITE_PIPELINE_STAGES.filter(stage => stage.key !== "seoAeoGeo")
+      .map(async stage => [stage.key, await loadStage(rootSessionId, stage, parent)]));
+    const stageReports = Object.fromEntries(stages);
+    const health = evaluateWebsiteAuditStageHealth({ ...stageReports, seoAeoGeo: {} });
+    if (health.stages.some(stage => stage.key !== "seoAeoGeo" && !stage.completed)) {
+      throw new Error("SEO-only recovery cannot replace another incomplete Website source stage");
+    }
+    const references = await Promise.all(websiteSeoRecoveryReferenceKeys(parent).map(async key =>
+      ({ key, digest: websiteRecoveryDigest(await read({ key })) })));
+    snapshot = makeWebsiteSeoRecoverySnapshot({ parent, report, stageReports, references,
+      expectedReportDigest: body.originalReportDigest, now });
+    state = await prepareWebsiteSeoRecovery(snapshot, { store });
+  } else {
+    if (state.originalReportDigest !== body.originalReportDigest) throw new Error("SEO recovery original report digest changed");
+    // Complete a possibly interrupted index write without renewing the claim.
+    state = await prepareWebsiteSeoRecovery({ rootSessionId }, { store });
+  }
+  snapshot = await loadWebsiteSeoRecoverySnapshot(state, { store, read });
+  let successor = await getJob(ids.sessionId);
+  if (successor && successor.linkedRecovery?.snapshotDigest !== state.snapshotDigest) throw new Error("Linked Website successor identity is already in use");
+  if (state.dispatch.status === "unclaimed") assertReady();
+  const claim = await claimWebsiteSeoRecoveryDispatch(state, { store });
+  if (claim.changed && !successor) {
+    const seo = WEBSITE_PIPELINE_STAGES.find(stage => stage.key === "seoAeoGeo");
+    await saveParent(ids.sessionId, {
+      auditType: "website", websiteUrl: snapshot.websiteUrl, requestedBy: "Governed linked SEO-only recovery",
+      notes: snapshot.limitation, phase: "seo-aeo-geo", currentStage: "seo-aeo-geo",
+      tempPrefix: websitePipelineTempPrefix(ids.sessionId), finalReportKeys: websitePipelineFinalKeys(ids.sessionId, new Date(state.createdAt)),
+      retentionPolicy: "linked-recovery-preserves-original-and-new-source-evidence",
+      linkedRecovery: { schemaVersion: state.schemaVersion, rootSessionId, claimKey: state.key, snapshotDigest: state.snapshotDigest },
+      stages: { digitalGrowth: snapshot.originalParent.stages.digitalGrowth, mobileUx: snapshot.originalParent.stages.mobileUx,
+        seoAeoGeo: parentStageMetadata(ids.sessionId, seo, snapshot.websiteUrl) },
+    });
+  }
+  if (claim.changed) {
+    state = claim.state;
+    try {
+      const dispatched = await startSource({ auditType: "seo-aeo-geo", workflowId: "seo-aeo-geo-forensic.yml", recoveryAdmission: state,
+        callbackPath: "/audits/seo-aeo-geo/callback", body: {
+          sessionId: ids.seoSessionId, websiteUrl: snapshot.websiteUrl, reportPrefix: ids.seoPrefix,
+          workflowRef: state.workflowRef,
+          pipelineSessionId: ids.sessionId, temporaryArtifacts: true, suppressLatest: true, requireExactWorkflowSession: true,
+          requestedBy: "Governed linked SEO-only recovery", notes: `New observation linked to failed ${rootSessionId}. ${snapshot.limitation}`,
+          excludePatterns: websiteAuditDefaultExclusions("seo-aeo-geo"),
+        } });
+      state = (await updateWebsiteSeoRecovery(state, current => {
+        current.dispatch = { ...current.dispatch, status: "dispatched", workflowRunId: dispatched.dispatch?.workflowRunId || null,
+          workflowRunUrl: dispatched.dispatch?.workflowRunUrl || null, workflowHeadSha: dispatched.dispatch?.workflowHeadSha || null }; return current;
+      }, { store })).state;
+    } catch (error) {
+      // GitHub may have accepted the original request. Never issue a second
+      // source dispatch from a timeout, restart, lease expiry or another POST.
+      await updateWebsiteSeoRecovery(state, current => {
+        current.dispatch.error = String(error.message || error).slice(0, 1000); return current;
+      }, { store });
+    }
+  } else state = claim.state;
+  successor = await getJob(ids.sessionId);
+  return { ok: true, accepted: true, reused: !claim.changed, originalSessionId: rootSessionId, sessionId: ids.sessionId,
+    status: successor?.status || "running", statusUrl: `/audits/website/jobs/${ids.sessionId}`,
+    sourceDispatchStatus: state.dispatch.status, recoveryDeadline: state.deadline, job: successor };
 }
 
 function wait(ms) {
@@ -703,6 +797,17 @@ async function loadChildStageOnce(parentSessionId, stage, parentJob) {
 }
 
 async function loadChildStage(parentSessionId, stage, parentJob) {
+  if (parentJob?.linkedRecovery) {
+    const recovery = await websiteSeoRecoveryForSuccessor(parentSessionId);
+    if (!recovery || recovery.snapshotDigest !== parentJob.linkedRecovery.snapshotDigest) throw new Error("Linked Website recovery source binding mismatch");
+    if (stage.key !== "seoAeoGeo") {
+      const snapshot = await loadWebsiteSeoRecoverySnapshot(recovery);
+      return { ...snapshot.retainedStages[stage.key], linkedObservation: snapshot.observations[stage.key] };
+    }
+    // Its immutable genuine callback receipt, not a later mutable child-job
+    // status or URL, is authoritative for this successor observation.
+    return loadVerifiedWebsiteSeoRecoverySource(recovery, { reference: privateAuditReferenceForKey });
+  }
   const startedAt = Date.now();
   let polls = 0;
   let currentParent = parentJob;
@@ -759,7 +864,12 @@ async function strictTemporaryCleanup(tempPrefix, attempts = 3) {
   throw lastError || new Error(`Temporary audit cleanup failed for ${tempPrefix}`);
 }
 
-async function runWebsiteAuditFinalisation(parentSessionId) {
+async function cleanupWebsiteSources(parent) {
+  if (parent.linkedRecovery) return { deleted: [], remaining: [], attempts: 0, retained: true };
+  return strictTemporaryCleanup(parent.tempPrefix || websitePipelineTempPrefix(parent.sessionId));
+}
+
+async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
   const parent = await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, parentSessionId);
   if (!parent) throw new Error(`Website audit pipeline job not found: ${parentSessionId}`);
   if (parent.status === "completed" && parent.finalReportJsonUrl && parent.ramsDispatch?.ok) return parent;
@@ -788,7 +898,11 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
     );
     const stageReports = { digitalGrowth, seoAeoGeo, mobileUx };
     sourceStageHealth = evaluateWebsiteAuditStageHealth(stageReports);
-    const council = await runWebsiteAuditCouncil(stageReports);
+    const linkedRecovery = recovery ? websiteSeoRecoveryProvenance(recovery, await loadWebsiteSeoRecoverySnapshot(recovery)) : null;
+    const council = await runWebsiteAuditCouncil(stageReports, recovery ? { linkedRecovery, loadAi: async () => {
+      const ai = await import("../../services/shared/utils/ai-service.js");
+      return { ...ai, resilientRequest: budgetWebsiteSeoRecoveryRequest(recovery, "finalisation", ai.resilientRequest) };
+    } } : {});
     const issue170Coverage = await buildWebsiteIssue170Coverage({ stageReports });
     council.issue170Coverage = issue170Coverage;
     const issue170Summary = {
@@ -813,9 +927,11 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
         passed: issue170Coverage.passed, failed: issue170Coverage.failed, notVerified: issue170Coverage.notVerified,
       },
     };
-    const completeEvidenceContract = sourceStageHealth.ok && String(council.synthesisState || "").trim().toLowerCase() === "complete";
-    const reportType = completeEvidenceContract ? "unified-website-audit" : "controlled-website-audit-failure";
-    const retentionPolicy = completeEvidenceContract ? "final-pdf-html-json-only-after-rams-acceptance" : "final-report-set-plus-retained-source-evidence";
+    const completeEvidenceContract = sourceStageHealth.ok && String(council.synthesisState || "").trim().toLowerCase() === "complete" &&
+      (!recovery || council.councilVerification?.status === "verified");
+    const reportType = completeEvidenceContract ? (recovery ? "linked-website-audit-recovery" : "unified-website-audit") : "controlled-website-audit-failure";
+    const retentionPolicy = recovery ? "linked-recovery-preserves-original-and-new-source-evidence" :
+      completeEvidenceContract ? "final-pdf-html-json-only-after-rams-acceptance" : "final-report-set-plus-retained-source-evidence";
 
     const html = buildWebsiteAuditHtml({
       websiteUrl: current.websiteUrl || DEFAULT_WEBSITE_URL,
@@ -823,6 +939,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
       generatedAt,
       council,
       stageReports,
+      linkedRecovery,
     });
     const pdfBuffer = await renderWebsiteAuditPdf(html);
 
@@ -838,6 +955,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
       websiteUrl: current.websiteUrl || DEFAULT_WEBSITE_URL,
       generatedAt,
       retentionPolicy,
+      ...(linkedRecovery ? { linkedRecovery } : {}),
       websiteAuditPolicy: compactWebsiteAuditPolicy(),
       issue170Coverage,
       sourceStageHealth,
@@ -854,7 +972,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
       operational: {
         orchestrator: "AIMS",
         temporaryEvidencePrefix: current.tempPrefix || websitePipelineTempPrefix(parentSessionId),
-        temporaryEvidenceRetention: completeEvidenceContract
+        temporaryEvidenceRetention: recovery ? "retained-linked-recovery-evidence" : completeEvidenceContract
           ? "retained-until-rams-acceptance-then-deleted"
           : "retained-for-diagnosis-and-rerun",
         ramsPipeline: "website",
@@ -877,6 +995,18 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
     const jsonReport = await publishAuditJson({ key: finalReportKeys.json, payload: jsonPayload });
     publishedSet = { pdf, html: htmlReport, json: jsonReport };
     const retainedArtefacts = [pdf.url, htmlReport.url, jsonReport.url];
+    if (recovery) {
+      if (websiteRecoveryDigest(await readAuditJson({ key: jsonReport.key })) !== websiteRecoveryDigest(jsonPayload)) {
+        throw new Error("Linked Website report JSON readback failed integrity verification");
+      }
+      await updateWebsiteSeoRecovery(recovery, state => {
+        if (state.finalisation.owner !== recovery.finalisation.owner || state.finalisation.status !== "running") throw new Error("Linked finalisation ownership changed");
+        state.reportSet = { jsonKey: jsonReport.key, digest: websiteRecoveryDigest(jsonPayload),
+          pdfKey: pdf.key, htmlKey: htmlReport.key, complete: completeEvidenceContract, generatedAt }; return state;
+      }, { requireLive: true });
+      await persistParent(parentSessionId, { finalReportKeys, finalReportPdfUrl: pdf.url, finalReportHtmlUrl: htmlReport.url,
+        finalReportJsonUrl: jsonReport.url, sourceStageHealth, synthesisState: council.synthesisState, evidenceRetentionRequired: true });
+    }
 
     if (!completeEvidenceContract) {
       const failedLabels = sourceStageHealth.failures.map((stage) => `${stage.label} (${stage.status})`).join(", ");
@@ -944,7 +1074,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
       await flushJobStoreWrites({ throwOnError: false });
       return pending;
     }
-    cleanupResult = await strictTemporaryCleanup(current.tempPrefix || websitePipelineTempPrefix(parentSessionId));
+    cleanupResult = await cleanupWebsiteSources(current);
 
     const completed = completeJob(WEBSITE_PIPELINE_JOB_TYPE, parentSessionId, {
       auditType: WEBSITE_PIPELINE_AUDIT_TYPE,
@@ -961,7 +1091,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
       retentionPolicy,
       temporaryCleanup: { ok: true, deletedCount: cleanupResult.deleted.length, attempts: cleanupResult.attempts, remainingCount: cleanupResult.remaining?.length || 0 },
       cleanupRequired: false,
-      evidenceRetentionRequired: false,
+      evidenceRetentionRequired: Boolean(recovery),
       ramsDispatch,
       synthesisState: council.synthesisState,
       targetAssessment: council.targetAssessment || null,
@@ -988,7 +1118,7 @@ async function runWebsiteAuditFinalisation(parentSessionId) {
   } catch (err) {
     // Remove only an incomplete final report set. Temporary child evidence is
     // never deleted on report, RAMS or cleanup failure.
-    if (!publishedSet) {
+    if (!publishedSet && !recovery) {
       try { await cleanupAuditPrefix({ reportPrefix: finalReportKeys.prefix }); } catch {}
     }
     const retainedArtefacts = publishedSet
@@ -1033,7 +1163,22 @@ export function finaliseWebsiteAuditPipeline(parentSessionId) {
   const active = finalisationPromises.get(key);
   if (active) return active;
 
-  const finalisation = runWebsiteAuditFinalisation(key).finally(() => {
+  const finalisation = (async () => {
+    const parent = await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, key);
+    if (!parent?.linkedRecovery) return runWebsiteAuditFinalisation(key);
+    const recovery = await websiteSeoRecoveryForSuccessor(key);
+    const claim = await claimWebsiteSeoRecoveryPhase(recovery, "finalisation", recovery.source.reportDigest);
+    if (!claim.changed) return parent;
+    try {
+      const result = await runWebsiteAuditFinalisation(key, { recovery: claim.state });
+      await finishWebsiteSeoRecoveryPhase(claim.state, "finalisation", { result,
+        ...(result?.status === "failed" ? { error: result.error?.message || "Linked Website finalisation did not complete" } : {}) });
+      return result;
+    } catch (error) {
+      await finishWebsiteSeoRecoveryPhase(claim.state, "finalisation", { error }).catch(() => {});
+      throw error;
+    }
+  })().finally(() => {
     if (finalisationPromises.get(key) === finalisation) finalisationPromises.delete(key);
   });
   finalisationPromises.set(key, finalisation);
@@ -1047,6 +1192,13 @@ export async function retryWebsiteAuditRamsDispatch(parentSessionId) {
   if (!auditJsonKey) throw new Error("Final website audit JSON is not available for RAMS dispatch");
   if (!parent.sourceStageHealth?.ok || String(parent.synthesisState || "").toLowerCase() !== "complete") {
     throw new Error("RAMS dispatch is prohibited because the website audit source evidence contract is incomplete");
+  }
+  if (parent.linkedRecovery) {
+    const recovery = await websiteSeoRecoveryForSuccessor(parentSessionId);
+    if (!recovery?.reportSet?.complete || recovery.reportSet.jsonKey !== auditJsonKey ||
+        websiteRecoveryDigest(await readAuditJson({ key: auditJsonKey })) !== recovery.reportSet.digest) {
+      throw new Error("Linked Website report is not the durably verified recovery report");
+    }
   }
 
   // A previous dispatch may already have succeeded while temporary cleanup failed.
@@ -1085,6 +1237,11 @@ function scheduleFinalisation(parentSessionId, { reason = "source-stages-finishe
 export async function retryWebsiteAuditFinalisation(parentSessionId) {
   const parent = await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, parentSessionId);
   if (!parent) throw new Error(`Website audit pipeline job not found: ${parentSessionId}`);
+  if (parent.linkedRecovery) {
+    const recovery = await websiteSeoRecoveryForSuccessor(parentSessionId);
+    if (recovery.finalisation.status !== "pending") return { ok: true, scheduled: false, recoveryHeld: "original-finalisation-allowance-consumed", job: parent };
+    if (recovery.source.status !== "completed") throw new Error("Linked SEO source has not completed through its genuine callback");
+  }
   if (parent.ramsDispatch?.runId && parent.finalReportJsonUrl) {
     return { ok: true, scheduled: false, alreadyDispatched: true, job: await getWebsiteAuditPipelineJobFresh(parentSessionId) };
   }
@@ -1172,6 +1329,24 @@ export async function resumeWebsiteAuditPipelineFromChild({ auditType, result })
     finishedAt: result.job?.finishedAt || new Date().toISOString(),
     error: result.job?.error || result.error || null,
   };
+  if (parent.linkedRecovery) {
+    if (auditType !== "seo-aeo-geo") throw new Error("A linked SEO recovery cannot replace another source stage");
+    const recovery = await websiteSeoRecoveryForSuccessor(pipelineSessionId);
+    const runId = workflowRunIdFromUrl(result.job?.workflowRunUrl);
+    const workflow = await getGithubWorkflowRun({ runId });
+    const [report, summary, coverage] = result.status === "completed"
+      ? await Promise.all(["report", "summary", "coverage"].map(name => readAuditJson({ key: `${recovery.seoPrefix}/${name}.json` }))) : [];
+    const receipt = await acceptWebsiteSeoRecoverySource(recovery, { result, report, summary, coverage, workflow });
+    await persistParent(pipelineSessionId, { stages: { ...parent.stages, seoAeoGeo: websiteSeoRecoveryStageProjection(receipt.state) } });
+    if (result.status === "failed") {
+      const failed = failJob(WEBSITE_PIPELINE_JOB_TYPE, pipelineSessionId, new Error("Linked SEO source failed; original failure and source evidence remain retained"),
+        { phase: "linked-source-failed", currentStage: null, evidenceRetentionRequired: true });
+      await flushJobStoreWrites({ throwOnError: true });
+      return { ok: false, job: failed };
+    }
+    if (receipt.state.finalisation.status !== "pending") return { ok: true, ignored: true, reason: "original finalisation already claimed", job: parent };
+    return scheduleFinalisation(pipelineSessionId, { reason: "genuine-linked-seo-source-completed" });
+  }
   await persistParent(pipelineSessionId, { stages: { ...(parent.stages || {}), [stage.key]: childStage } });
 
   const childStatus = String(childStage.status || "").toLowerCase();
@@ -1206,9 +1381,9 @@ export async function getWebsiteAuditPipelineJobFresh(sessionId) {
     const completion = await readRamsRemediationCompletion({ pipeline: "website", runId: pending.ramsDispatch?.runId,
       config: getRamsWebsiteDispatchConfig() });
     if (completion.status === "completed") {
-      const cleanup = await strictTemporaryCleanup(pending.tempPrefix || websitePipelineTempPrefix(sessionId));
+      const cleanup = await cleanupWebsiteSources(pending);
       const completed = completeJob(WEBSITE_PIPELINE_JOB_TYPE, sessionId, {
-        phase: "completed", cleanupRequired: false, evidenceRetentionRequired: false,
+        phase: "completed", cleanupRequired: false, evidenceRetentionRequired: Boolean(pending.linkedRecovery),
         temporaryCleanup: { ok: true, deletedCount: cleanup.deleted.length, remainingCount: cleanup.remaining?.length || 0 },
         ramsDispatch: { ...pending.ramsDispatch, status: "completed", completion },
       });
@@ -1227,6 +1402,24 @@ export async function getWebsiteAuditPipelineJobFresh(sessionId) {
 
   let job = await getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, sessionId);
   if (!job || job.status === "completed" || job.status === "failed") return job;
+
+  if (job.linkedRecovery) {
+    const recovery = await websiteSeoRecoveryForSuccessor(sessionId);
+    const projection = websiteSeoRecoveryStatus(recovery);
+    if (projection.expired && recovery.finalisation.status !== "completed") {
+      return { ...job, status: "held", phase: projection.outcome, linkedRecovery: { ...job.linkedRecovery, ...projection } };
+    }
+    if (recovery.source.status === "pending") {
+      const child = await getPublicJobFresh(makeAuditJobType("seo-aeo-geo"), recovery.seoSessionId);
+      if (["completed", "failed"].includes(child?.status) && child.callbackDiagnostics?.receivedStatus === child.status) {
+        await resumeWebsiteAuditPipelineFromChild({ auditType: "seo-aeo-geo", result: { sessionId: child.sessionId, status: child.status, job: child } });
+      }
+    } else if (recovery.source.status === "completed" && recovery.finalisation.status === "pending") {
+      await persistParent(sessionId, { stages: { ...job.stages, seoAeoGeo: websiteSeoRecoveryStageProjection(recovery) } });
+      await scheduleFinalisation(sessionId, { reason: "retained-genuine-linked-source-reconciliation" });
+    }
+    return getPublicJobFresh(WEBSITE_PIPELINE_JOB_TYPE, sessionId);
+  }
 
   if (job.stageAdmissionError && !job.finalising && job.stages?.[stageDefinition(job.currentStage)?.key]?.status === "completed") {
     const next = WEBSITE_PIPELINE_STAGES[stageIndex(job.currentStage) + 1];
@@ -1268,6 +1461,7 @@ export const __websiteAuditPipelineTestHooks = {
   loadChildStageOnce,
   loadChildStage,
   strictTemporaryCleanup,
+  cleanupWebsiteSources,
   evaluateWebsiteAuditStageHealth,
 };
 

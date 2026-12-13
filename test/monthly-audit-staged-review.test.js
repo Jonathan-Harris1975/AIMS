@@ -188,6 +188,46 @@ test('staged synthesis failure preserves already-accepted report sections', asyn
   assert.equal(calls,2);
 });
 
+test('one malformed section gets one bounded correction while valid sections are reused', async () => {
+  const calls=[];
+  const result=await synthesiseAuditSections(async (route, options) => {
+    calls.push(options.section);
+    if(options.section.endsWith('-verdict'))return '{"verdict":"Evidence-led"}';
+    if(options.section.endsWith('-remediation'))return '{"other":[]}';
+    return '{"ledger":[{"sourceFindingIds":["S-1"]}]}';
+  }, {sections:[['verdict',['verdict']],['remediation',['ledger']]],system:'Evidence only',user:'Source S-1',correctInvalidSections:true});
+  assert.deepEqual(result,{verdict:'Evidence-led',ledger:[{sourceFindingIds:['S-1']}]});
+  assert.deepEqual(calls,['monthly-final-verdict','monthly-final-remediation','monthly-final-remediation-correction']);
+});
+
+test('empty definition of done is corrected once with a precise diagnostic', async () => {
+  const calls=[];
+  const result=await synthesiseAuditSections(async (route, options) => {
+    calls.push(options);
+    return JSON.stringify({definitionOfDone:calls.length===1?[]:['Verify every required destination has a confirmed publication receipt']});
+  }, {sections:[['remediation',['definitionOfDone']]],system:'Acceptance criteria only',user:'Use supplied evidence',
+    validateSection:(name,value)=>{
+      if(name==='remediation'&&!value.definitionOfDone.length)throw new Error('definitionOfDone must contain at least one substantive acceptance criterion');
+    },correctInvalidSections:true});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].section,'monthly-final-remediation-correction');
+  assert.match(calls[1].messages[1].content,/definitionOfDone must contain at least one substantive acceptance criterion/);
+  assert.match(result.definitionOfDone[0],/publication receipt/);
+});
+
+test('previous sections are revalidated before reuse', async () => {
+  let calls=0;
+  const result=await synthesiseAuditSections(async () => {
+    calls++;
+    return '{"verdict":"Corrected from evidence"}';
+  }, {sections:[['verdict',['verdict']]],system:'Evidence only',user:'Evidence',
+    previous:{verdict:'placeholder'},validateSection:(name,value)=>{
+      if(name==='verdict'&&value.verdict==='placeholder')throw new Error('placeholder verdict');
+    },revalidatePreviousSections:true});
+  assert.equal(calls,1);
+  assert.equal(result.verdict,'Corrected from evidence');
+});
+
 test('incomplete council fallback retains a previously accepted section', async () => {
   let calls=0;
   const result=await runContentMasterCouncil({},async route=>{

@@ -149,10 +149,11 @@ async function blotatoRequest(endpoint, {
   body,
   apiKey,
   signal,
+  maxAttempts,
   timeoutMs = Number(process.env.BLOTATO_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
 } = {}) {
   const key = getBlotatoApiKey(apiKey);
-  const attempts = positiveIntEnv("BLOTATO_API_RETRY_ATTEMPTS", 5, 8);
+  const attempts = maxAttempts === 1 ? 1 : positiveIntEnv("BLOTATO_API_RETRY_ATTEMPTS", 5, 8);
   const baseDelayMs = positiveIntEnv("BLOTATO_API_RETRY_BASE_MS", 1000, 30_000);
   const maxDelayMs = positiveIntEnv("BLOTATO_API_RETRY_MAX_MS", 12_000, 120_000);
   let lastError;
@@ -328,7 +329,7 @@ export async function publishPost(payload = {}, apiKey) {
   });
 }
 
-export async function getPostStatus(postSubmissionId, apiKey) {
+export async function getPostStatus(postSubmissionId, apiKey, options = {}) {
   const cleaned = trimString(postSubmissionId);
   if (!cleaned) {
     const err = new Error("postSubmissionId is required");
@@ -336,7 +337,14 @@ export async function getPostStatus(postSubmissionId, apiKey) {
     throw err;
   }
 
-  return blotatoRequest(`posts/${encodeURIComponent(cleaned)}`, { apiKey });
+  return blotatoRequest(`posts/${encodeURIComponent(cleaned)}`, { ...options, apiKey });
+}
+
+// Published-post IDs and createdAt come from this documented read endpoint;
+// a submission's scheduledTime is never a publication timestamp.
+export async function listPublishedPosts({ offset = 0, limit = 100 } = {}, apiKey, options = {}) {
+  return blotatoRequest("published-posts", { ...options, apiKey,
+    params: { offset: Math.max(0, Math.trunc(offset)), limit: Math.min(100, Math.max(1, Math.trunc(limit))), sortBy: "newest" } });
 }
 
 export async function listSchedules({ limit = 50, cursor } = {}, apiKey) {

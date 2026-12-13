@@ -6,6 +6,33 @@ on:
     workflows: ["AIMS CI"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      seo_recovery_action:
+        description: Inspect or start the bounded linked SEO recovery for a verified original failed Website report
+        type: choice
+        default: none
+        options: [none, inspect, start]
+      seo_recovery_original_session:
+        description: Original failed Website session ID
+        type: string
+        required: false
+      seo_recovery_report_digest:
+        description: SHA256 of the original incomplete Website report
+        type: string
+        required: false
+      publishing_evidence_action:
+        description: Inspect or refresh provider readback evidence without publishing content
+        type: choice
+        default: none
+        options: [none, inspect, refresh]
+      publishing_evidence_from_date:
+        description: First original publication date (YYYY-MM-DD)
+        type: string
+        required: false
+      publishing_evidence_to_date:
+        description: Last original publication date (YYYY-MM-DD)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -309,6 +336,85 @@ jobs:
           done
           echo "::error::Central ecosystem smoke dispatch failed after bounded retries." >&2
           exit 1
+      - name: Validate optional bounded runtime actions
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          SEO_ACTION: ${{ inputs.seo_recovery_action }}
+          ORIGINAL_SESSION: ${{ inputs.seo_recovery_original_session }}
+          ORIGINAL_REPORT_DIGEST: ${{ inputs.seo_recovery_report_digest }}
+          PUBLISHING_ACTION: ${{ inputs.publishing_evidence_action }}
+          FROM_DATE: ${{ inputs.publishing_evidence_from_date }}
+          TO_DATE: ${{ inputs.publishing_evidence_to_date }}
+        run: |
+          python3 - <<'PYINPUT'
+          import datetime, os, re
+          seo = os.environ["SEO_ACTION"] or "none"
+          publishing = os.environ["PUBLISHING_ACTION"] or "none"
+          if seo not in {"none", "inspect", "start"} or publishing not in {"none", "inspect", "refresh"}:
+              raise SystemExit("Unsupported bounded runtime action")
+          if seo != "none":
+              session = os.environ["ORIGINAL_SESSION"]
+              if (not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", session) or "seo-recovery-" in session
+                      or not re.fullmatch(r"[a-f0-9]{64}", os.environ["ORIGINAL_REPORT_DIGEST"])):
+                  raise SystemExit("An original Website session and its exact report digest are required")
+          if publishing != "none":
+              start, end = os.environ["FROM_DATE"], os.environ["TO_DATE"]
+              if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", start) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", end):
+                  raise SystemExit("A bounded calendar-date publication period is required")
+              interval = (datetime.date.fromisoformat(end) - datetime.date.fromisoformat(start)).days
+              if not 0 <= interval <= 45:
+                  raise SystemExit("Publication evidence must stay within the existing 45-day interval")
+          PYINPUT
+      - name: Select the verified bounded-action runtime instance
+        id: evidence_instance
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.seo_recovery_action == 'inspect' || inputs.seo_recovery_action == 'start' || inputs.publishing_evidence_action == 'inspect' || inputs.publishing_evidence_action == 'refresh') }}
+        timeout-minutes: 4
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+          EXPECTED_DEPLOYMENT_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/select_verified_koyeb_instance.py
+      - name: Inspect or start the bounded linked SEO recovery
+        if: ${{ steps.evidence_instance.outcome == 'success' && (inputs.seo_recovery_action == 'inspect' || inputs.seo_recovery_action == 'start') }}
+        timeout-minutes: 4
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+          SEO_ACTION: ${{ inputs.seo_recovery_action }}
+          ORIGINAL_SESSION: ${{ inputs.seo_recovery_original_session }}
+          ORIGINAL_REPORT_DIGEST: ${{ inputs.seo_recovery_report_digest }}
+          VERIFIED_SHA: ${{ steps.evidence_instance.outputs.sha }}
+          VERIFIED_INSTANCE: ${{ steps.evidence_instance.outputs.instance_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf -v exec_command 'koyeb instances exec %q node -- scripts/recoverWebsiteSeo.js %q %q %q %q' \
+            "$VERIFIED_INSTANCE" "$SEO_ACTION" "$ORIGINAL_SESSION" "$ORIGINAL_REPORT_DIGEST" "$VERIFIED_SHA"
+          timeout 180s script -q -e -c "$exec_command" /dev/null < /dev/null | tee website-seo-recovery-evidence.log
+      - name: Inspect or refresh original publishing-outcome evidence
+        if: ${{ !cancelled() && steps.evidence_instance.outcome == 'success' && (inputs.publishing_evidence_action == 'inspect' || inputs.publishing_evidence_action == 'refresh') }}
+        timeout-minutes: 4
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+          PUBLISHING_ACTION: ${{ inputs.publishing_evidence_action }}
+          FROM_DATE: ${{ inputs.publishing_evidence_from_date }}
+          TO_DATE: ${{ inputs.publishing_evidence_to_date }}
+          VERIFIED_SHA: ${{ steps.evidence_instance.outputs.sha }}
+          VERIFIED_INSTANCE: ${{ steps.evidence_instance.outputs.instance_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf -v exec_command 'koyeb instances exec %q node -- scripts/collectPublishingOutcomeEvidence.js %q %q %q %q' \
+            "$VERIFIED_INSTANCE" "$PUBLISHING_ACTION" "$FROM_DATE" "$TO_DATE" "$VERIFIED_SHA"
+          timeout 180s script -q -e -c "$exec_command" /dev/null < /dev/null | tee publishing-outcome-evidence.log
+      - name: Retain bounded runtime evidence observations
+        if: ${{ always() && steps.evidence_instance.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aims-bounded-runtime-evidence-${{ github.sha }}-${{ github.run_id }}
+          path: |
+            website-seo-recovery-evidence.log
+            publishing-outcome-evidence.log
+          if-no-files-found: error
+          retention-days: 90
   open_renovate_revert:
     name: Open validated Renovate revert PR
     needs: [watch]

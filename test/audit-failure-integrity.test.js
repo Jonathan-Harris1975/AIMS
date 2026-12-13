@@ -316,9 +316,13 @@ test("authoritative crawl facts retain late newsletter links and schema through 
 test("pipeline source enforces RAMS-before-cleanup and retains evidence on failure", () => {
   const source = fs.readFileSync("audits/utils/websiteAuditPipeline.js", "utf8");
   const dispatchAt = source.indexOf("ramsDispatch = await dispatchWebsiteAuditToRams");
-  const cleanupAt = source.indexOf("cleanupResult = await strictTemporaryCleanup", dispatchAt);
+  const completedGateAt = source.indexOf('if (ramsDispatch.status !== "completed")', dispatchAt);
+  const cleanupAt = source.indexOf("cleanupResult = await cleanupWebsiteSources", dispatchAt);
   assert.ok(dispatchAt > 0);
-  assert.ok(cleanupAt > dispatchAt);
+  assert.ok(completedGateAt > dispatchAt);
+  assert.ok(cleanupAt > completedGateAt);
+  assert.match(source, /if \(parent.linkedRecovery\) return \{ deleted: \[\], remaining: \[\], attempts: 0, retained: true \}/);
+  assert.match(source, /return strictTemporaryCleanup\(parent.tempPrefix \|\| websitePipelineTempPrefix\(parent.sessionId\)\)/);
   assert.match(source, /RAMS dispatch is prohibited until all required source audit stages complete/);
   assert.match(source, /retained-for-diagnosis-and-rerun/);
   assert.match(source, /phase: "controlled-audit-failure"/);

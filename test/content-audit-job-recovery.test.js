@@ -27,3 +27,22 @@ test('incomplete synthesis remains failed and storage errors cannot trigger new 
   assert.equal(recovered.status,'failed');
   await assert.rejects(recoverContentAuditJob(id,async()=>{throw new Error('AccessDenied');}),/AccessDenied/);
 });
+
+test('scheduled Content recovery uses its original checkpoint after latest moves to an unrelated run', async () => {
+  const sessionId = 'content-master-monthly-2026-12-2';
+  const original = `audits/content-master/2026-12/${sessionId}`;
+  const readKeys = [];
+  const recovered = await recoverContentAuditJob(sessionId, async ({ key }) => {
+    readKeys.push(key);
+    if (key.endsWith('latest.json')) return { sessionId: 'unrelated-new-report', reportPrefix: 'wrong' };
+    if (key.endsWith('finalisation-state.json')) return { sessionId, snapshotDigest: 'original-digest',
+      handoff: { ok: true, pipeline: 'content', runId: 'original-run', auditJsonKey: `${original}/content-audit.json` } };
+    assert.equal(key, `${original}/content-audit.json`);
+    return { ...report, sessionId, sourceCheckpoint: { key: `${original}/source-snapshot.json`, digest: 'original-digest' },
+      reportSet: { pdf: { url: 'r2://audits/original.pdf' }, html: { url: 'r2://audits/original.html' } } };
+  });
+  assert.equal(recovered.result.ramsDispatch.runId, 'original-run');
+  assert.equal(recovered.result.reportUrl, 'r2://audits/original.pdf');
+  assert.equal(recovered.result.reportPrefix, original);
+  assert.equal(readKeys.some(key => key.includes('wrong')), false);
+});

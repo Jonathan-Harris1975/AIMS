@@ -23,9 +23,26 @@ import {
   persistOperationWindow,
 } from "./operationWindowState.js";
 import { info, warn } from "../../logger.js";
+import { readPublishingOutcomes, refreshPublishingOutcomes } from "../social/publishingOutcomes.js";
 
 const router = express.Router();
 let podcastGrowthSnapshotInFlight = null;
+
+router.get("/publishing-outcomes", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try { return res.json(await readPublishingOutcomes(req.query)); }
+  catch (error) { return res.status(error.statusCode === 400 ? 400 : 503).json({ ok: false, status: "unavailable",
+    reason: error.statusCode === 400 ? "invalid-reporting-period" : "publishing-evidence-unavailable" }); }
+});
+
+// Existing bearer-authenticated operations route. This refresh only reads
+// providers; publishing, rendering, recovery and schedules keep their owners.
+router.post("/publishing-outcomes/refresh", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try { return res.json(await refreshPublishingOutcomes(req.body)); }
+  catch (error) { return res.status(error.statusCode === 400 ? 400 : 503).json({ ok: false, status: "unavailable",
+    reason: error.statusCode === 400 ? "invalid-reporting-period" : "publishing-evidence-refresh-unavailable" }); }
+});
 
 // Suite bearer authentication is applied by routes/index.js before this router.
 router.get("/spend/openrouter/daily", async (req, res) => {

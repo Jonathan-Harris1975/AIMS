@@ -914,6 +914,7 @@ function retainWebsiteFindings(report, sources) {
 
 export async function runWebsiteAuditCouncil(stageReports, {
   loadAi = () => import("../../services/shared/utils/ai-service.js"),
+  linkedRecovery = null,
 } = {}) {
   const health = evaluateWebsiteAuditStageHealth(stageReports);
   if (health.failures.length === health.stages.length) {
@@ -955,6 +956,8 @@ export async function runWebsiteAuditCouncil(stageReports, {
       },
       system: websiteCouncilSectionPrompt,
       user: "Original crawl observations take precedence over model summaries. Do not infer absent markup/CTAs from omissions or depth limits.\n" +
+        (linkedRecovery ? `This is a linked recovery with different source observation dates, not a new current-production audit. ` +
+          `Preserve the original failure and date each source assessment: ${JSON.stringify(linkedRecovery)}\n` : "") +
         `Website audit policy: ${JSON.stringify(websiteAuditPolicy)}\n` +
         `${JSON.stringify(payload.digitalGrowth.observedPageFacts)}\nMeasured evidence: ${JSON.stringify(payload.digitalGrowth.measuredEvidence)}\n` +
         `Authoritative unmodified SEO source scores: ${JSON.stringify(payload.seoAeoGeo.scores)}\n` +
@@ -973,6 +976,7 @@ export async function runWebsiteAuditCouncil(stageReports, {
     }
     const report = retainWebsiteFindings({ ...normaliseCouncil(combined, stageReports, evidenceKeys), synthesisMode: "ai-council" }, stageReports);
     const originalObservations = {
+      ...(linkedRecovery ? { linkedRecovery } : {}),
       digitalGrowth: { scores: payload.digitalGrowth.scorecard, pages: payload.digitalGrowth.observedPageFacts.slice(0, 4),
         measuredEvidence: payload.digitalGrowth.measuredEvidence },
       searchScores: payload.seoAeoGeo.scores,
@@ -1063,7 +1067,7 @@ function seoCoverageRows(stageReports = {}) {
   });
 }
 
-export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new Date().toISOString(), council, stageReports }) {
+export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new Date().toISOString(), council, stageReports, linkedRecovery = null }) {
   const verdict = obj(council.councilVerdict);
   const issue170 = obj(council.issue170Coverage);
   const programme = obj(council.implementationProgramme);
@@ -1085,6 +1089,11 @@ export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new
     ["SEO / AEO / GEO", text(stageReports.seoAeoGeo?.status || stageReports.seoAeoGeo?.coverage?.auditCompletionState || "unknown")],
     ["Mobile UX", text(stageReports.mobileUx?.status || stageReports.mobileUx?.summary?.status || "unknown")],
   ];
+  const recoveryNotice = linkedRecovery ? `<div class="callout"><strong>Linked SEO-only recovery.</strong> Original failed session: ${esc(
+    linkedRecovery.originalSessionId)}. ${esc(linkedRecovery.reason)}<p>This report combines the separately dated observations below. ` +
+    `It does not certify a new current-production audit. The original failure remains unchanged.</p>${table(
+    ["Source", "Observation", "Evidence identity", "Basis"], Object.entries(linkedRecovery.observations).map(([name, source]) =>
+      [esc(name), esc(source.observedAt || "Unavailable"), esc(source.sessionId), esc(source.mode)]))}</div>` : "";
 
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(reportLabel)}</title><style>
     @page{size:A4;margin:16mm 12mm 18mm}*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#172033;margin:0;font-size:9.5pt;line-height:1.45}h1{font-\
@@ -1103,7 +1112,7 @@ coverage td,.coverage th{font-size:6.7pt;padding:1.3mm}.status{font-weight:700}.
            "Three audit lenses, one implementation order, one retained report set in PDF, HTML and JSON."}</p><div class="meta"><p><strong>Session:</strong> ${esc(
              sessionId)}</p><p><strong>Generated:</strong> ${esc(generatedAt)}</p><p><strong>Council:</strong> ${WEBSITE_AUDIT_COUNCIL_MEMBERS.length} specialist seats</p><p>\
 <strong>Synthesis state:</strong> ${esc(council.synthesisState)}</p><p><strong>Synthesis mode:</strong> ${esc(
-  council.synthesisMode || "not recorded")}</p>${sourceState.map(([name,status])=>`<p><strong>${esc(name)}:</strong> ${esc(status)}</p>`).join("")}</div></section>
+  council.synthesisMode || "not recorded")}</p>${sourceState.map(([name,status])=>`<p><strong>${esc(name)}:</strong> ${esc(status)}</p>`).join("")}</div>${recoveryNotice}</section>
 
   <section><h2>1. Executive Scorecard</h2>${scorecardHtml(council.scorecard)}<div class="callout"><strong>Target:</strong> ${esc(council.targetAssessment?.target ??
      8.5)}/10 minimum. <strong>Below target:</strong> ${esc((council.targetAssessment?.belowTarget || []).join(", ") || "None")} &nbsp; <strong>Unscored:</strong> ${esc((
