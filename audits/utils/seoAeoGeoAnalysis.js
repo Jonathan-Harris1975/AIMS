@@ -1956,7 +1956,7 @@ const SECTION_RETRY = {
     "and at most 20 words per narrative field. Preserve distinct findings, exact evidence anchors and verification steps.",
   truncatedJudgement: [
     "Return only the requested judgement keys in compact JSON. Use at most two sentences for each summary.",
-    "Return exactly five aggregate score blocks: seo, aeo, geo, entityAuthority, conversionSupport.",
+    "Return exactly five aggregate score blocks inside scoreTable: seo, aeo, geo, entityAuthority, conversionSupport.",
     "Each block has one 0-100 score and a headline of at most 20 words. Use at most eight short estate labels.",
     "Do not emit route-level rows, URLs, copied evidence or duplicate records; the local builder retains exact route coverage and source evidence.",
   ].join(" "),
