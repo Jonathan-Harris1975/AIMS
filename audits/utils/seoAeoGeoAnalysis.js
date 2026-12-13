@@ -1954,7 +1954,12 @@ const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT:\n" +
 const SECTION_RETRY = {
   truncated: "The previous response exceeded the output limit. Return only the requested keys, no duplicated rows or evidence excerpts, " +
     "and at most 20 words per narrative field. Preserve distinct findings, exact evidence anchors and verification steps.",
-  truncatedJudgement: "Return only the requested judgement keys in compact JSON. Use at most two sentences for each summary. Return exactly five aggregate score blocks: seo, aeo, geo, entityAuthority, conversionSupport; each has one 0-100 score and a headline of at most 20 words. Use at most eight short estate labels. Do not emit route-level rows, URLs, copied evidence or duplicate records; the local builder retains exact route coverage and source evidence.",
+  truncatedJudgement: [
+    "Return only the requested judgement keys in compact JSON. Use at most two sentences for each summary.",
+    "Return exactly five aggregate score blocks: seo, aeo, geo, entityAuthority, conversionSupport.",
+    "Each block has one 0-100 score and a headline of at most 20 words. Use at most eight short estate labels.",
+    "Do not emit route-level rows, URLs, copied evidence or duplicate records; the local builder retains exact route coverage and source evidence.",
+  ].join(" "),
   incomplete: "Reassess completion using authoritativeCoverage, not fragment boundaries or deliberate exclusions. " +
     "Return auditCompletionState exactly Complete if the supplied evidence supports completion. " +
     "If evidence is genuinely missing, keep an incomplete status and name the missing in-scope evidence in scopeInputsMethod. Do not hide a real gap.",
