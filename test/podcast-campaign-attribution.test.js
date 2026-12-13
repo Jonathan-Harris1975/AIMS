@@ -21,15 +21,15 @@ test("organic UTM attribution accepts only owned HTTPS URLs and preserves existi
     "https://amazon.co.uk/dp/EXAMPLE");
 });
 
-test("existing Spotify promotion destination remains the unmodified default", () => {
+test("Zernio podcast promotions use the canonical podcast webpage by default", () => {
   const result = resolvePodcastPromoDestination({ episode: { mode: "preview" } });
-  assert.equal(result.mode, "spotify");
-  assert.equal(result.label, "Follow on Spotify");
-  assert.equal(result.url, "https://open.spotify.com/show/4NluRPjuAIGK59vVf7GcoF");
-  assert.equal(result.url.includes("utm_"), false);
+  assert.equal(result.mode, "website");
+  assert.equal(result.label, "Explore the podcast");
+  assert.equal(new URL(result.url).origin + new URL(result.url).pathname, "https://jonathan-harris.online/podcast/");
+  assert.equal(new URL(result.url).searchParams.get("utm_source"), "zernio");
 });
 
-test("opt-in tracked website promotions distinguish preview and verified released episode", () => {
+test("published and preview promotions both use the supplied canonical podcast webpage", () => {
   const preview = resolvePodcastPromoDestination({ mode: "website", episode: {
     mode: "preview", link: "https://jonathan-harris.online/podcast/episodes/not-yet-published",
   } });
@@ -39,12 +39,17 @@ test("opt-in tracked website promotions distinguish preview and verified release
   const published = resolvePodcastPromoDestination({ mode: "website", episode: {
     mode: "recap", link: "https://jonathan-harris.online/podcast/episodes/verified-release",
   } });
-  assert.equal(new URL(published.url).pathname, "/podcast/episodes/verified-release");
-  assert.equal(published.label, "Listen to the episode");
+  assert.equal(new URL(published.url).pathname, "/podcast/");
+  assert.equal(published.label, "Listen to the podcast");
   const external = resolvePodcastPromoDestination({ mode: "website", episode: {
     mode: "recap", link: "https://other.example/redirect",
   } });
   assert.equal(new URL(external.url).pathname, "/podcast/");
+  const alternateOwnedPath = resolvePodcastPromoDestination({
+    episode: { mode: "recap" },
+    websiteUrl: "https://jonathan-harris.online/podcast/episodes/other",
+  });
+  assert.equal(new URL(alternateOwnedPath.url).pathname, "/podcast/");
 });
 
 test("Thursday AI Edge podcast promotion receives free first-party campaign attribution", async () => {
