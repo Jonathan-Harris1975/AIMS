@@ -211,7 +211,7 @@ export const MINI_SERIES_CONFIG = {
 // Dedicated source-grounded AI Edge promotions. The original daily Zernio lanes remain unchanged.
 export const NEWSLETTER_PROMO_CONFIG = {
   key: "newsletter-promo",
-  signupUrl: trimString(process.env.ZERNIO_NEWSLETTER_SIGNUP_URL, "https://jonathan-harris.online/newsletter/"),
+  websiteUrl: "https://jonathan-harris.online/newsletter/",
   publishTimes: {
     monday: normaliseTime(process.env.ZERNIO_NEWSLETTER_MONDAY_TIME, "16:30"),
     wednesday: normaliseTime(process.env.ZERNIO_NEWSLETTER_WEDNESDAY_TIME, "16:30"),
@@ -224,9 +224,7 @@ export const PODCAST_PROMO_CONFIG = {
   label: "Turing's Torch Thursday Preview",
   publishTime: normaliseTime(process.env.ZERNIO_PODCAST_PROMO_TIME, "18:30"),
   feedUrl: trimString(process.env.ZERNIO_PODCAST_RSS_FEED_URL || process.env.PODCAST_RSS_FEED_URL, "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml"),
-  spotifyUrl: trimString(process.env.ZERNIO_PODCAST_SPOTIFY_URL || process.env.PODCAST_SPOTIFY_URL, "https://open.spotify.com/show/4NluRPjuAIGK59vVf7GcoF"),
   websiteUrl: "https://jonathan-harris.online/podcast/",
-  linkMode: process.env.ZERNIO_PODCAST_PROMO_LINK_MODE === "website" ? "website" : "spotify",
   fallbackImageUrl: trimString(process.env.ZERNIO_PODCAST_PROMO_IMAGE_URL, `${DAILY_IMAGE_BASE}/Podcast`),
   audienceIntent: "podcast-friday-preview",
   hashtags: ["#TuringsTorch", "#ArtificialIntelligence", "#AIPodcast"],
