@@ -448,6 +448,32 @@ test("a partial judgement is retried once without turning genuinely missing evid
   }
 });
 
+test("a truncated judgement is retried with the scoreTable location guidance", async () => {
+  const { collectForensicSections, FINAL_SECTIONS } = __seoAeoGeoAnalysisTestHooks;
+  const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };
+  const calls = [];
+  const checkpoints = [];
+  let truncated = false;
+  const report = await collectForensicSections({ payload, userPrompt: "source evidence", section: "regression",
+    onSection: async draft => checkpoints.push(draft),
+    resilientRequest: async (_route, options) => {
+      calls.push(options.section);
+      const [name, keys] = FINAL_SECTIONS.find(([sectionName]) => options.section.startsWith(`regression-${sectionName}`));
+      if (name === "judgement" && !truncated) {
+        truncated = true;
+        throw Object.assign(new Error("truncated at 9000 completion tokens"), { code: "AI_TRUNCATED_COMPLETION" });
+      }
+      if (options.section.endsWith("retry-truncated")) {
+        assert.equal(options.section, "regression-judgement-retry-truncated");
+        assert.match(options.messages[0].content, /exactly five aggregate score blocks inside scoreTable/);
+      }
+      return JSON.stringify(Object.fromEntries(keys.map(key => [key, source[key]])));
+    } });
+  assert.equal(report.auditCompletionState, "Complete");
+  assert.equal(calls.length, FINAL_SECTIONS.length + 1);
+  assert.equal(checkpoints.length, FINAL_SECTIONS.length);
+});
+
 test("permanent provider failures are not retried and a second truncation cannot pass", async () => {
   const { collectForensicSections } = __seoAeoGeoAnalysisTestHooks;
   for (const [code, expectedCalls] of [["AI_TRUNCATED_COMPLETION", 2], ["AI_UNAUTHORIZED", 1]]) {
