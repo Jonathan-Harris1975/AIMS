@@ -125,6 +125,17 @@ test("missing, duplicated, wrong-digest, stale and future original evidence cann
   assert.throws(() => websiteSeoRecoveryReferenceKeys(wrongParent), /prefix identity mismatch/);
 });
 
+test("original report key rejects regex metacharacters in the session segment", () => {
+  const f = fixture();
+  const hostile = structuredClone(f.parent);
+  hostile.sessionId = "session.*";
+  for (const [name, type] of [["digitalGrowth", "digital-growth"], ["seoAeoGeo", "seo-aeo-geo"], ["mobileUx", "mobile-ux"]]) {
+    hostile.stages[name].reportPrefix = `audits/_tmp/website/${hostile.sessionId}/${type}`;
+  }
+  hostile.finalReportKeys.json = `audits/website/2026-12/${hostile.sessionId}/website-audit.json`;
+  assert.throws(() => websiteSeoRecoveryReferenceKeys(hostile), /report key identity mismatch/);
+});
+
 test("crash between source snapshot, claim and index heals only the original admission", async () => {
   const f = fixture(), store = memoryStore();
   await store.write(f.snapshot.snapshotKey, f.snapshot);
