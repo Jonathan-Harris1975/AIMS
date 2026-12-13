@@ -31,10 +31,15 @@ uses the same private claim and allowance. Suite bearer authentication remains
 upstream. Duplicate requests, restarts and further monthly recovery events do
 not renew this allowance.
 
-Each finalisation attempt has hard limits of 25 minutes, 48 routed model
-requests, 90,000 requested output tokens and 1,200,000 input characters. A
-request reserves its counters durably before leaving the process; lost responses
-consume the reservation. Existing HIVE routing, Headroom, authorised models,
+Each finalisation attempt has hard limits of 25 minutes, 48 model-attempt
+reservations, 90,000 requested output tokens and 1,200,000 input characters. A
+route request reserves its first attempt before queue/Headroom waiting. Every
+actual provider POST, including compatibility, Flex and provider fallback,
+consumes that reservation or durably reserves an additional attempt and its
+full token/input allowance before transmission. Routed calls are counted
+separately. Lost responses and aborted reservations remain consumed; historical
+attempt counters without actual-provider accounting cannot authorise new model
+work. Existing HIVE routing, Headroom, authorised models,
 provider credit and stricter spending limits remain authoritative. A composed
 deadline signal spans queue waiting, Headroom and provider failover; a request
 cannot wait past expiry and then begin paid work. These are
@@ -58,17 +63,148 @@ acknowledgement does not close the audit.
 
 ### December 2026 legacy report
 
-The inspected failed December report retained JSON/HTML/PDF, its source session
-references and coverage totals, but not the exact original direct
-published-content scan, Council prompts, section checkpoint or media snapshot.
-The pre-change scanner collected page bodies in memory. Coverage counts and
-current object listings cannot reconstruct the bytes observed at that time.
+The inspected failed December report retained JSON/HTML/PDF, its six source
+session references, media evidence, visual-quality and podcast-growth results,
+and coverage totals. It did not retain the exact original direct
+published-content scan or an accepted Council section checkpoint. The missing
+scan comprises the original window, 21 page keys and modification times,
+normalised page content and links. The pre-change scanner collected that bundle
+in memory. Coverage counts and current object listings cannot reconstruct the
+bytes observed at that time.
 `freshnessLocked` records the original transaction; it is not a substitute for
 missing immutable evidence. The adapter therefore returns
 `hold-content-exact-input-snapshot-unavailable` for that historical record and
 never purchases a third source run or labels newly acquired data as original.
 If additional exact retained inputs are found, their provenance must be
 established before a separately reviewed import/recovery can be considered.
+
+## Governed linked Website SEO recovery
+
+The historical Website session
+`AUD-WEBSITE-acceptance-cea52942ed8f4a12-website` has a failed SEO stage. The
+retained stage report, workflow artefacts and job-store tombstone do not contain
+its complete analysis request: only 28 priority records remain from the 227
+original route records. The missing full route fields and exact original
+analysis observation time cannot be reconstructed from those artefacts.
+Existing exact-input checkpoint reuse is therefore unavailable for that
+historical attempt. Its job, failed reports and source evidence remain intact.
+
+The supported alternative is the narrower, explicitly versioned
+`website-seo-recovery/v1` policy. It permits **one SEO-only source dispatch per
+original failed Website session**, with no successor-of-successor allowance.
+It neither purchases another full audit nor changes the monthly recovery
+ledger, full-source attempt count or its adopted original session. The original
+Digital Growth and Mobile UX observations must be complete, loaded from their
+exact original private keys, unchanged and at most 14 days old. This age limit
+belongs to the linked-recovery policy; it does not certify those observations
+as current. Other failed required source stages prevent admission.
+
+### Admission and evidence
+
+Use suite bearer authentication for both routes. An audit workflow callback
+credential cannot authorise new source acquisition.
+
+```text
+GET  /audits/website/jobs/<original-session>/seo-recovery
+POST /audits/website/jobs/<original-session>/seo-recovery
+```
+
+The POST body contains exactly:
+
+```json
+{
+  "reason": "exact-analysis-inputs-unavailable",
+  "originalReportDigest": "<64-character canonical SHA-256 of the original final JSON>"
+}
+```
+
+`websiteRecoveryDigest()` sorts object keys recursively and hashes the resulting
+JSON. A raw object-storage ETag or a hash of prettified JSON is not that digest.
+The server verifies the real failed parent, original complete report identity,
+fixed website URL, absence of an accepted RAMS handoff and every required
+original source key/digest. Callers cannot choose another source URL, workflow,
+ref, model, source date or budget. Existing Website readiness and RAMS
+configuration gates apply before dispatch.
+
+The immutable original-source snapshot and conditional state are stored below
+`audits/_recovery/website-seo/<original-session>/`; a digest-bound successor index
+supports restart. The new session is deterministic:
+`AUD-WEBSITE-seo-recovery-<first 20 hex characters of websiteRecoveryDigest(original-session)>`.
+A permanent conditional dispatch claim is saved before the existing SEO
+workflow is called. Concurrent POSTs, a lost response, a restarted process or
+an expired deadline cannot dispatch a second source. An interrupted index write
+can be repaired without renewing the claim. Unknown dispatch stays held and
+can be resolved only through its genuine retained workflow/source evidence.
+
+The existing SEO analysis route persists the exact new request and its existing
+forensic policy/evidence digest, checkpoints and completed result. Durable phase
+claims prevent callbacks, GET reconciliation and manual finalisation from
+starting another analysis or Council. The real SEO workflow callback must match
+the admitted child/session/prefix, exact workflow path/event/ref/head and run
+identity. Its source timestamps must follow the admitted dispatch, and its
+report must contain the digest-verified real analysis result. A later
+contradictory child callback cannot replace the immutable accepted source
+receipt. Receipt replay can restore a lost successor projection without calling
+a model again.
+
+### Bounded work and report truth
+
+One original 75-minute deadline covers source observation, SEO analysis and
+Website Council. Across both phases the allowance is at most 64 model-attempt
+reservations, 20 paid model-attempt reservations, 240,000 requested output
+tokens and 3,000,000 input characters, with at most 12,000 requested output
+tokens per attempt. Each route request reserves before queue/Headroom work;
+every actual additional provider POST, including a compatibility or tier
+fallback, reserves again before network dispatch. `routeCalls` is recorded
+separately from `modelCalls`/`paidCalls`. Reservations remain consumed if a call
+never leaves the queue, is aborted, fails or has an uncertain response. Existing
+model assignments, Headroom, provider privacy/credit controls and stricter
+policies remain in force. Expiry aborts queued and active requests and projects
+`held-expired-unknown`; it never creates a new allowance.
+
+Only a genuinely completed new SEO source permits the existing Website Council
+to run. Independent Council verification remains required. JSON, HTML and the
+PDF rendered from that HTML all identify the original failed session, its
+retained source dates, the separate new SEO date/revision, source digests and
+recovery policy. They state that this is mixed observation evidence and does
+not certify a new current-production audit. Mixed linked reports cannot be
+adopted as a fresh monthly full run. The source snapshot and both old/new source
+artefacts survive successful RAMS completion and ordinary temporary cleanup.
+
+The existing RAMS dispatch uses the new linked report/session identity. Its
+stable idempotency contract and verified remediation completion remain
+authoritative. A durable readback-verified report manifest permits the existing
+`POST /audits/website/jobs/<successor>/rams/retry` to recover only a lost handoff;
+it cannot resynthesise the report or reacquire sources. An accepted dispatch,
+complete report or recorded finalisation is not itself verified RAMS success.
+
+### Safe deployed operation
+
+Inside the exact verified AIMS Koyeb runtime, use:
+
+```sh
+node -- scripts/recoverWebsiteSeo.js inspect ORIGINAL_SESSION ORIGINAL_REPORT_DIGEST EXPECTED_DEPLOYED_SHA
+node -- scripts/recoverWebsiteSeo.js start ORIGINAL_SESSION ORIGINAL_REPORT_DIGEST EXPECTED_DEPLOYED_SHA
+```
+
+The fixed script accepts only `none`, `inspect` and `start`. It compares the
+expected SHA with the runtime's own `KOYEB_GIT_SHA`, verifies the actual original
+job and private report digest, and uses only the local AIMS server. Suite
+credentials stay inside the runtime. There is no arbitrary URL, shell command,
+callback payload or state-edit option. `start` makes at most one POST, and a
+timeout or uncertain acknowledgement switches to GET inspection only. Repeating
+the workflow does not reset the server's permanent source claim. Logs expose
+identities, outcomes and counters rather than credentials or source content.
+
+When the existing deployment watch invokes this script, the recovery inputs
+must default to `none`, be eligible only on a manually requested main run, and
+execute after exact production revision verification. Automated CI/release
+reconciliation must leave this operational action disabled. A failed/uncertain
+operation must be recorded separately from successful deployment verification.
+Use `inspect` after uncertainty; do not change the original session/digest or
+delete its claim to buy another attempt. Missing original evidence, expiry,
+failed independent verification or an unresolved provider/RAMS receipt remains
+an explicit hold for the existing operations process.
 
 ## RAMS verified replacements
 
@@ -174,6 +310,34 @@ underlying receipt during GET. SMTP acceptance is expressly distinct from inbox
 delivery. Social publication counts do not certify unrelated service output or
 future reliability. Quality/cost/recovery fields are retained when the task
 receipt provides them; missing measures remain unavailable.
+
+### Deployed publishing-evidence readback
+
+The fixed runtime helper exposes the same reporting paths inside the exact
+verified AIMS deployment:
+
+```sh
+node -- scripts/collectPublishingOutcomeEvidence.js inspect 2026-12-07 2026-12-13 EXPECTED_DEPLOYED_SHA
+node -- scripts/collectPublishingOutcomeEvidence.js refresh 2026-12-07 2026-12-13 EXPECTED_DEPLOYED_SHA
+```
+
+Only `none`, `inspect` and `refresh` are accepted. The dates must be explicit,
+valid calendar dates spanning at most 46 days. The helper checks the runtime's
+own `KOYEB_GIT_SHA` and uses its existing suite bearer on the fixed loopback
+reporting paths. It cannot call a publish, render, recovery or scheduling route.
+`refresh` makes at most one POST; an uncertain acknowledgement is followed only
+by GET inspection. The endpoint's existing conditional cooldown, 48-request /
+45-second provider-read bound and private snapshot retention remain unchanged.
+
+Output contains only the requested period, observation timestamps, source ages,
+SLO counts/rates, operation-window status counts, provider request counts and
+the private projection/archive identity. Full slot receipts, account/provider
+IDs, page content and credentials remain outside workflow logs. A new archived
+snapshot is claimed only when the real refresh response identifies it; a
+cooldown or lost response is reported explicitly. `inspect` does not imply a
+new provider observation, and future/not-due slots remain visible in the counts.
+The existing deployment watch must default this optional operational action to
+`none` and require a manual main invocation after exact deployment verification.
 
 ## Verification and rollback
 

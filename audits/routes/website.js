@@ -7,7 +7,9 @@ import {
   retryWebsiteAuditFinalisation,
   retryWebsiteAuditRamsDispatch,
   startWebsiteAuditPipeline,
+  startWebsiteSeoRecovery,
 } from "../utils/websiteAuditPipeline.js";
+import { readWebsiteSeoRecovery, websiteSeoRecoveryStatus } from "../utils/websiteSeoRecovery.js";
 
 const router = express.Router();
 const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -45,6 +47,30 @@ router.post("/jobs/:sessionId/rams/retry", requestDedupe("audits:website:rams:re
 router.post("/jobs/:sessionId/finalise/retry", requestDedupe("audits:website:finalise:retry"), asyncRoute(async (req, res) => {
   const result = await retryWebsiteAuditFinalisation(req.params.sessionId);
   return res.status(202).json({ ok: true, auditType: "website", ...result });
+}));
+
+function requireSourceRecoveryOwner(req, res, next) {
+  if (req.aimsAuth?.strategy !== "suite-bearer") return res.status(403).json({ ok: false, error: "seo-source-recovery-requires-suite-bearer" });
+  next();
+}
+
+router.post("/jobs/:sessionId/seo-recovery", requireSourceRecoveryOwner, asyncRoute(async (req, res) => {
+  const readiness = getWebsiteAuditReadiness();
+  if (!readiness.ready) return res.status(503).json({ ok: false, error: "website-audit-not-ready", readiness });
+  if (Object.keys(req.body || {}).some(key => !["reason", "originalReportDigest"].includes(key))) {
+    return res.status(400).json({ ok: false, error: "unsupported-seo-recovery-parameter" });
+  }
+  return res.status(202).json(await startWebsiteSeoRecovery(req.params.sessionId, req.body));
+}));
+
+router.get("/jobs/:sessionId/seo-recovery", requireSourceRecoveryOwner, asyncRoute(async (req, res) => {
+  const state = await readWebsiteSeoRecovery(req.params.sessionId);
+  if (!state) return res.status(404).json({ ok: false, error: "seo-recovery-not-admitted" });
+  return res.json({ ok: true, originalSessionId: state.rootSessionId, sessionId: state.sessionId, createdAt: state.createdAt,
+    ...websiteSeoRecoveryStatus(state),
+    deadline: state.deadline, dispatch: state.dispatch, source: state.source,
+    analysis: { status: state.analysis.status, digest: state.analysis.digest, error: state.analysis.error },
+    finalisation: { status: state.finalisation.status, error: state.finalisation.error }, budget: state.budget });
 }));
 
 router.get("/jobs/:sessionId", asyncRoute(async (req, res) => {

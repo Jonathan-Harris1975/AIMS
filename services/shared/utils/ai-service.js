@@ -375,7 +375,8 @@ async function callOpenRouter(args) {
 }
 
 async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, messages, max_tokens, temperature, top_p,
-  response_format, headers, timeoutMs, reasoning, signal, relaxedParameters = false, avoidGoogleVertex = false, onUsage, standardTier = false }) {
+  response_format, headers, timeoutMs, reasoning, signal, relaxedParameters = false, avoidGoogleVertex = false,
+  onUsage, beforeProviderAttempt, standardTier = false }) {
   if (signal?.aborted) {
     throw signal.reason instanceof Error ? signal.reason : Object.assign(new Error("OpenRouter request aborted"), { name: "AbortError", code: "AI_REQUEST_ABORTED" });
   }
@@ -432,6 +433,17 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
     : DEFAULT_TIMEOUT_MS;
   const flexTimeoutMs = finiteEnvNumber("OPENROUTER_FLEX_TIMEOUT_MS", 180000, { min: 1000, max: 300000, integer: true });
   const effectiveTimeoutMs = serviceTier === "flex" ? Math.max(baseTimeoutMs, flexTimeoutMs) : baseTimeoutMs;
+  // An opt-in caller can durably reserve every actual HTTP attempt, including
+  // compatibility, tier and provider fallbacks. A denied reservation must not
+  // be reinterpreted as a reason to try a different provider.
+  if (typeof beforeProviderAttempt === "function") {
+    try { await beforeProviderAttempt({ routeKey, providerId, model, messages, max_tokens }); }
+    catch (cause) {
+      throw Object.assign(new Error(cause?.message || "Provider attempt reservation denied", { cause }),
+        { code: "AI_PROVIDER_ATTEMPT_DENIED", nonRetryable: true });
+    }
+  }
+  signal?.throwIfAborted();
   const controller = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => controller.abort(signal?.reason);
@@ -453,7 +465,7 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
         });
         return callOpenRouterAttempt({ routeKey, providerId, model, apiKey, messages,
           max_tokens, temperature, top_p, response_format, headers, timeoutMs,
-          reasoning, signal, relaxedParameters, avoidGoogleVertex: true, onUsage, standardTier });
+          reasoning, signal, relaxedParameters, avoidGoogleVertex: true, onUsage, beforeProviderAttempt, standardTier });
       }
       throw failure;
     }
@@ -558,6 +570,7 @@ async function requestWithProviders(routeName, {
   returnMetadata = false,
   validateContent,
   onUsage,
+  beforeProviderAttempt,
 } = {}) {
   const routeKey = resolveRouteKey(routeName);
   const repairRequest = prepareRepairRequest(routeKey, messages, { stage: section });
@@ -657,7 +670,7 @@ async function requestWithProviders(routeName, {
         const result = await callOpenRouter({ routeKey, providerId, model: provider.name, apiKey: provider.apiKey, messages: providerMessages, max_tokens: completionBudget, temperature, top_p,
            response_format, headers, timeoutMs, reasoning: learnedProfile?.mandatoryReasoning ? { effort: "low" } : reasoning,
            signal, relaxedParameters: compatibilityRelaxationUsed, preferredPortable: Boolean(learnedProfile),
-           onUsage: result => logReturnedUsage(result, compatibilityRelaxationUsed ? "relaxed" : "standard") });
+           beforeProviderAttempt, onUsage: result => logReturnedUsage(result, compatibilityRelaxationUsed ? "relaxed" : "standard") });
         if (typeof validateContent === "function") await validateContent(result.content, { routeName, routeKey, providerId, model: result.model || provider.name });
         const keyEnv = provider.apiKeyEnv || "provider-config";
         const credentialSource = `${providerId}:${keyEnv}`;
@@ -696,6 +709,7 @@ async function requestWithProviders(routeName, {
         } : result.content;
       } catch (err) {
         lastErr = err;
+        if (err?.code === "AI_PROVIDER_ATTEMPT_DENIED") { repairRequest.complete(null, "failed"); throw err; }
         if (signal?.aborted) {
           throw signal.reason instanceof Error ? signal.reason : err;
         }
@@ -729,6 +743,7 @@ async function requestWithProviders(routeName, {
               timeoutMs,
               signal,
               relaxedParameters: true,
+              beforeProviderAttempt,
               onUsage: result => logReturnedUsage(result, "relaxed"),
             });
             if (typeof validateContent === "function") await validateContent(relaxed.content, { routeName, routeKey, providerId, model: relaxed.model || provider.name });
@@ -763,6 +778,7 @@ async function requestWithProviders(routeName, {
             } : relaxed.content;
           } catch (relaxedError) {
             lastErr = relaxedError;
+            if (relaxedError?.code === "AI_PROVIDER_ATTEMPT_DENIED") { repairRequest.complete(null, "failed"); throw relaxedError; }
             if (signal?.aborted) {
               throw signal.reason instanceof Error ? signal.reason : relaxedError;
             }

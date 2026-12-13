@@ -42,6 +42,8 @@ export function monthlyAuditTrigger(kind, { key, auditMonth, recovery = false, n
 
 export function isVerifiedMonthlyCompletion(kind, job) {
   if (job?.status !== "completed") return false;
+  // A separately dated linked source recovery is not a new monthly source run.
+  if (kind === "website" && job.linkedRecovery) return false;
   const website = kind === "website";
   const evidence = website ? job : job.result;
   const dispatch = evidence?.ramsDispatch;

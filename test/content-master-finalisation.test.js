@@ -7,6 +7,7 @@ import { __contentMasterPipelineTestHooks } from "../audits/utils/contentMasterP
 import { readCompleteMonthlyReport, inspectContentFinalisation } from "../audits/utils/monthlyAuditRecoveryAdapters.js";
 import { normaliseMonthlyGrowthEvidence } from "../services/podcast-growth/monthlyEvidence.js";
 import { buildMonthlyMediaEvidence } from "../audits/utils/contentMasterMediaEvidence.js";
+import { testCredential } from "./helpers/testCredentials.js";
 
 process.env.R2_BUCKET_AUDITS = "audits";
 
@@ -147,6 +148,74 @@ test("model cost allowance is durably reserved before calls and cannot be renewe
   await assert.rejects(request("auditFinalReport", { max_tokens: 10000, messages: [], section: "test" }), /budget exhausted/);
   assert.equal(calls, 9);
   assert.equal((await f.store.read(claim.key)).value.attempts[0].requestedOutputTokens, 90000);
+});
+
+test("Content actual provider POSTs reserve every compatibility attempt and stop before exceeding the durable token budget", async () => {
+  const f = fixture();
+  await persistContentSourceSnapshot(f.snapshot, f.store);
+  const claim = await claimContentFinalisation(f.snapshot, f);
+  const originalDeadline = claim.state.attempts[0].deadline;
+  const oldFetch = globalThis.fetch;
+  const names = ["OPENROUTER_API_KEY", "OPENROUTER_API_BASE", "OPENROUTER_BASE_URL", "HEADROOM_ENABLED", "AUDIT_PAID_FINAL_MODEL"];
+  const oldEnv = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.OPENROUTER_API_KEY = testCredential("openrouter");
+  process.env.OPENROUTER_API_BASE = "https://openrouter.example/api/v1";
+  delete process.env.OPENROUTER_BASE_URL;
+  process.env.HEADROOM_ENABLED = "false";
+  process.env.AUDIT_PAID_FINAL_MODEL = "test/content-final";
+  let posts = 0;
+  globalThis.fetch = async (_url, options) => {
+    posts++;
+    const attempt = (await f.store.read(claim.key)).value.attempts[0];
+    assert.equal(attempt.calls.at(-1).status, "reserved");
+    assert.equal(JSON.parse(options.body).max_completion_tokens, 10000);
+    return [1, 9].includes(posts) ? { ok: false, status: 404, text: async () => "No endpoints found that can handle requested parameters" }
+      : { ok: true, json: async () => ({ choices: [{ message: { content: "verified response" }, finish_reason: "stop" }] }) };
+  };
+  try {
+    const { resilientRequest } = await import("../services/shared/utils/ai-service.js");
+    const request = budgetContentCouncilRequest(claim, resilientRequest);
+    const options = { max_tokens: 10000, messages: [{ role: "user", content: "original source evidence" }], response_format: { type: "json_object" } };
+    assert.equal(await request("auditFinalReport", options), "verified response");
+    let attempt = (await f.store.read(claim.key)).value.attempts[0];
+    assert.equal(attempt.modelCalls, 2); assert.equal(attempt.routeCalls, 1);
+    assert.equal(attempt.requestedOutputTokens, 20000);
+    assert.equal(attempt.inputCharacters, 2 * JSON.stringify(options.messages).length);
+    for (let i = 2; i < 8; i++) await request("auditFinalReport", options);
+    await assert.rejects(request("auditFinalReport", options), /budget exhausted/);
+    attempt = (await f.store.read(claim.key)).value.attempts[0];
+    assert.equal(posts, 9, "a denied compatibility POST must never reach the provider");
+    assert.equal(attempt.requestedOutputTokens, CONTENT_FINALISATION_POLICY.maxRequestedOutputTokens);
+    assert.equal(attempt.modelCalls, 9); assert.equal(attempt.routeCalls, 8);
+    assert.equal(attempt.calls.at(-1).status, "failed-or-uncertain");
+    assert.equal(attempt.deadline, originalDeadline);
+    assert.equal((await f.store.read(claim.key)).value.attempts.length, 1);
+  } finally {
+    globalThis.fetch = oldFetch;
+    for (const [name, value] of Object.entries(oldEnv)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+  }
+});
+
+test("legacy or inconsistent Content accounting cannot authorise another model request", async () => {
+  for (const corrupt of [
+    attempt => { delete attempt.providerAccounting; },
+    attempt => { delete attempt.routeCalls; },
+    attempt => { attempt.requestedOutputTokens--; },
+    attempt => { attempt.calls[0].requestId = "unbound-request"; },
+  ]) {
+    const f = fixture();
+    await persistContentSourceSnapshot(f.snapshot, f.store);
+    const claim = await claimContentFinalisation(f.snapshot, f);
+    await budgetContentCouncilRequest(claim, async () => "retained result")("auditFinalReport", { max_tokens: 100, messages: [] });
+    const before = f.objects.get(claim.key);
+    corrupt(before.value.attempts[0]);
+    const held = structuredClone(before);
+    let requests = 0;
+    const request = budgetContentCouncilRequest(claim, async () => { requests++; return "must not start"; });
+    await assert.rejects(request("auditFinalReport", { max_tokens: 100, messages: [] }), /accounting|incompatible/);
+    assert.equal(requests, 0);
+    assert.deepEqual(f.objects.get(claim.key), held, "incompatible accounting must not be reset or repaired into another allowance");
+  }
 });
 
 test("invalid remediation preserves valid sections; recovery uses exact inputs and produces one coherent handoff", async () => {

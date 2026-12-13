@@ -9,6 +9,7 @@ export const CONTENT_FINALISATION_POLICY = Object.freeze({
   maxModelCalls: 48, maxRequestedOutputTokens: 90000, maxInputCharacters: 1200000,
 });
 const SOURCE_NAMES = ["onBrand", "socialPerformance", "newsletter", "podcastEpisode", "podcastTranscript", "brandSocialCouncil"];
+const PROVIDER_ACCOUNTING = "actual-openrouter-post-reservations/v1";
 const missing = error => error?.$metadata?.httpStatusCode === 404 || ["NoSuchKey", "NotFound"].includes(error?.name || error?.code);
 const conflict = error => [409, 412].includes(error?.$metadata?.httpStatusCode) ||
   ["PreconditionFailed", "ConditionalRequestConflict"].includes(error?.name || error?.code);
@@ -105,6 +106,21 @@ export async function persistContentSourceSnapshot(snapshot, store = contentFina
     attempts: [], sections: {}, reviews: null, council: null, reportSet: null, handoff: null });
 }
 
+function validProviderAccounting(attempt) {
+  // Historical counters remain readable, but they cannot authorise new model
+  // work because they did not establish how many HTTP attempts were made.
+  if (attempt.providerAccounting === undefined) return true;
+  const calls = attempt.calls;
+  return attempt.providerAccounting === PROVIDER_ACCOUNTING && Number.isSafeInteger(attempt.routeCalls) && attempt.routeCalls >= 0 &&
+    Array.isArray(calls) && calls.every(call => typeof call.callId === "string" && typeof call.requestId === "string" &&
+      ["auditFinalReport", "auditEvidenceReview"].includes(call.route) && Number.isSafeInteger(call.maxTokens) && call.maxTokens > 0 && call.maxTokens <= 10000 &&
+      Number.isSafeInteger(call.characters) && call.characters >= 0 && ["reserved", "returned", "failed-or-uncertain"].includes(call.status)) &&
+    new Set(calls.map(call => call.callId)).size === calls.length && new Set(calls.map(call => call.requestId)).size === attempt.routeCalls &&
+    calls.every(call => calls.some(first => first.callId === call.requestId && first.requestId === call.requestId)) &&
+    calls.reduce((sum, call) => sum + call.maxTokens, 0) === attempt.requestedOutputTokens &&
+    calls.reduce((sum, call) => sum + call.characters, 0) === attempt.inputCharacters;
+}
+
 function checkedState(value, snapshot) {
   if (!value || value.schemaVersion !== "content-finalisation-state/v1" || value.validationPolicy !== CONTENT_FINALISATION_POLICY.version ||
       value.sessionId !== snapshot.sessionId || value.auditMonth !== snapshot.auditMonth || value.snapshotDigest !== snapshot.digest ||
@@ -114,7 +130,9 @@ function checkedState(value, snapshot) {
         attempt.modelCalls > CONTENT_FINALISATION_POLICY.maxModelCalls || !Number.isFinite(attempt.requestedOutputTokens) ||
         attempt.requestedOutputTokens < 0 || attempt.requestedOutputTokens > CONTENT_FINALISATION_POLICY.maxRequestedOutputTokens ||
         !Number.isFinite(attempt.inputCharacters) || attempt.inputCharacters < 0 || attempt.inputCharacters > CONTENT_FINALISATION_POLICY.maxInputCharacters ||
-        !Number.isFinite(Date.parse(attempt.deadline)))) throw new Error("Content finalisation state is incompatible with its source snapshot");
+        !Number.isFinite(Date.parse(attempt.deadline)) || !validProviderAccounting(attempt))) {
+    throw new Error("Content finalisation state is incompatible with its source snapshot");
+  }
   return value;
 }
 
@@ -134,7 +152,7 @@ export async function claimContentFinalisation(snapshot, { recovery = false, sto
     const owner = crypto.randomUUID();
     const attempt = { owner, kind: recovery ? "recovery" : "initial", startedAt: now.toISOString(),
       deadline: new Date(now.getTime() + CONTENT_FINALISATION_POLICY.maxElapsedMs).toISOString(), status: "running",
-      modelCalls: 0, requestedOutputTokens: 0, inputCharacters: 0, calls: [] };
+      providerAccounting: PROVIDER_ACCOUNTING, routeCalls: 0, modelCalls: 0, requestedOutputTokens: 0, inputCharacters: 0, calls: [] };
     const next = { ...state, attempts: [...state.attempts.map(a => a.status === "running" ? { ...a, status: "interrupted" } : a), attempt] };
     if (await store.write(key, next, record.etag)) return { claimed: true, owner, state: next, snapshot, key, store };
   }
@@ -159,25 +177,53 @@ export function budgetContentCouncilRequest(claim, request) {
     if (!["auditFinalReport", "auditEvidenceReview"].includes(route)) throw new Error("Unexpected Content Council model route");
     const tokens = Number(options.max_tokens);
     const characters = JSON.stringify(options.messages).length;
-    const state = await updateContentFinalisation(claim, current => {
+    const requestId = crypto.randomUUID();
+    let callId = requestId, providerAttempts = 0;
+    const reserve = (attemptTokens, attemptCharacters, provider = null) => updateContentFinalisation(claim, current => {
       const attempt = current.attempts.at(-1);
-      if (!(tokens > 0 && tokens <= 10000) || attempt.modelCalls + 1 > CONTENT_FINALISATION_POLICY.maxModelCalls ||
-          attempt.requestedOutputTokens + tokens > CONTENT_FINALISATION_POLICY.maxRequestedOutputTokens ||
-          attempt.inputCharacters + characters > CONTENT_FINALISATION_POLICY.maxInputCharacters) throw new Error("Content finalisation model budget exhausted");
-      attempt.modelCalls++;
-      attempt.requestedOutputTokens += tokens;
-      attempt.inputCharacters += characters;
-      attempt.calls.push({ section: options.section, route, maxTokens: tokens, reservedAt: new Date().toISOString(), status: "reserved" });
+      if (attempt.providerAccounting !== PROVIDER_ACCOUNTING) throw new Error("Legacy Content attempt lacks actual provider-attempt accounting; no further model work permitted");
+      const first = provider && providerAttempts === 0 ? attempt.calls.find(call => call.callId === requestId) : null;
+      const extraTokens = first ? Math.max(0, attemptTokens - first.maxTokens) : attemptTokens;
+      const extraCharacters = first ? Math.max(0, attemptCharacters - first.characters) : attemptCharacters;
+      if (!Number.isSafeInteger(attemptTokens) || !(attemptTokens > 0 && attemptTokens <= 10000) ||
+          !Number.isSafeInteger(attemptCharacters) || attemptCharacters < 0 ||
+          attempt.modelCalls + Number(!first) > CONTENT_FINALISATION_POLICY.maxModelCalls ||
+          attempt.requestedOutputTokens + extraTokens > CONTENT_FINALISATION_POLICY.maxRequestedOutputTokens ||
+          attempt.inputCharacters + extraCharacters > CONTENT_FINALISATION_POLICY.maxInputCharacters) throw new Error("Content finalisation model budget exhausted");
+      attempt.requestedOutputTokens += extraTokens;
+      attempt.inputCharacters += extraCharacters;
+      if (first) {
+        first.maxTokens += extraTokens; first.characters += extraCharacters;
+        Object.assign(first, provider);
+      } else {
+        if (!provider) attempt.routeCalls++;
+        else {
+          const previous = attempt.calls.find(call => call.callId === callId);
+          if (previous) previous.status = "failed-or-uncertain";
+        }
+        attempt.modelCalls++;
+        attempt.calls.push({ callId: provider ? crypto.randomUUID() : requestId, requestId, section: options.section, route,
+          maxTokens: attemptTokens, characters: attemptCharacters, reservedAt: new Date().toISOString(), status: "reserved", ...provider });
+      }
       return current;
     });
-    const index = state.attempts.at(-1).calls.length - 1;
+    const state = await reserve(tokens, characters);
     try {
       const remaining = Date.parse(state.attempts.at(-1).deadline) - Date.now();
       if (remaining <= 0) throw new Error("Content finalisation deadline expired before its request");
       const deadlineSignal = AbortSignal.timeout(remaining);
       const signal = options.signal ? AbortSignal.any([options.signal, deadlineSignal]) : deadlineSignal;
       signal.throwIfAborted();
-      const pending = request(route, { ...options, signal, timeoutMs: Math.min(options.timeoutMs || 90000, remaining), maxRetries: 0 });
+      const pending = request(route, { ...options, signal, timeoutMs: Math.min(options.timeoutMs || 90000, remaining), maxRetries: 0,
+        beforeProviderAttempt: async attempt => {
+          if (attempt.routeKey !== route) throw new Error("Content provider route changed");
+          await options.beforeProviderAttempt?.(attempt);
+          const recorded = await reserve(Number(attempt.max_tokens), JSON.stringify(attempt.messages).length,
+            { providerId: attempt.providerId, model: attempt.model, providerAttempt: true });
+          callId = recorded.attempts.at(-1).calls.filter(call => call.requestId === requestId).at(-1).callId;
+          providerAttempts++;
+          signal.throwIfAborted();
+        } });
       const result = await new Promise((resolve, reject) => {
         const abort = () => reject(signal.reason);
         signal.addEventListener("abort", abort, { once: true });
@@ -185,13 +231,13 @@ export function budgetContentCouncilRequest(claim, request) {
         if (signal.aborted) abort();
       });
       await updateContentFinalisation(claim, current => {
-        current.attempts.at(-1).calls[index].status = "returned";
+        current.attempts.at(-1).calls.find(call => call.callId === callId).status = "returned";
         return current;
       });
       return result;
     } catch (error) {
       await updateContentFinalisation(claim, current => {
-        current.attempts.at(-1).calls[index].status = "failed-or-uncertain";
+        current.attempts.at(-1).calls.find(call => call.callId === callId).status = "failed-or-uncertain";
         return current;
       }, { allowExpired: true }).catch(() => {});
       throw error;

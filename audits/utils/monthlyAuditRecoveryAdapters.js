@@ -61,6 +61,7 @@ export async function readCompleteMonthlyReport(kind, sessionId, month, {
   if (report?.sessionId !== sessionId || report.schemaVersion !== `${base}-report/v2`) {
     throw new Error("Saved monthly audit report identity mismatch");
   }
+  if (kind === "website" && report.linkedRecovery) return null;
   const sourceComplete = kind === "website"
     ? report.websiteUrl === "https://jonathan-harris.online" && report.reportStatus === "complete" && report.sourceStageHealth?.ok === true &&
       report.council?.synthesisMode === "ai-council" && report.operational?.ramsDispatchPermitted === true
@@ -132,7 +133,7 @@ export function makeMonthlyAuditAdapters(kind, req) {
     store: monthlyAuditLedger,
     async findLegacy(month) {
       await refreshJobStoreFromState();
-      const candidates = getPublicJobsByType(type).filter(job => inMonth(job, month) &&
+      const candidates = getPublicJobsByType(type).filter(job => !job.linkedRecovery && inMonth(job, month) &&
         (!website || job.websiteUrl === "https://jonathan-harris.online"));
       // Never displace an existing active session or verified delivery.
       candidates.sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0));
