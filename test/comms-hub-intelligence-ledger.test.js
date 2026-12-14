@@ -261,6 +261,7 @@ test("conversation decision lookup exposes only redacted correction references a
   assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
   assert.equal((await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions?limit=51`)).status, 400);
   const correction = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "conversation-contract-test-001")
     .send({ category: "tone", correctionType: "edited" });
   assert.equal(correction.status, 201);
   assert.equal(correction.body.correction.decisionId, recorded.decisionId);
