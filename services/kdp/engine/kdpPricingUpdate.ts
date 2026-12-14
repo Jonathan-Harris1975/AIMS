@@ -63,7 +63,7 @@ type ExactUkPriceIntent = {
 }
 
 export class KdpGuardedPricePreflightError extends KdpClientError {
-  constructor(message: string, code: string) {
+  constructor(message: string, code = 'pricing_preflight_unverified') {
     const stableCode = String(code || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)
     super(message, stableCode || 'pricing_preflight_unverified')
     this.name = 'KdpGuardedPricePreflightError'
