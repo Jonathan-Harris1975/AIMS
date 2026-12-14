@@ -82,6 +82,31 @@ test("attribution expiry is append-only, bounded, and idempotent", async () => {
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='expired_no_signal'").results[0].count, 1);
 });
 
+test("conversation decision lookup exposes only redacted correction references and honours the capture flag", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const conversationId = stableId("cnv", "decision-lookup-test");
+  d1.query("INSERT INTO comms_hub_conversations (id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json) VALUES (?, 'email','onecom','general_enquiry','open','con_contact','Subject','source:lookup','2026-12-01','2026-12-01','2026-12-01','{}')", [conversationId]);
+  const repository = new CommsOperationsRepository(d1);
+  const recorded = await repository.recordAutonomyOutcome({ conversationId, channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq" });
+  const context = { config: { suiteRole: "operator", intelligenceLedgerEnabled: true }, operationsRepository: repository, auditService: { async record() {} } };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const endpoint = "/comms-hub/intelligence/conversations/" + conversationId + "/decisions";
+  const result = await request(app).get(endpoint);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
+  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
+  assert.equal((await request(app).get(endpoint + "?limit=51")).status, 400);
+  context.config.intelligenceLedgerEnabled = false;
+  const disabled = await request(app).get(endpoint);
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(disabled.body, { ok: true, enabled: false, decisions: [] });
+});
+
 test("intelligence API exposes disabled state and accepts only bounded operator corrections", async () => {
   const d1 = new SqliteD1();
   seedConversation(d1);
