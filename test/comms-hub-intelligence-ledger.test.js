@@ -144,6 +144,20 @@ test("intelligence ledger captures only approved correction categories and aggre
   assert.equal(metrics.corrections[0].correction_category, "tone");
 });
 
+test("intelligence metrics count absent attribution projections as missing, not zero", async () => {
+  const d1 = new SqliteD1();
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (decision_id,service_key,channel,intent_code,action_class,decision_code,occurred_at)
+    VALUES ('dec_without_projection','comms_hub','email','unknown','autonomous','auto_sent','2026-12-01T10:00:00.000Z')`);
+  const repository = new CommsOperationsRepository(d1);
+  const metrics = await new CommsHubMetricsService({ context: {
+    config: { intelligenceLedgerEnabled: true }, operationsRepository: repository,
+  } }).getIntelligence({ from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z" });
+  assert.deepEqual(metrics.attribution, { pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 1 });
+  assert.equal(metrics.queryComplete, true);
+  assert.equal(metrics.attributionSummary, "pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 1");
+});
+
 test("suppression removes erasable identity links while keeping anonymous facts", async () => {
   const d1 = new SqliteD1();
   seedConversation(d1);

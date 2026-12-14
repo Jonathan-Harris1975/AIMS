@@ -1796,9 +1796,11 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         FROM comms_hub_outcome_events o JOIN comms_hub_decision_records d USING(decision_id)
         WHERE d.occurred_at >= ? AND d.occurred_at < ?
         GROUP BY o.outcome_code,o.source_class,o.trust_level ORDER BY o.outcome_code,o.source_class,o.trust_level`, [from,to]),
-      this.d1.query(`SELECT p.status,COUNT(*) AS count FROM comms_hub_attribution_projection p
-        JOIN comms_hub_decision_records d USING(decision_id)
-        WHERE d.occurred_at >= ? AND d.occurred_at < ? GROUP BY p.status`, [from,to]),
+      this.d1.query(`SELECT COALESCE(p.status,'missing') AS status,COUNT(*) AS count
+        FROM comms_hub_decision_records d
+        LEFT JOIN comms_hub_attribution_projection p USING(decision_id)
+        WHERE d.occurred_at >= ? AND d.occurred_at < ?
+        GROUP BY COALESCE(p.status,'missing')`, [from,to]),
       this.d1.query(`SELECT c.correction_category,c.correction_type,COUNT(*) AS count
         FROM comms_hub_operator_corrections c JOIN comms_hub_decision_records d USING(decision_id)
         WHERE d.occurred_at >= ? AND d.occurred_at < ?
