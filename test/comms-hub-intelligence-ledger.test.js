@@ -97,7 +97,8 @@ test("conversation decision lookup exposes only redacted correction references a
   const result = await request(app).get(endpoint);
   assert.equal(result.status, 200);
   assert.equal(result.body.enabled, true);
-  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
+  assert.equal(result.body.decisions[0].attribution_status, "pending");
   assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
   assert.equal((await request(app).get(endpoint + "?limit=51")).status, 400);
   context.config.intelligenceLedgerEnabled = false;
@@ -196,6 +197,7 @@ test("intelligence metrics count absent attribution projections as missing, not 
   assert.equal(metrics.queryComplete, true);
   assert.equal(metrics.attributionSummary, "pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 1");
 });
+
 test("suppression removes erasable identity links while keeping anonymous facts", async () => {
   const d1 = new SqliteD1();
   seedConversation(d1);

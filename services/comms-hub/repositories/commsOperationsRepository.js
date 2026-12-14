@@ -97,7 +97,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       )`);
       params.push(aiStatus);
     }
-    if (tag) {      clauses.push(`EXISTS (
+    if (tag) {
+      clauses.push(`EXISTS (
         SELECT 1 FROM comms_hub_conversation_tags ct
         JOIN comms_hub_tags t ON t.id = ct.tag_id
         WHERE ct.conversation_id = c.id AND t.tag_key = ? AND t.active = 1
@@ -197,6 +198,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     }
     return updated;
   }
+
   async assignConversation({ conversationId, ownerType, ownerId, teamId = null, actor, expectedVersion = null, at = nowIso() }) {
     if (!new Set(["person", "team", "automation"]).has(ownerType)) {
       throw new CommsHubError(400, "assignment_owner_type_invalid", "Assignment owner type is invalid.");
@@ -295,7 +297,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         WHERE n.conversation_id = ? AND n.deleted_at IS NULL
         GROUP BY n.id
         ORDER BY n.created_at ASC`,
-      [conversationId]    );
+      [conversationId]
+    );
     return rows(result).map((row) => ({
       ...row,
       mentions: String(row.mentioned_actors || "").split(",").filter(Boolean),
@@ -394,6 +397,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     );
     return rows(result)[0] || null;
   }
+
   async getAttachmentObject(attachmentId) {
     const result = await this.d1.query(
       `SELECT ao.*, a.filename, a.provider, a.status AS attachment_status
@@ -494,6 +498,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     );
     return rows(result).map((row) => ({ ...row, details: parseJson(row.details_json, {}) }));
   }
+
   async upsertWorkflowDefinition(definition) {
     const result = await this.d1.query(
       `INSERT INTO comms_hub_workflow_definitions
@@ -592,7 +597,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         (id, conversation_id, action_type, payload_json, due_at, status, attempts, max_attempts,
          idempotency_key, next_attempt_at, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'scheduled', 0, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(idempotency_key) DO NOTHING       RETURNING *`,
+       ON CONFLICT(idempotency_key) DO NOTHING
+       RETURNING *`,
       [action.id, action.conversationId || null, action.actionType, json(action.payload || {}), action.dueAt,
         action.maxAttempts || 8, action.idempotencyKey, action.dueAt, action.actor, action.createdAt, action.createdAt]
     );
@@ -691,7 +697,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const result = await this.d1.query(
       `UPDATE comms_hub_delayed_actions
           SET status = 'scheduled', attempts = 0, next_attempt_at = ?, due_at = ?,
-              lease_owner = NULL, lease_expires_at = NULL,              failure_class = NULL, error = NULL, updated_at = ?
+              lease_owner = NULL, lease_expires_at = NULL,
+              failure_class = NULL, error = NULL, updated_at = ?
         WHERE id = ? AND status IN ('failed','quarantined')
           AND NOT EXISTS (
             SELECT 1 FROM comms_hub_conversations c
@@ -790,7 +797,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async upsertSlaPolicy(policy) {
     const result = await this.d1.query(
-      `INSERT INTO comms_hub_sla_policies        (id, policy_key, channel, priority_label, first_response_minutes, resolution_minutes,
+      `INSERT INTO comms_hub_sla_policies
+        (id, policy_key, channel, priority_label, first_response_minutes, resolution_minutes,
          business_hours_json, active, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(policy_key) DO UPDATE SET
@@ -889,7 +897,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          LEFT JOIN comms_hub_conversation_operations o ON o.conversation_id = c.id
          LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
         WHERE (c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))
-          AND (              (o.operational_status = 'resolved' AND o.resolved_at IS NOT NULL AND o.resolved_at < ?)
+          AND (
+              (o.operational_status = 'resolved' AND o.resolved_at IS NOT NULL AND o.resolved_at < ?)
            OR (c.status = 'closed' AND c.updated_at < ? AND COALESCE(o.operational_status, '') <> 'archived')
         )
         ORDER BY COALESCE(o.resolved_at, c.updated_at) ASC
@@ -988,7 +997,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const otherResult = await this.d1.query(
       `SELECT COUNT(*) AS count FROM comms_hub_conversations WHERE contact_id = ? AND id <> ?`,
       [contactId, conversationId]
-    );    const redactContact = Number(rows(otherResult)[0]?.count || 0) === 0;
+    );
+    const redactContact = Number(rows(otherResult)[0]?.count || 0) === 0;
     const statements = [
       {
         sql: `UPDATE comms_hub_messages SET sender = NULL, recipients_json = '[]', body_text = '[deleted]', body_html = NULL,
@@ -1087,7 +1097,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
               WHERE conversation_id = ?`,
         params: [conversationId],
       },
-      {        sql: `UPDATE comms_hub_ai_runs
+      {
+        sql: `UPDATE comms_hub_ai_runs
                 SET rationale = NULL, error = NULL, metadata_json = '{"retention":"deleted"}'
               WHERE conversation_id = ?`,
         params: [conversationId],
@@ -1186,7 +1197,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
                     metadata_json = '{"retention":"deleted"}'
               WHERE conversation_id = ?`,
         params: [conversationId],
-      },      {
+      },
+      {
         sql: `UPDATE comms_hub_quarantine_items
                 SET payload_reference = NULL, error_message = NULL,
                     metadata_json = '{"retention":"deleted"}', updated_at = ?
@@ -1285,7 +1297,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         LEFT JOIN comms_hub_notifications n ON a.action_type = 'notification_email'
           AND n.id = json_extract(CASE WHEN json_valid(a.payload_json) THEN a.payload_json ELSE '{}' END, '$.notificationId')
         WHERE a.id = source_id AND (a.status = 'leased' OR a.failure_class = 'uncertain'
-          OR n.email_delivery_status IN ('sending','reconciliation_required'))      )`;
+          OR n.email_delivery_status IN ('sending','reconciliation_required'))
+      )`;
     const result = await this.d1.batch([
       {
         sql: `UPDATE comms_hub_quarantine_attempts SET outcome = 'blocked',
@@ -1384,7 +1397,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   async getNotification(id) {
     const result = await this.d1.query(`SELECT * FROM comms_hub_notifications WHERE id = ?`, [id]);
     const notification = rows(result)[0] || null;
-    return notification ? { ...notification, metadata: parseJson(notification.metadata_json, {}) } : null;  }
+    return notification ? { ...notification, metadata: parseJson(notification.metadata_json, {}) } : null;
+  }
 
   async markNotificationEmailState({ id, status, providerMessageId = null, failureClass = null, error = null, at = nowIso() }) {
     const sent = status === 'sent';
@@ -1483,7 +1497,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         thread.providerThreadKey, thread.internetMessageId || null, json(thread.references || []),
         thread.lastUid || null, thread.createdAt, thread.updatedAt || thread.createdAt,
         json(thread.metadata || {})]
-    );    return rows(result)[0] || null;
+    );
+    return rows(result)[0] || null;
   }
 
   async findEmailThread({ accountKey, mailbox, providerThreadKey, internetMessageId = "" }) {
@@ -1583,6 +1598,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     // newest. Cursor-based sync remains forward-only and already arrives ASC.
     return incremental ? messages : messages.reverse();
   }
+
   async updateChatTakeover({ conversationId, mode, actor = null, at = nowIso() }) {
     const result = await this.d1.query(
       `UPDATE comms_hub_chat_sessions
@@ -1681,7 +1697,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     ]);
     const automationRow = rows(automation)[0] || {};
     const total = Number(automationRow.total || 0);
-    return {      period: { from, to },
+    return {
+      period: { from, to },
       volume: rows(volume)[0] || { conversations: 0, messages: 0 },
       responseTime: rows(response)[0] || { average_seconds: null, measured: 0 },
       resolutionTime: rows(resolution)[0] || { average_seconds: null, resolved: 0 },
@@ -1780,7 +1797,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   async intelligenceMetrics({ from, to }) {
     const [decisions, outcomes, attribution, corrections] = await Promise.all([
       this.d1.query(`SELECT service_key,channel,action_class,decision_code,COUNT(*) AS count
-        FROM comms_hub_decision_records WHERE occurred_at >= ? AND occurred_at < ?        GROUP BY service_key,channel,action_class,decision_code ORDER BY service_key,channel,action_class,decision_code`, [from,to]),
+        FROM comms_hub_decision_records WHERE occurred_at >= ? AND occurred_at < ?
+        GROUP BY service_key,channel,action_class,decision_code ORDER BY service_key,channel,action_class,decision_code`, [from,to]),
       this.d1.query(`SELECT o.outcome_code,o.source_class,o.trust_level,COUNT(*) AS count
         FROM comms_hub_outcome_events o JOIN comms_hub_decision_records d USING(decision_id)
         WHERE d.occurred_at >= ? AND d.occurred_at < ?
@@ -1908,7 +1926,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
           params: [statusEventId,decisionId,at,decisionId] },
         { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
           SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-          params: [decisionId,at,decisionId] },        { sql: `INSERT OR IGNORE INTO comms_hub_outcome_events(outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
+          params: [decisionId,at,decisionId] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_outcome_events(outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
           SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
           params: [outcomeEventId,decisionId,safeDecision,safeDecision === "accepted" ? "authoritative" : "trusted",at,decisionId] },
       ]);
@@ -2007,7 +2026,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          provider_message_id, received_at, created_at, metadata_json)
        VALUES (?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?)
        RETURNING *`,
-      [id, conversationId, sender || null, json(recipients || []), subject || '', bodyText || '', bodyHtml,        providerMessageId, receivedAt, receivedAt, json(metadata)]
+      [id, conversationId, sender || null, json(recipients || []), subject || '', bodyText || '', bodyHtml,
+        providerMessageId, receivedAt, receivedAt, json(metadata)]
     );
     await this.d1.query(
       `UPDATE comms_hub_conversations SET updated_at = ?, last_message_at = ? WHERE id = ?`,
@@ -2106,7 +2126,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   }
 
   async claimEmailPollState({ accountKey, mailbox, workerId, now, leaseExpiresAt, allowEarly = false }) {
-    const result = await this.d1.query(      `INSERT INTO comms_hub_email_poll_state
+    const result = await this.d1.query(
+      `INSERT INTO comms_hub_email_poll_state
         (account_key, mailbox, last_uid, next_attempt_at, attempts, lease_owner, lease_expires_at, created_at, updated_at)
        VALUES (?, ?, 0, ?, 1, ?, ?, ?, ?)
        ON CONFLICT(account_key, mailbox) DO UPDATE SET

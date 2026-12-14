@@ -97,7 +97,8 @@ export function createCommsHubRouter({
         status: configuration.status,
         forms: configuration.forms,
         zernio: Object.fromEntries(Object.entries(configuration.zernio).map(([family, state]) => [family, {
-          enabled: state.enabled,          status: state.status,
+          enabled: state.enabled,
+          status: state.status,
           platforms: state.platforms,
         }])),
       },
@@ -196,7 +197,8 @@ export function createCommsHubRouter({
             if (active.config.formSmartProcessingEnabled && active.formProcessingService) {
               const formResult = await active.formProcessingService.processConversation(processed.intake.conversationId);
               log.info("commsHub.formProcessing.complete", {
-                correlationId,                conversationId: processed.intake.conversationId,
+                correlationId,
+                conversationId: processed.intake.conversationId,
                 processed: Boolean(formResult?.processed),
                 sent: Boolean(formResult?.sent),
                 status: formResult?.status || null,
@@ -295,7 +297,8 @@ export function createCommsHubRouter({
         ok: true,
         accepted: true,
         duplicate: result.duplicate,
-        test: result.test,        correlationId,
+        test: result.test,
+        correlationId,
       });
     } catch (error) {
       const output = publicError(error);
@@ -394,7 +397,8 @@ export function createCommsHubRouter({
           forms: 3,
           r2Bucket: active.config.r2BucketName,
           archiveWorkerEnabled: active.config.archiveWorkerEnabled,
-          monthEndArchiveEnabled: active.config.monthEndArchiveEnabled,          socialPollWorkerEnabled: active.config.socialPollWorkerEnabled,
+          monthEndArchiveEnabled: active.config.monthEndArchiveEnabled,
+          socialPollWorkerEnabled: active.config.socialPollWorkerEnabled,
           d1Transport: active.config.d1ProxyUrl ? "worker-data-plane" : "cloudflare-rest",
           zernio: Object.fromEntries(Object.entries(active.config.zernioFamilies).map(([family, value]) => [family, {
             enabled: value.enabled,
@@ -493,7 +497,8 @@ export function createCommsHubRouter({
             platforms: [...family.platforms],
             webhookPath: `/comms-hub/intake/zernio/${name}`,
             webhookEvents: zernioWebhookEventsForFamily(name).filter((event) => event !== "webhook.test"),
-          }])        ),
+          }])
+        ),
         channels: Object.fromEntries(
           Object.entries(SOCIAL_CHANNEL_CAPABILITIES).map(([platform, capabilities]) => [platform, {
             family: capabilities.family,
@@ -593,6 +598,7 @@ export function createCommsHubRouter({
       return res.status(200).json({ ok: true, service: "comms-hub", result });
     } catch (error) { next(error); }
   });
+
   router.post("/conversations/:conversationId/ai/analyse", permit("manage_workflows"), async (req, res, next) => {
     const startedAt = Date.now();
     try {
@@ -691,7 +697,8 @@ export function createCommsHubRouter({
   router.get("/archives/conversations/:conversationId", permit("read_conversation"), async (req, res, next) => {
     try {
       const conversationId = validConversationId(req.params.conversationId);
-      if (!conversationId) throw new CommsHubError(400, "conversation_id_invalid", "Conversation ID is invalid.");      const archive = await contextProvider().operationsService.archivedConversation(conversationId, req);
+      if (!conversationId) throw new CommsHubError(400, "conversation_id_invalid", "Conversation ID is invalid.");
+      const archive = await contextProvider().operationsService.archivedConversation(conversationId, req);
       return res.status(200).json({ ok: true, service: "comms-hub", archive });
     } catch (error) { next(error); }
   });
@@ -790,7 +797,8 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
-  router.post("/backups/run", permit("run_backups"), async (req, res, next) => {    try {
+  router.post("/backups/run", permit("run_backups"), async (req, res, next) => {
+    try {
       const backup = await contextProvider().backupService.runBackup({ actor: authenticatedActor(req) });
       return res.status(201).json({ ok: true, service: "comms-hub", backup });
     } catch (error) { next(error); }
@@ -889,7 +897,8 @@ export function createCommsHubRouter({
   });
 
   router.delete("/contacts/:contactId", permit("manage_retention"), async (req, res, next) => {
-    try {      const contactId = boundedId(req.params.contactId, "ctc");
+    try {
+      const contactId = boundedId(req.params.contactId, "ctc");
       if (!contactId) throw new CommsHubError(400, "contact_id_invalid", "Contact ID is invalid.");
       return res.json({ ok: true, result: await contextProvider().operationsService.deleteContact(contactId, req) });
     } catch (error) { next(error); }
@@ -988,7 +997,8 @@ export function createCommsHubRouter({
       if (req.body?.manual === true && (!active.config.emailPollWorkerEnabled || worker.account?.enabled !== true)) {
         throw new CommsHubError(409, "email_poll_disabled", "The managed mailbox poller is disabled by configuration.", {
           failureClass: "permanent",
-          publicMessage: "Email polling is disabled by configuration.",        });
+          publicMessage: "Email polling is disabled by configuration.",
+        });
       }
       const result = await worker.runOnce({
         limit: Number(req.body?.limit || 0) || undefined,
@@ -1087,7 +1097,8 @@ export function createCommsHubRouter({
       const destination = String(req.body?.destination || "").trim().slice(0, 500);
       const folders = await client.listMailboxes();
       const selectable = new Set(folders.filter((folder) => folder.selectable).map((folder) => folder.name));
-      if (!selectable.has(mailbox) || !selectable.has(destination) || mailbox === destination) throw new CommsHubError(422, "manual_mail_move_invalid", "Choose a valid destination folder.");      await client.moveMessage({ mailbox, uid: req.params.uid, destination });
+      if (!selectable.has(mailbox) || !selectable.has(destination) || mailbox === destination) throw new CommsHubError(422, "manual_mail_move_invalid", "Choose a valid destination folder.");
+      await client.moveMessage({ mailbox, uid: req.params.uid, destination });
       return res.json({ ok: true, account: key, uid: Number(req.params.uid), folder: mailbox, destination });
     } catch (error) { next(error); }
   });
@@ -1186,7 +1197,8 @@ export function createCommsHubRouter({
     catch (error) { next(error); }
   });
 
-  router.post("/conversations/:conversationId/workflows/:key/start", permit("manage_workflows"), async (req, res, next) => {    try { return res.status(201).json({ ok: true, run: await contextProvider().workflowEngineService.startDefinition({ conversationId: req.params.conversationId, key:
+  router.post("/conversations/:conversationId/workflows/:key/start", permit("manage_workflows"), async (req, res, next) => {
+    try { return res.status(201).json({ ok: true, run: await contextProvider().workflowEngineService.startDefinition({ conversationId: req.params.conversationId, key:
        req.params.key, data: req.body?.data || {}, idempotencyKey: req.get("idempotency-key") || "" }, req.commsIdentity) }); }
     catch (error) { next(error); }
   });
@@ -1285,6 +1297,7 @@ export function createCommsHubRouter({
     try { return res.json({ ok: true, result: await contextProvider().governanceService.deleteConversation({ conversationId: req.params.conversationId, actor: req.commsIdentity.actor }) }); }
     catch (error) { next(error); }
   });
+
   router.post("/retention/drain", permit("manage_retention"), async (req, res, next) => {
     try { return res.json({ ok: true, ...(await contextProvider().retentionWorker.runOnce({ limit: Number(req.body?.limit || 0) || undefined })) }); }
     catch (error) { next(error); }
@@ -1429,7 +1442,8 @@ export function createCommsHubRouter({
   });
 
   router.post("/intelligence/decisions/:decisionId/corrections", permit("send_reply"), async (req, res, next) => {
-    try {      const context = contextProvider();
+    try {
+      const context = contextProvider();
       if (context.config?.intelligenceLedgerEnabled !== true) {
         return res.status(409).json({ ok: false, error: "intelligence_capture_disabled", message: "Intelligence capture is disabled." });
       }
@@ -1528,7 +1542,8 @@ export function createCommsHubRouter({
 
   router.get("/ui/bootstrap", permit("read_queue"), async (req, res, next) => {
     try {
-      const [queue, notifications] = await Promise.all([        contextProvider().operationsService.queue({ limit: 50 }, req),
+      const [queue, notifications] = await Promise.all([
+        contextProvider().operationsService.queue({ limit: 50 }, req),
         contextProvider().notificationService.list({
           actor: req.commsIdentity.actor,
           includeOwnerSystem: canReadOwnerSystemNotifications(req.commsIdentity),
