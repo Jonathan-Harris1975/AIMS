@@ -162,7 +162,7 @@ export function requireFreshPricingAsin(pricingAsin: string, expectedAsin: strin
   const observed = verifiedRefAsin(pricingAsin)
   const expected = verifiedRefAsin(expectedAsin)
   if (!observed || !expected || observed !== expected) {
-    throw new KdpClientError('The authenticated KDP pricing page did not independently confirm the expected ASIN.')
+    throw new KdpClientError('The authenticated KDP pricing page did not independently confirm the expected ASIN.', 'pricing_form_asin_unverified')
   }
   return observed
 }
