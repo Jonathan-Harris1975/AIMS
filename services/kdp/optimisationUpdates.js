@@ -125,9 +125,10 @@ export async function processOptimisation(key, intent, {
     const current = await sync(intent.titleId, 'kindle', intent.asin);
     if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
     if (!/^live$/i.test(current.publishingStatus || '')) {
-      intent.seenNonLive = true; await persist(); return { status: 'awaiting_publication' };
+      return { status: 'awaiting_publication' };
     }
-    if (!intent.submission?.published && !intent.seenNonLive && !intent.details.description && !Object.keys(intent.prices).length)
+    // A click result or non-live status is not proof of submission of private keyword fields.
+    if (!intent.details.description && !Object.keys(intent.prices).length)
       return { status: 'awaiting_submission_acknowledgement' };
     if (intent.details.description && norm(current.description) !== norm(intent.details.description)) return { status: 'awaiting_metadata' };
     if (intent.details.keywords && JSON.stringify((current.keywords || []).map(norm).filter(Boolean)) !== JSON.stringify(intent.details.keywords.map(norm))) return { status: 'awaiting_keywords' };
