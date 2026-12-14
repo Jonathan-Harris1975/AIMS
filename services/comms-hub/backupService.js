@@ -10,6 +10,14 @@ const REQUIRED_RESTORE_TABLES = Object.freeze([
   "comms_hub_approvals",
   "comms_hub_backup_runs",
 ]);
+const OPTIONAL_RESTORE_TABLES = Object.freeze([
+  "comms_hub_decision_records",
+  "comms_hub_outcome_events",
+  "comms_hub_attribution_status_events",
+  "comms_hub_attribution_projection",
+  "comms_hub_operator_corrections",
+  "comms_hub_decision_subject_links",
+]);
 
 function dayPrefix(date) {
   return `${date.getUTCFullYear()}/${String(date.getUTCMonth() + 1).padStart(2, "0")}/${String(date.getUTCDate()).padStart(2, "0")}`;
@@ -63,8 +71,17 @@ export class CommsHubBackupService {
     return archived;
   }
 
-  async tableCounts(databaseId) {
-    const entries = await Promise.all(REQUIRED_RESTORE_TABLES.map(async (table) => {
+  async tableCounts(databaseId, expectedTables = null) {
+    let tables = expectedTables;
+    if (!tables) {
+      const schema = await this.context.backupClient.queryDatabase(
+        databaseId,
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name"
+      );
+      const available = new Set(schema.map((row) => row.name));
+      tables = [...REQUIRED_RESTORE_TABLES, ...OPTIONAL_RESTORE_TABLES.filter((name) => available.has(name))];
+    }
+    const entries = await Promise.all(tables.map(async (table) => {
       const result = await this.context.backupClient.queryDatabase(databaseId, `SELECT COUNT(*) AS count FROM "${table}"`);
       const count = Number(result[0]?.count ?? result[0]?.["COUNT(*)"] ?? 0);
       if (!Number.isInteger(count) || count < 0) {
@@ -200,10 +217,11 @@ export class CommsHubBackupService {
       const importResult = await this.context.backupClient.importDatabase(sql, target);
       const tables = await this.context.backupClient.queryDatabase(target, "SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name");
       const tableNames = new Set(tables.map((row) => row.name));
-      const missingTables = REQUIRED_RESTORE_TABLES.filter((name) => !tableNames.has(name));
+      const manifestTables = Object.keys(manifest.recordCounts || {});
+      const missingTables = [...new Set([...REQUIRED_RESTORE_TABLES, ...manifestTables])].filter((name) => !tableNames.has(name));
       if (missingTables.length) throw new CommsHubError(409, "restore_schema_incomplete", `Restored database is missing required tables: ${missingTables.join(", ")}.`);
-      const restoredCounts = await this.tableCounts(target);
-      const countMismatches = REQUIRED_RESTORE_TABLES
+      const restoredCounts = await this.tableCounts(target, manifestTables.length ? manifestTables : REQUIRED_RESTORE_TABLES);
+      const countMismatches = (manifestTables.length ? manifestTables : REQUIRED_RESTORE_TABLES)
         .filter((table) => Number(manifest.recordCounts?.[table]) !== restoredCounts[table])
         .map((table) => ({ table, expected: Number(manifest.recordCounts?.[table]), actual: restoredCounts[table] }));
       if (countMismatches.length) {

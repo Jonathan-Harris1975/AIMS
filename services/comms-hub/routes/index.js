@@ -1378,11 +1378,48 @@ export function createCommsHubRouter({
       const to = req.query.to || new Date().toISOString();
       const from = req.query.from || new Date(Date.parse(to) - 30 * 86400000).toISOString();
       const context = contextProvider();
-      const [metrics, workerHealth] = await Promise.all([
+      const [metrics, workerHealth, intelligenceSummary] = await Promise.all([
         context.metricsService.get({ from, to }),
         context.workerHeartbeatService.getHealth(),
+        context.metricsService.getIntelligence({ from, to }).then((result) => result.attributionSummary).catch(() => "Unavailable"),
       ]);
-      return res.json({ ok: true, metrics, workerHealth });
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, metrics, workerHealth, intelligenceSummary });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/metrics", permit("read_metrics"), async (req, res, next) => {
+    try {
+      const to = req.query.to || new Date().toISOString();
+      const from = req.query.from || new Date(Date.parse(to) - 30 * 86400000).toISOString();
+      return res.json({ ok: true, metrics: await contextProvider().metricsService.getIntelligence({ from, to }) });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/decisions/:decisionId/corrections", permit("send_reply"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      if (context.config?.intelligenceLedgerEnabled !== true) {
+        return res.status(409).json({ ok: false, error: "intelligence_capture_disabled", message: "Intelligence capture is disabled." });
+      }
+      const decisionId = boundedId(req.params.decisionId, "dec");
+      const category = String(req.body?.category || "");
+      const correctionType = String(req.body?.correctionType || "");
+      const categories = new Set(["factual", "tone", "policy", "timing", "overreach", "underreach"]);
+      const correctionTypes = new Set(["edited", "retracted", "overridden"]);
+      if (!decisionId || !categories.has(category) || !correctionTypes.has(correctionType)) {
+        throw new CommsHubError(400, "intelligence_correction_invalid", "Decision correction fields are invalid.");
+      }
+      const actorRole = String(req.commsIdentity?.role || "");
+      if (!["admin", "reviewer", "operator"].includes(actorRole)) {
+        throw new CommsHubError(403, "comms_hub_forbidden", "The current role cannot record an operator correction.");
+      }
+      const correctionId = stableId("cor", decisionId, newCorrelationId());
+      const correction = await context.operationsRepository.recordOperatorCorrection({
+        decisionId, correctionId, category, correctionType, actorRole,
+      });
+      if (!correction) return res.status(404).json({ ok: false, error: "intelligence_decision_not_found", message: "Decision is unavailable for correction." });
+      return res.status(201).json({ ok: true, correction: { id: correction.correction_id, decisionId, category, correctionType } });
     } catch (error) { next(error); }
   });
 

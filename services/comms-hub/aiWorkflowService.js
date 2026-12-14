@@ -1032,7 +1032,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       const holdReason = spamSuppressed ? null : primaryHoldReason({ intelligence: responseIntelligence, approval: Boolean(approval),
         attachmentReview: Boolean(formProcessing?.digest?.attachmentReviewRequired), enabled: this.context.config.autonomousRepliesEnabled !== false });
       if (holdReason) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: conversation.channel,
-        outcome: 'held_for_review', reason: holdReason });
+        outcome: 'held_for_review', reason: holdReason, ledgerEnabled: this.context.config.intelligenceLedgerEnabled === true,
+        sourceRef: stableId("src", "comms-autonomy", conversationId, run.id, holdReason), intentCode: intent });
       return {
         runId: run.id,
         conversationId,

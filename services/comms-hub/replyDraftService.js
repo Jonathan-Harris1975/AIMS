@@ -1,4 +1,5 @@
 import { CommsHubError } from "./errors.js";
+import { stableId } from "./domain/ids.js";
 import { requireApproval } from "./approvalService.js";
 import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
@@ -18,7 +19,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     const metadata = draft.metadata || parseObject(draft.metadata_json);
     if (metadata.autonomous === true) {
       const sentConversation = await context.repository.getConversation(draft.conversation_id);
-      await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: draft.conversation_id, channel: sentConversation?.channel, outcome: 'auto_sent' });
+      await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: draft.conversation_id, channel: sentConversation?.channel, outcome: 'auto_sent',
+        ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+        sourceRef: stableId("src", "comms-send", draft.conversation_id, inboundMessageId || draft.id, "sent") });
     }
     return { duplicate: true, draft };
   }
@@ -62,7 +65,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     const disabled = context.config?.autonomousRepliesEnabled === false || context.config?.aiEnabled === false;
     if (disabled || operations?.owner_type === 'person') {
       await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel,
-        outcome: 'held_for_review', reason: disabled ? 'automation_disabled' : 'approval_required' });
+        outcome: 'held_for_review', reason: disabled ? 'automation_disabled' : 'approval_required',
+        ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+        sourceRef: stableId("src", "comms-send", draft.id, "hold", disabled ? "automation_disabled" : "approval_required") });
       throw new CommsHubError(409, disabled ? 'autonomous_replies_disabled' : 'autonomous_reply_human_assigned',
         disabled ? 'Autonomous replies are disabled.' : 'Autonomous replies are paused while a person owns this conversation.', {
           failureClass: 'recoverable', publicMessage: 'This conversation requires operator review before autonomous delivery.',
@@ -134,7 +139,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     sentAt,
     metadata: { ...draftMetadata, delivery: delivery?.response || delivery || {}, evidenceIds, autonomous },
   });
-  if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt });
+  if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt,
+    ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+    sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
   const formDecision = draftMetadata?.smartLayers?.formDecision || null;
   let formRequest = null;
   if (formDecision?.selected && !formDecision?.withholdUrl && conversation.channel !== "form" && context.operationsRepository?.upsertFormRequestSent) {

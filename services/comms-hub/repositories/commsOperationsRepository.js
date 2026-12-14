@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { log } from "../../../logger.js";
 import { CommsHubError } from "../errors.js";
 import { sha256Hex, stableId } from "../domain/ids.js";
 import { channelFamily } from "../domain/channels.js";
@@ -1706,7 +1707,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     };
   }
 
-  async recordAutonomyOutcome({ conversationId, channel, outcome, reason = null, at = nowIso() }) {
+  async recordAutonomyOutcome({ conversationId, channel, outcome, reason = null, at = nowIso(),
+    ledgerEnabled = false, sourceRef = null, intentCode = "unknown", policyVersion = null,
+    riskBand = "unknown", confidenceBand = "unknown" }) {
     if (!['held_for_review', 'auto_sent'].includes(outcome)) throw new TypeError('Invalid autonomy outcome.');
     const allowedChannels = ['chat', 'email', 'form', 'facebook', 'instagram', 'youtube', 'linkedin', 'x', 'threads', 'tiktok'];
     const allowedReasons = ['low_confidence', 'attachment_review', 'approval_required', 'safety_or_conduct', 'missing_information', 'automation_disabled', 'rate_limited'];
@@ -1716,6 +1719,167 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       (conversation_id, channel, outcome, reason, first_decided_at, updated_at) VALUES(?,?,?,?,?,?)
       ON CONFLICT(conversation_id) DO UPDATE SET outcome=excluded.outcome, reason=excluded.reason, updated_at=excluded.updated_at
       WHERE comms_hub_autonomy_outcomes.outcome <> 'auto_sent'`, [conversationId, safeChannel, outcome, safeReason, at, at]);
+    if (ledgerEnabled) {
+      try {
+        const suppliedActionRef = String(sourceRef || "");
+        const actionRef = /^src_[0-9a-hjkmnp-tv-z]{26}$/.test(suppliedActionRef)
+          ? suppliedActionRef
+          : stableId("src", "comms_hub", conversationId, outcome, safeReason || "", at);
+        const existing = rows(await this.d1.query(
+          `SELECT decision_id FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?`,
+          [actionRef]
+        ))[0];
+        if (existing) return { decisionId: existing.decision_id, duplicate: true };
+        const decisionId = stableId("dec", "comms_hub", actionRef);
+        const statusEventId = stableId("ats", decisionId, "pending");
+        const outcomeEventId = stableId("oev", decisionId, outcome);
+        const knownIntents = ["general_enquiry", "case_study_contribution", "podcast_contribution", "support_request",
+          "commercial_enquiry", "complaint", "social_engagement", "spam", "unknown", "outreach_pitch", "outreach_reply"];
+        const safeIntent = knownIntents.includes(intentCode) ? intentCode : "unknown";
+        const safeRisk = ["low","medium","high","unknown"].includes(riskBand) ? riskBand : "unknown";
+        const safeConfidence = ["low","medium","high","unknown"].includes(confidenceBand) ? confidenceBand : "unknown";
+        const conversationRows = rows(await this.d1.query(`SELECT c.contact_id, p.primary_email
+          FROM comms_hub_conversations c LEFT JOIN comms_hub_contacts p ON p.id=c.contact_id WHERE c.id=?`, [conversationId]));
+        const contactId = conversationRows[0]?.contact_id || null;
+        const email = String(conversationRows[0]?.primary_email || "").trim().toLowerCase();
+        const domain = email.includes("@") ? email.slice(email.lastIndexOf("@") + 1) : "";
+        const suppressed = rows(await this.d1.query(`SELECT 1 AS matched FROM comms_hub_outreach_suppression
+          WHERE (? <> '' AND lower(email)=?) OR (? <> '' AND lower(domain)=?) LIMIT 1`, [email,email,domain,domain]))[0];
+        if (suppressed) return { recorded: false, suppressed: true };
+        const statements = [
+          { sql: `INSERT OR IGNORE INTO comms_hub_decision_records
+            (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,occurred_at)
+            SELECT ?,'comms_hub',?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+              SELECT 1 FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?)`,
+            params: [decisionId,safeChannel,safeIntent,outcome === "auto_sent" ? "autonomous" : "held",outcome,safeRisk,safeConfidence,
+              typeof policyVersion === "string" && policyVersion.trim() ? policyVersion.trim().slice(0,80) : null,at,actionRef] },
+          { sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+            SELECT ?,'source_action',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId,actionRef,at,decisionId] },
+          { sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+            SELECT ?,'comms_conversation',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId,conversationId,at,decisionId] },
+          { sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
+            SELECT ?,?,'pending',? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [statusEventId,decisionId,at,decisionId] },
+          { sql: `INSERT OR IGNORE INTO comms_hub_outcome_events(outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
+            SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [outcomeEventId,decisionId,outcome,outcome === "auto_sent" ? "authoritative" : "trusted",at,decisionId] },
+          { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
+            SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId,at,decisionId] },
+        ];
+        if (contactId) statements.push({
+          sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+            SELECT ?,'comms_contact',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [decisionId,contactId,at,decisionId],
+        });
+        await this.d1.batch(statements);
+        const stored = rows(await this.d1.query(
+          `SELECT decision_id FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?`,
+          [actionRef]
+        ))[0];
+        return { recorded: Boolean(stored), decisionId: stored?.decision_id || decisionId, duplicate: stored?.decision_id !== decisionId };
+      } catch (error) {
+        log.error("commsHub.intelligence_ledger_capture_failed", { code: String(error?.code || "capture_failed").slice(0,80) });
+      }
+    }
+    return { recorded: false };
+  }
+
+  async intelligenceMetrics({ from, to }) {
+    const [decisions, outcomes, attribution, corrections] = await Promise.all([
+      this.d1.query(`SELECT service_key,channel,action_class,decision_code,COUNT(*) AS count
+        FROM comms_hub_decision_records WHERE occurred_at >= ? AND occurred_at < ?
+        GROUP BY service_key,channel,action_class,decision_code ORDER BY service_key,channel,action_class,decision_code`, [from,to]),
+      this.d1.query(`SELECT o.outcome_code,o.source_class,o.trust_level,COUNT(*) AS count
+        FROM comms_hub_outcome_events o JOIN comms_hub_decision_records d USING(decision_id)
+        WHERE d.occurred_at >= ? AND d.occurred_at < ?
+        GROUP BY o.outcome_code,o.source_class,o.trust_level ORDER BY o.outcome_code,o.source_class,o.trust_level`, [from,to]),
+      this.d1.query(`SELECT p.status,COUNT(*) AS count FROM comms_hub_attribution_projection p
+        JOIN comms_hub_decision_records d USING(decision_id)
+        WHERE d.occurred_at >= ? AND d.occurred_at < ? GROUP BY p.status`, [from,to]),
+      this.d1.query(`SELECT c.correction_category,c.correction_type,COUNT(*) AS count
+        FROM comms_hub_operator_corrections c JOIN comms_hub_decision_records d USING(decision_id)
+        WHERE d.occurred_at >= ? AND d.occurred_at < ?
+        GROUP BY c.correction_category,c.correction_type ORDER BY c.correction_category,c.correction_type`, [from,to]),
+    ]);
+    const attributionCounts = Object.fromEntries(["pending","observed","expired_no_signal","confounded","missing"].map((status) => [status,0]));
+    for (const row of rows(attribution)) attributionCounts[row.status] = Number(row.count || 0);
+    return {
+      period: { from, to },
+      queryComplete: true,
+      decisions: rows(decisions),
+      outcomes: rows(outcomes),
+      attribution: attributionCounts,
+      corrections: rows(corrections),
+    };
+  }
+
+  async recordOperatorCorrection({ decisionId, correctionId, category, correctionType, actorRole, at = nowIso() }) {
+    const decision = rows(await this.d1.query(
+      `SELECT decision_id FROM comms_hub_decision_records WHERE decision_id=?`, [decisionId]
+    ))[0];
+    if (!decision) return null;
+    const linked = rows(await this.d1.query(
+      `SELECT 1 AS active FROM comms_hub_decision_subject_links WHERE decision_id=? AND subject_type='source_action' LIMIT 1`, [decisionId]
+    ))[0];
+    if (!linked) return null;
+    const result = await this.d1.query(`INSERT OR IGNORE INTO comms_hub_operator_corrections
+      (correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at)
+      VALUES (?,?,?,?,?,?) RETURNING correction_id`, [correctionId,decisionId,category,correctionType,actorRole,at]);
+    return rows(result)[0] || { correction_id: correctionId, duplicate: true };
+  }
+
+  async recordIntelligenceDecision({ serviceKey, sourceRef, channel = "other", intentCode = "unknown", actionClass, decisionCode,
+    riskBand = "unknown", confidenceBand = "unknown", policyVersion = null, at = nowIso() }) {
+    try {
+      if (!["comms_hub", "outreach"].includes(serviceKey) || !/^src_[0-9a-hjkmnp-tv-z]{26}$/.test(String(sourceRef || ""))) {
+        return { recorded: false };
+      }
+      const actionRef = String(sourceRef);
+      const existing = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_decision_subject_links
+        WHERE subject_type='source_action' AND subject_ref=?`, [actionRef]))[0];
+      if (existing) return { recorded: true, decisionId: existing.decision_id, duplicate: true };
+      const allowedChannels = ["chat","email","form","facebook","instagram","youtube","linkedin","x","threads","tiktok","other"];
+      const knownIntents = ["general_enquiry", "case_study_contribution", "podcast_contribution", "support_request",
+        "commercial_enquiry", "complaint", "social_engagement", "spam", "unknown", "outreach_pitch", "outreach_reply"];
+      const allowedActions = ["held","reviewed","autonomous","outreach_send","outreach_reply"];
+      const allowedBands = ["low","medium","high","unknown"];
+      const safeChannel = allowedChannels.includes(channel) ? channel : "other";
+      const safeIntent = knownIntents.includes(intentCode) ? intentCode : "unknown";
+      const safeAction = allowedActions.includes(actionClass) ? actionClass : null;
+      const safeRisk = allowedBands.includes(riskBand) ? riskBand : "unknown";
+      const safeConfidence = allowedBands.includes(confidenceBand) ? confidenceBand : "unknown";
+      const safeDecision = /^[a-z][a-z0-9_]{0,39}$/.test(String(decisionCode || "")) ? decisionCode : "unknown";
+      if (!safeAction) return { recorded: false };
+      const decisionId = stableId("dec", serviceKey, actionRef);
+      const outcomeEventId = stableId("oev", decisionId, safeDecision);
+      const statusEventId = stableId("ats", decisionId, "pending");
+      await this.d1.batch([
+        { sql: `INSERT OR IGNORE INTO comms_hub_decision_records
+          (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,occurred_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          params: [decisionId,serviceKey,safeChannel,safeIntent,safeAction,safeDecision,safeRisk,safeConfidence,
+            typeof policyVersion === "string" && policyVersion.trim() ? policyVersion.trim().slice(0,80) : null,at] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+          SELECT ?,'source_action',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [decisionId,actionRef,at,decisionId] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
+          SELECT ?,?,'pending',? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [statusEventId,decisionId,at,decisionId] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
+          SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [decisionId,at,decisionId] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_outcome_events(outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
+          SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [outcomeEventId,decisionId,safeDecision,safeDecision === "accepted" ? "authoritative" : "trusted",at,decisionId] },
+      ]);
+      return { recorded: true, decisionId };
+    } catch (error) {
+      log.error("commsHub.intelligence_ledger_capture_failed", { code: String(error?.code || "capture_failed").slice(0,80) });
+      return { recorded: false };
+    }
   }
 
   async persistChannelMessage({ contact, conversation, message, attachments = [], at = nowIso() }) {

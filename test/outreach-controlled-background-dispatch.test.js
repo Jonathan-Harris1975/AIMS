@@ -31,6 +31,42 @@ test("background dispatch invokes only the authorised campaign in its London win
   }
 });
 
+test("Outreach ledger capture records only processed dispatch outcomes behind its own disabled-by-default flag", async () => {
+  const calls = [];
+  const context = {
+    config: { emailEnabled: true, outreachIntelligenceLedgerEnabled: true },
+    emailService: { send() {} },
+    operationsRepository: { async recordIntelligenceDecision(event) { calls.push(event); } },
+  };
+  const worker = new ControlledOutreachDispatchWorker({
+    context, now: () => new Date("2026-12-07T09:05:00Z"),
+    repository: { async mode() { return approved; } },
+    guest: { async runOnce() { return { processed: true, status: "accepted", outboxId: "outbox-person@example.com" }; } },
+    book: {},
+  });
+  await worker.runOnce();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].serviceKey, "outreach");
+  assert.equal(calls[0].decisionCode, "accepted");
+  assert.match(calls[0].sourceRef, /^src_[0-9a-hjkmnp-tv-z]{26}$/);
+  assert.doesNotMatch(calls[0].sourceRef, /person@example.com/);
+});
+
+test("ledger failure cannot turn a completed Outreach dispatch into a failed or repeated hand-off", async () => {
+  const context = {
+    config: { emailEnabled: true, outreachIntelligenceLedgerEnabled: true },
+    emailService: { send() {} },
+    operationsRepository: { async recordIntelligenceDecision() { throw Object.assign(new Error("offline"), { code: "D1_BUSY" }); } },
+  };
+  const worker = new ControlledOutreachDispatchWorker({
+    context, now: () => new Date("2026-12-07T09:05:00Z"),
+    repository: { async mode() { return approved; } },
+    guest: { async runOnce() { return { processed: true, status: "accepted", outboxId: "outbox-opaque" }; } },
+    book: {},
+  });
+  assert.deepEqual(await worker.runOnce(), { processed: true, status: "accepted", outboxId: "outbox-opaque", campaign: "guest_article" });
+});
+
 test("outside either window the worker does not claim, read or send anything", async () => {
   for (const at of ["2026-12-06T09:00:00Z", "2026-12-07T08:59:59Z", "2026-12-07T11:00:00Z", "2026-07-07T10:01:00Z"]) {
     const { worker, calls } = fixture({ at });

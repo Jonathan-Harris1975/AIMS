@@ -70,7 +70,8 @@ export class CommsHubGovernanceService {
       if (reasons[error.code]) {
         const heldConversation = await this.context.repository.getConversation(conversationId);
         if (heldConversation) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: heldConversation.channel,
-          outcome: 'held_for_review', reason: reasons[error.code] });
+          outcome: 'held_for_review', reason: reasons[error.code], ledgerEnabled: this.context.config?.intelligenceLedgerEnabled === true,
+          sourceRef: stableId("src", "comms-governance", conversationId, draftId, inboundMessageId || "turn", error.code) });
       }
       throw error;
     }

@@ -681,6 +681,8 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     monthEndArchivePollMs: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS, 21_600_000, "COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS", { min: 3_600_000, max: 86_400_000 }),
     monthEndArchiveBatchSize: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE, 100, "COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE", { min: 1, max: 500 }),
     autonomousRepliesEnabled: booleanValue(env.COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED, aiEnabled),
+    intelligenceLedgerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED, false),
+    outreachIntelligenceLedgerEnabled: booleanValue(env.OUTREACH_INTELLIGENCE_LEDGER_ENABLED, false),
     credentialVaultEnabled: booleanValue(env.COMMS_HUB_CREDENTIAL_VAULT_ENABLED, false),
     credentialMasterKey: usableEnvValue(env.COMMS_HUB_CREDENTIAL_MASTER_KEY),
     oauthAllowedScopes: Object.freeze(csvValue(env.COMMS_HUB_OAUTH_ALLOWED_SCOPES)),
