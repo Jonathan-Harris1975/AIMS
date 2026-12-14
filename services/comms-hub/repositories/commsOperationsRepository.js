@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 27636)
+Total output lines: 2201
+
 import { randomUUID } from "node:crypto";
 import { log } from "../../../logger.js";
 import { CommsHubError } from "../errors.js";
@@ -10,6 +13,14 @@ import { CommsIdentityArchiveRepository } from "./commsIdentityArchiveRepository
 const OPERATIONAL_STATUSES = new Set([
   "open", "pending", "snoozed", "resolved", "blocked", "quarantined", "archived", "escalated",
 ]);
+
+function attributionDeadline(at, channel, outcome) {
+  const decidedAt = Date.parse(at);
+  if (!Number.isFinite(decidedAt)) return null;
+  const horizonMs = channel === "chat" ? 60 * 60 * 1000
+    : outcome === "held_for_review" ? 7 * 86400000 : 14 * 86400000;
+  return new Date(decidedAt + horizonMs).toISOString();
+}
 
 // Restrict the delegated owner alias to the reserved system alert types.
 // Private assignments/mentions, other actors, and notification IDs are unchanged.
@@ -1097,231 +1108,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         params: [conversationId],
       },
       {
-        sql: `UPDATE comms_hub_intake_events
-                SET payload_json = '{}', payload_sha256 = ?
-              WHERE conversation_id = ?`,
-        params: [deletedHash, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_social_events
-                SET payload_json = '{}', payload_sha256 = ?
-              WHERE conversation_id = ?`,
-        params: [deletedHash, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_social_threads
-                SET participant_id = NULL, metadata_json = '{"retention":"deleted"}', updated_at = ?
-              WHERE conversation_id = ?`,
-        params: [at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_email_threads
-                SET internet_message_id = NULL, references_json = '[]',
-                    metadata_json = '{"retention":"deleted"}', updated_at = ?
-              WHERE conversation_id = ?`,
-        params: [at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_chat_sessions
-                SET visitor_id = ?, metadata_json = '{"retention":"deleted"}',
-                    mode = 'closed', assigned_actor = NULL, takeover_ended_at = ?, updated_at = ?
-              WHERE conversation_id = ?`,
-        params: [pseudonym, at, at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_channel_outbound_actions
-                SET provider_response_json = NULL, error = NULL
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_social_outbound_actions
-                SET provider_response_json = NULL, error = NULL
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_moderation_actions
-                SET provider_response_json = NULL, error = NULL
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_approvals
-                SET decision_reason = NULL, metadata_json = '{"retention":"deleted"}'
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_follow_ups
-                SET reason = '[deleted]', error = NULL, metadata_json = '{"retention":"deleted"}'
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_workflow_runs
-                SET data_json = '{"retention":"deleted"}'
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_workflow_events
-                SET details_json = '{"retention":"deleted"}'
-              WHERE workflow_run_id IN (SELECT id FROM comms_hub_workflow_runs WHERE conversation_id = ?)`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_delayed_actions
-                SET payload_json = '{"retention":"deleted"}', error = NULL,
-                    status = CASE WHEN status IN ('scheduled','leased','failed') THEN 'cancelled' ELSE status END,
-                    updated_at = ?
-              WHERE conversation_id = ?`,
-        params: [at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_escalations
-                SET reason = '[deleted]', metadata_json = '{"retention":"deleted"}'
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_notifications
-                SET title = 'Deleted conversation', body_text = '[deleted]',
-                    metadata_json = '{"retention":"deleted"}'
-              WHERE conversation_id = ?`,
-        params: [conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_quarantine_items
-                SET payload_reference = NULL, error_message = NULL,
-                    metadata_json = '{"retention":"deleted"}', updated_at = ?
-              WHERE conversation_id = ?`,
-        params: [at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_conversations
-                SET subject = '[deleted]', status = 'closed',
-                    metadata_json = '{"retention":"deleted"}', updated_at = ?
-              WHERE id = ?`,
-        params: [at, conversationId],
-      },
-      {
-        sql: `UPDATE comms_hub_conversation_operations
-                SET operational_status = 'archived', owner_type = NULL, owner_id = NULL,
-                    team_id = NULL, snoozed_until = NULL, escalation_reason = NULL,
-                    updated_by = 'retention', updated_at = ?, version = version + 1
-              WHERE conversation_id = ?`,
-        params: [at, conversationId],
-      },
-    ];
-    if (redactContact) {
-      statements.push(
-        {
-          sql: `UPDATE comms_hub_contacts
-                  SET primary_email = NULL, display_name = ?, phone = NULL, updated_at = ?
-                WHERE id = ?`,
-          params: [pseudonym, at, contactId],
-        },
-        { sql: `DELETE FROM comms_hub_contact_aliases WHERE contact_id = ?`, params: [contactId] },
-        {
-          sql: `UPDATE comms_hub_channel_identities
-                  SET provider_contact_id = NULL, username = NULL, display_name = ?, avatar_url = NULL,
-                      metadata_json = '{"retention":"deleted"}', updated_at = ?
-                WHERE contact_id = ?`,
-          params: [pseudonym, at, contactId],
-        }
-      );
-    }
-    await this.d1.batch(statements);
-    return { conversationId, contactId, pseudonym: redactContact ? pseudonym : null, contactRedacted: redactContact, at };
-  }
-
-  async upsertQuarantineItem(item) {
-    const result = await this.d1.query(
-      `INSERT INTO comms_hub_quarantine_items
-        (id, source_type, source_id, conversation_id, failure_class, status,
-         payload_reference, error_code, error_message, attempts, idempotency_key,
-         created_at, updated_at, metadata_json)
-       VALUES (?, ?, ?, ?, ?, 'quarantined', ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(source_type, source_id) DO UPDATE SET
-         failure_class = excluded.failure_class,
-          status = CASE WHEN comms_hub_quarantine_items.status = 'replay_pending' THEN 'replay_pending' ELSE 'quarantined' END,
-         payload_reference = excluded.payload_reference, error_code = excluded.error_code,
-         error_message = excluded.error_message, attempts = MAX(comms_hub_quarantine_items.attempts, excluded.attempts),
-         updated_at = excluded.updated_at, metadata_json = excluded.metadata_json
-       RETURNING *`,
-      [item.id, item.sourceType, item.sourceId, item.conversationId || null,
-        item.failureClass, item.payloadReference || null, item.errorCode || null,
-        text(item.errorMessage, 1000) || null, item.attempts || 0, item.idempotencyKey,
-        item.createdAt, item.createdAt, json(item.metadata || {})]
-    );
-    return rows(result)[0] || null;
-  }
-
-  async listQuarantine({ status = "quarantined", failureClass = "", id = "", limit = 100 } = {}) {
-    const result = await this.d1.query(
-      `SELECT q.*, a.id AS action_id, a.status AS action_status, a.action_type,
-              a.failure_class AS action_failure_class, c.channel, et.account_key,
-              n.email_delivery_status
-         FROM comms_hub_quarantine_items q
-         LEFT JOIN comms_hub_delayed_actions a ON q.source_type = 'delayed_action' AND a.id = q.source_id
-         LEFT JOIN comms_hub_conversations c ON c.id = a.conversation_id
-         LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
-         LEFT JOIN comms_hub_notifications n ON a.action_type = 'notification_email'
-           AND n.id = json_extract(CASE WHEN json_valid(a.payload_json) THEN a.payload_json ELSE '{}' END, '$.notificationId')
-        WHERE (? = '' OR q.status = ? OR (? = 'active' AND q.status IN ('quarantined','replay_pending'))
-          OR (? = 'history' AND q.status IN ('replayed','resolved','dismissed')))
-          AND (? = '' OR q.failure_class = ?) AND (? = '' OR q.id = ?)
-        ORDER BY q.created_at ASC LIMIT ?`,
-      [status, status, status, status, failureClass, failureClass, id, id, Math.min(Math.max(Number(limit) || 100, 1), 500)]
-    );
-    return rows(result).map((row) => ({ ...row, metadata: parseJson(row.metadata_json, {}) }));
-  }
-
-  async getQuarantineItem(id) {
-    return (await this.listQuarantine({ status: "", id, limit: 1 }))[0] || null;
-  }
-
-  async recoverStaleQuarantineReplays({ at = nowIso() } = {}) {
-    const before = new Date(Date.parse(at) - 30 * 60_000).toISOString();
-    const eligible = `status = 'replay_pending' AND updated_at < ? AND source_type = 'delayed_action'
-      AND NOT EXISTS (
-        SELECT 1 FROM comms_hub_delayed_actions a
-        LEFT JOIN comms_hub_notifications n ON a.action_type = 'notification_email'
-          AND n.id = json_extract(CASE WHEN json_valid(a.payload_json) THEN a.payload_json ELSE '{}' END, '$.notificationId')
-        WHERE a.id = source_id AND (a.status = 'leased' OR a.failure_class = 'uncertain'
-          OR n.email_delivery_status IN ('sending','reconciliation_required'))
-      )`;
-    const result = await this.d1.batch([
-      {
-        sql: `UPDATE comms_hub_quarantine_attempts SET outcome = 'blocked',
-                detail = 'Interrupted replay recovered after checking live source state.'
-              WHERE outcome = 'started' AND quarantine_id IN (
-                SELECT id FROM comms_hub_quarantine_items WHERE ${eligible}
-              ) RETURNING id`,
-        params: [before],
-      },
-      {
-        sql: `UPDATE comms_hub_quarantine_items
-                SET status = CASE WHEN EXISTS (SELECT 1 FROM comms_hub_delayed_actions a
-                    WHERE a.id = source_id AND a.status = 'complete') THEN 'replayed' ELSE 'quarantined' END,
-                    resolved_at = CASE WHEN EXISTS (SELECT 1 FROM comms_hub_delayed_actions a
-                    WHERE a.id = source_id AND a.status = 'complete') THEN ? ELSE resolved_at END,
-                    updated_at = ?, metadata_json = json_set(
-                      CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.interruptedReplayRecoveredAt', ?)
-              WHERE ${eligible} RETURNING id`,
-        params: [at, at, at, before],
-      },
-    ]);
-    return rows(result[1]).length;
-  }
-
-  async beginQuarantineReplay({ id, actor, at = nowIso() }) {
-    const attemptId = stableId("qat", id, actor, at, randomUUID());
-    const result = await this.d1.batch([
-      {
-        sql: `UPDATE comms_hub_quarantine_items
-                SET status = 'replay_pending', attempts = attempts + 1, updated_at = ?,
+        sq…2636 tokens truncated…pending', attempts = attempts + 1, updated_at = ?,
                     metadata_json = json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.replayToken', ?)
               WHERE id = ? AND status = 'quarantined' RETURNING *`,
         params: [at, attemptId, id],
@@ -1766,8 +1553,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
             SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
             params: [outcomeEventId,decisionId,outcome,outcome === "auto_sent" ? "authoritative" : "trusted",at,decisionId] },
           { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
-            SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-            params: [decisionId,at,decisionId] },
+            SELECT ?,'pending',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId, attributionDeadline(at, safeChannel, outcome), at, decisionId] },
         ];
         if (contactId) statements.push({
           sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
@@ -1816,6 +1603,30 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       attribution: attributionCounts,
       corrections: rows(corrections),
     };
+  }
+
+  async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+    const expired = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_attribution_projection
+      WHERE status='pending' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at LIMIT ?`, [now, safeLimit]));
+    if (!expired.length) return { expired: 0 };
+    const statements = [];
+    for (const { decision_id: decisionId } of expired) {
+      const eventId = stableId('ats', decisionId, 'expired_no_signal');
+      statements.push({
+        sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
+          SELECT ?,?,'expired_no_signal',? WHERE EXISTS (
+            SELECT 1 FROM comms_hub_attribution_projection WHERE decision_id=? AND status='pending' AND due_at <= ?)` ,
+        params: [eventId, decisionId, now, decisionId, now],
+      });
+      statements.push({
+        sql: `UPDATE comms_hub_attribution_projection SET status='expired_no_signal',updated_at=?
+          WHERE decision_id=? AND status='pending' AND due_at <= ?`,
+        params: [now, decisionId, now],
+      });
+    }
+    await this.d1.batch(statements);
+    return { expired: expired.length };
   }
 
   async recordOperatorCorrection({ decisionId, correctionId, category, correctionType, actorRole, at = nowIso() }) {

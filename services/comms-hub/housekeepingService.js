@@ -275,7 +275,7 @@ export class CommsHubHousekeepingService {
 
   stagesFor(runType) {
     if (runType === "quarantine_review") return ["quarantine_review"];
-    if (runType === "daily") return ["retention_policy_health", "database_janitor", "telemetry"];
+    if (runType === "daily") return ["retention_policy_health", "database_janitor", "intelligence_attribution_expiry", "telemetry"];
     return [
       "retention_policy_health",
       "database_janitor",
@@ -290,6 +290,7 @@ export class CommsHubHousekeepingService {
   async executeStage(name, input) {
     if (name === "retention_policy_health") return this.retentionPolicyHealth(input);
     if (name === "database_janitor") return this.databaseJanitor(input);
+    if (name === "intelligence_attribution_expiry") return this.context.operationsRepository.expireIntelligenceAttributions({ now: input.at.toISOString() });
     if (name === "quarantine_review") return this.quarantineReview(input);
     if (name === "private_storage_reconciliation") return this.reconcilePrivateStorage(input);
     if (name === "telemetry") return this.telemetry({ ...input, archiveAudit: input.runType !== "daily" });

@@ -127,6 +127,8 @@ Use authenticated `GET /comms-hub/workers/health` (`read_metrics`) for backgroun
 
 Phase 1 intelligence decision/outcome capture is opt-in through `COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED` (Comms Hub, default `false`) and `OUTREACH_INTELLIGENCE_LEDGER_ENABLED` (Outreach dispatch, default `false`). It records bounded decision codes and outcome/correction categories only; message bodies, addresses and raw before/after diffs are excluded. The append-only fact tables are separate from the erasable source-link table, which contact/conversation deletion and Outreach suppression clear. Enabling capture does not change reply, review, suppression or Outreach policy.
 
+Migration `0033_intelligence_attribution_deadlines` assigns a bounded window to pending ledger attribution (chat: one hour; held decisions: seven days; other actions: fourteen days). The existing daily housekeeping loop transitions still-pending rows to `expired_no_signal` and appends an immutable status event. This records silence as an absence of observed signal; it does not treat silence as success or failure. It introduces no scheduler or behavioural change.
+
 These signals are deliberately separate:
 
 - `/health` and `/livez` prove the AIMS HTTP process is alive;

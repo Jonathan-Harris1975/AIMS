@@ -59,12 +59,30 @@ test("intelligence ledger records bounded, idempotent decisions without message 
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events").results[0].count, 1);
   assert.equal(d1.query("SELECT outcome_code FROM comms_hub_outcome_events").results[0].outcome_code, "held_for_review");
   assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection").results[0].status, "pending");
+  assert.equal(d1.query("SELECT due_at FROM comms_hub_attribution_projection").results[0].due_at, "2026-12-08T10:00:00.000Z");
   const decision = d1.query("SELECT * FROM comms_hub_decision_records").results[0];
   assert.equal(decision.intent_code, "general_enquiry");
   assert.equal(Object.keys(decision).some((key) => /body|email|address|recipient|subject/i.test(key)), false);
   const linkedTypes = d1.query("SELECT subject_type FROM comms_hub_decision_subject_links ORDER BY subject_type")
     .results.map((row) => row.subject_type);
   assert.deepEqual(linkedTypes, ["comms_contact", "comms_conversation", "source_action"]);
+});
+
+test("attribution expiry is append-only, bounded, and idempotent", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const { decisionId } = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z",
+    ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq",
+  });
+  const first = await repository.expireIntelligenceAttributions({ now: "2026-12-16T00:00:00.000Z", limit: 10000 });
+  const retry = await repository.expireIntelligenceAttributions({ now: "2026-12-17T00:00:00.000Z" });
+  assert.deepEqual(first, { expired: 1 });
+  assert.deepEqual(retry, { expired: 0 });
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [decisionId]).results[0].status, "expired_no_signal");
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_status_events WHERE decision_id=? ORDER BY occurred_at DESC LIMIT 1", [decisionId]).results[0].status, "expired_no_signal");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='expired_no_signal'").results[0].count, 1);
 });
 
 test("intelligence API exposes disabled state and accepts only bounded operator corrections", async () => {
