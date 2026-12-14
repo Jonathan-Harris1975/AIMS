@@ -11,6 +11,13 @@ const OPERATIONAL_STATUSES = new Set([
   "open", "pending", "snoozed", "resolved", "blocked", "quarantined", "archived", "escalated",
 ]);
 
+function attributionDeadline(at, channel, outcome) {
+  const decidedAt = Date.parse(at);
+  if (!Number.isFinite(decidedAt)) return null;
+  const horizonMs = channel === "chat" ? 60 * 60 * 1000 : outcome === "held_for_review" ? 7 * 86400000 : 14 * 86400000;
+  return new Date(decidedAt + horizonMs).toISOString();
+}
+
 // Restrict the delegated owner alias to the reserved system alert types.
 // Private assignments/mentions, other actors, and notification IDs are unchanged.
 function ownerNotificationScope(actor, includeOwnerSystem) {
@@ -1766,8 +1773,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
             SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
             params: [outcomeEventId,decisionId,outcome,outcome === "auto_sent" ? "authoritative" : "trusted",at,decisionId] },
           { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
-            SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-            params: [decisionId,at,decisionId] },
+            SELECT ?,'pending',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId, attributionDeadline(at, safeChannel, outcome), at, decisionId] },
         ];
         if (contactId) statements.push({
           sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
@@ -1816,6 +1823,24 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       attribution: attributionCounts,
       corrections: rows(corrections),
     };
+  }
+
+  async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+    const expired = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_attribution_projection
+      WHERE status='pending' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at LIMIT ?`, [now, safeLimit]));
+    if (!expired.length) return { expired: 0 };
+    const statements = [];
+    for (const { decision_id: decisionId } of expired) {
+      const eventId = stableId('ats', decisionId, 'expired_no_signal');
+      statements.push({ sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
+        SELECT ?,?,'expired_no_signal',? WHERE EXISTS (SELECT 1 FROM comms_hub_attribution_projection
+        WHERE decision_id=? AND status='pending' AND due_at <= ?)`, params: [eventId,decisionId,now,decisionId,now] });
+      statements.push({ sql: `UPDATE comms_hub_attribution_projection SET status='expired_no_signal',updated_at=?
+        WHERE decision_id=? AND status='pending' AND due_at <= ?`, params: [now,decisionId,now] });
+    }
+    await this.d1.batch(statements);
+    return { expired: expired.length };
   }
 
   async recordOperatorCorrection({ decisionId, correctionId, category, correctionType, actorRole, at = nowIso() }) {
