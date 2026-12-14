@@ -203,6 +203,17 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
       if (['conflict', 'needs_attention'].includes(intent.status)) {
         results.push({ key: object.key, status: intent.status, ...evidence(intent) }); continue;
       }
+      if (intent.status === 'prepared') {
+        const createdAt = Date.parse(intent.createdAt || '');
+        const currentTime = +now();
+        if (Number.isFinite(createdAt) && currentTime - createdAt > 48 * 3600000) {
+          intent.status = 'expired';
+          intent.updatedAt = new Date(currentTime).toISOString();
+          await save(object.key, intent);
+          results.push({ key: object.key, status: 'expired', ...evidence(intent) });
+          continue;
+        }
+      }
       if (intent.nextAttemptAt && +now() < Date.parse(intent.nextAttemptAt)) {
         results.push({ key: object.key, status: 'preflight_retry_waiting',
           nextAttemptAt: intent.nextAttemptAt, ...evidence(intent) });
