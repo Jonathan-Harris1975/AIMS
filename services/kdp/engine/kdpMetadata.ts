@@ -394,6 +394,34 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
           }
           // Preserve the bounded preflight failure; never return partial rows.
         }
+      } else if (numberedPage) {
+        // A fragment-only click can be dropped while the verified page remains
+        // selected. Retry that exact read-only transition once, never after the
+        // selected page changes or the observed title/format references change.
+        try {
+          if (await bookshelfPageIsSelected(page, pagesScanned) && observedSignature === signature) {
+            const retryPage = await findNumberedBookshelfPage(page, pagesScanned)
+            if (retryPage) {
+              await throttle()
+              await retryPage.click({ timeout: 15_000 })
+              await page.waitForFunction(`(() => {
+                const scan = (${SCAN_BOOKSHELF_FN})()
+                return scan.refs.length > 0 && scan.refs.map((r) => r.titleId + ':' + r.format).sort().join(',') !== ${JSON.stringify(signature)}
+              })()`, undefined, { timeout: 18_000 })
+              if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+              if (await bookshelfPageIsSelected(page, pagesScanned + 1)) {
+                const retried = await scanPage(page)
+                const retrySignature = retried.refs.map(r => r.titleId + ':' + r.format).sort().join(',')
+                if (retried.refs.length > 0 && retrySignature !== signature) continue
+              }
+            }
+          }
+        } catch (recoveryError) {
+          if (recoveryError instanceof KdpAuthError || page.url().toLowerCase().includes('signin')) {
+            throw new KdpAuthError()
+          }
+          // Retain the original bounded pagination failure and never return partial rows.
+        }
       }
       const finalScan = await scanPage(page).catch(() => null)
       const finalLocation = page.url() === currentUrl ? 'original' : nextUrl && page.url() === nextUrl.href ? 'next' : 'other'
