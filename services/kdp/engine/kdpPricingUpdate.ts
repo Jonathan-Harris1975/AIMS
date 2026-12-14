@@ -63,8 +63,9 @@ type ExactUkPriceIntent = {
 }
 
 export class KdpGuardedPricePreflightError extends KdpClientError {
-  constructor(message: string) {
-    super(message)
+  constructor(message: string, code: string) {
+    const stableCode = String(code || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)
+    super(message, stableCode || 'pricing_preflight_unverified')
     this.name = 'KdpGuardedPricePreflightError'
   }
 }
@@ -87,14 +88,14 @@ function exactPricingUrl(url: string, titleId: string): boolean {
 async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number,
   allowVerifiedBookshelf: () => Promise<void>) {
   if (!exactPricingUrl(page.url(), intent.titleId)) {
-    throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.')
+    throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.', 'pricing_route_mismatch')
   }
   const pricing = await page.evaluate(`(${PARSE_PRICING_FN})()`) as GuardedPricingPage
   if (pricing.asin) requireFreshPricingAsin(pricing.asin, intent.asin)
   else await allowVerifiedBookshelf()
   const current = parseKdpUkPriceMinor(pricing.prices?.UK || pricing.prices?.GB || pricing.prices?.GBP)
   if (!isKdp70RoyaltyPlan(pricing.royaltyPlan) || current !== expectedMinor) {
-    throw new KdpGuardedPricePreflightError('Signed-in UK price or 70% plan no longer matches the guarded title.')
+    throw new KdpGuardedPricePreflightError('Signed-in UK price or 70% plan no longer matches the guarded title.', 'pricing_basis_changed')
   }
   return pricing
 }
@@ -112,7 +113,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
   if (!/^[A-Z0-9]{10,20}$/.test(intent.titleId) || !/^B0[A-Z0-9]{8}$/.test(intent.asin) ||
       !Number.isSafeInteger(intent.previousMinor) || !Number.isSafeInteger(intent.targetMinor) ||
       intent.previousMinor < 0 || intent.targetMinor <= intent.previousMinor) {
-    throw new KdpGuardedPricePreflightError('Invalid exact-title Kindle price intent.')
+    throw new KdpGuardedPricePreflightError('Invalid exact-title Kindle price intent.', 'pricing_intent_invalid')
   }
   let submissionStarted = false
   try {
@@ -121,7 +122,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         waitUntil: 'domcontentloaded', timeout: 45_000,
       })
       if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
-      if (!response?.ok()) throw new KdpGuardedPricePreflightError('KDP pricing page could not be loaded.')
+      if (!response?.ok()) throw new KdpGuardedPricePreflightError('KDP pricing page could not be loaded.', 'pricing_page_unavailable')
       await dismiss(page)
       // The signed-in royalty option is rendered after hydration on some
       // accounts. Use the already observed parser rather than inventing a new selector.
@@ -133,7 +134,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       let freshlyBound = false
       const verifyWithoutFormAsin = async () => {
         const title = intent.title?.trim()
-        if (!title) throw new KdpGuardedPricePreflightError('The pricing form requires an exact signed-in title.')
+        if (!title) throw new KdpGuardedPricePreflightError('The pricing form requires an exact signed-in title.', 'pricing_form_title_missing')
         await verifyForm(page, intent.titleId, title)
         if (freshlyBound) return
         const shelfPage = await page.context().newPage()
@@ -147,10 +148,10 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       const signedIn = await readGuardedPricingPage(page, intent, intent.previousMinor, verifyWithoutFormAsin)
       const changes = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
       const errors = validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb)
-      if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '))
+      if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '), 'pricing_rules_invalid')
       const filled = await fill(page, 'kindle', changes)
       if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
-        throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.')
+        throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.', 'pricing_field_fill_failed')
       }
       const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor, async () => {
         if (!freshlyBound) requireFreshPricingAsin('', intent.asin)
@@ -160,7 +161,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         .filter(([currency]) => !['UK', 'GB', 'GBP'].includes(currency)).sort(([left], [right]) => left.localeCompare(right))
       if (afterFill.royaltyPlan !== signedIn.royaltyPlan || afterFill.fileSizeKb !== signedIn.fileSizeKb ||
           JSON.stringify(otherPrices(afterFill.prices)) !== JSON.stringify(otherPrices(signedIn.prices))) {
-        throw new KdpGuardedPricePreflightError('UK price entry changed pricing fields outside the intended marketplace.')
+        throw new KdpGuardedPricePreflightError('UK price entry changed pricing fields outside the intended marketplace.', 'pricing_other_marketplace_changed')
       }
       submissionStarted = true
       await submit(page) // Any failure here is uncertain: never replay the click.
@@ -170,10 +171,27 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
   } catch (error) {
     if (submissionStarted) throw error
     if (error instanceof KdpGuardedPricePreflightError) throw error
-    // A failure to start the signed-in browser is also known not to have submitted anything.
-    throw new KdpGuardedPricePreflightError(error instanceof KdpAuthError
-      ? 'The authorised KDP session is unavailable for the exact-title price preflight.'
-      : 'Exact-title pricing preflight could not be verified.')
+    // Preserve only an existing stable internal reason code; never persist provider text.
+    if (error instanceof KdpClientError && error.code) {
+      throw new KdpGuardedPricePreflightError(
+        'Exact-title pricing preflight could not be verified.',
+        error.code,
+      )
+    }
+    // A failure to start the signed-in browser is known to precede the publish action.
+    if (error instanceof KdpAuthError) {
+      throw new KdpGuardedPricePreflightError(
+        'The authorised KDP session is unavailable for the exact-title price preflight.',
+        'kdp_session_unavailable',
+      )
+    }
+    const code = error instanceof Error && error.name === 'TimeoutError'
+      ? 'pricing_preflight_timeout'
+      : 'pricing_preflight_unverified'
+    throw new KdpGuardedPricePreflightError(
+      'Exact-title pricing preflight could not be verified.',
+      code,
+    )
   }
 }
 
