@@ -59,6 +59,7 @@ test("intelligence ledger records bounded, idempotent decisions without message 
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events").results[0].count, 1);
   assert.equal(d1.query("SELECT outcome_code FROM comms_hub_outcome_events").results[0].outcome_code, "held_for_review");
   assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection").results[0].status, "pending");
+  assert.equal(d1.query("SELECT due_at FROM comms_hub_attribution_projection").results[0].due_at, "2026-12-08T10:00:00.000Z");
   const decision = d1.query("SELECT * FROM comms_hub_decision_records").results[0];
   assert.equal(decision.intent_code, "general_enquiry");
   assert.equal(Object.keys(decision).some((key) => /body|email|address|recipient|subject/i.test(key)), false);
@@ -67,35 +68,68 @@ test("intelligence ledger records bounded, idempotent decisions without message 
   assert.deepEqual(linkedTypes, ["comms_contact", "comms_conversation", "source_action"]);
 });
 
-test("intelligence API exposes disabled state and accepts only bounded operator corrections", async () => {
+test("attribution expiry is append-only, bounded, and idempotent", async () => {
   const d1 = new SqliteD1();
   seedConversation(d1);
   const repository = new CommsOperationsRepository(d1);
-  const decision = await repository.recordAutonomyOutcome({
-    conversationId: "cnv_test", channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z",
+  const result = await repository.recordAutonomyOutcome({ conversationId: "cnv_test", channel: "email", outcome: "auto_sent",
+    at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq" });
+  const first = await repository.expireIntelligenceAttributions({ now: "2026-12-16T00:00:00.000Z", limit: 10000 });
+  const retry = await repository.expireIntelligenceAttributions({ now: "2026-12-17T00:00:00.000Z" });
+  assert.deepEqual(first, { expired: 1 });
+  assert.deepEqual(retry, { expired: 0 });
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [result.decisionId]).results[0].status, "expired_no_signal");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='expired_no_signal'").results[0].count, 1);
+});
+
+test("conversation decision lookup exposes only redacted correction references and honours the capture flag", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const conversationId = stableId("cnv", "decision-lookup-test");
+  d1.query(`INSERT INTO comms_hub_conversations (id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
+    VALUES (?, 'email','onecom','general_enquiry','open','con_contact','Subject','source:lookup','2026-12-01','2026-12-01','2026-12-01','{}')`, [conversationId]);
+  const repository = new CommsOperationsRepository(d1);
+  const recorded = await repository.recordAutonomyOutcome({
+    conversationId, channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z",
     ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq",
   });
   const context = {
-    config: { suiteRole: "operator", intelligenceLedgerEnabled: false },
+    config: { suiteRole: "operator", intelligenceLedgerEnabled: true },
     operationsRepository: repository,
-    metricsService: { async getIntelligence() { return { enabled: false, collection: "disabled", queryComplete: false, attribution: null, attributionSummary: "Disabled" }; } },
     auditService: { async record() {} },
   };
   const app = express();
   app.use(express.json());
   app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
-  const disabled = await request(app).get("/comms-hub/intelligence/metrics");
-  assert.equal(disabled.status, 200);
-  assert.equal(disabled.body.metrics.collection, "disabled");
-  const rejected = await request(app).post(`/comms-hub/intelligence/decisions/${decision.decisionId}/corrections`)
-    .send({ category: "tone", correctionType: "edited", body: "must not persist" });
-  assert.equal(rejected.status, 409);
-  context.config.intelligenceLedgerEnabled = true;
-  const accepted = await request(app).post(`/comms-hub/intelligence/decisions/${decision.decisionId}/corrections`)
-    .send({ category: "tone", correctionType: "edited", body: "ignored" });
-  assert.equal(accepted.status, 201);
-  assert.equal(Object.hasOwn(accepted.body.correction, "body"), false);
+  const result = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.decisions.length, 1);
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
+  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
+  assert.equal((await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions?limit=51`)).status, 400);
+  const correction = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "operator-correction-001").send({ category: "tone", correctionType: "edited" });
+  assert.equal(correction.status, 201);
+  assert.equal(correction.body.correction.decisionId, recorded.decisionId);
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_operator_corrections").results[0].count, 1);
+  const retry = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "operator-correction-001").send({ category: "tone", correctionType: "edited" });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.body.duplicate, true);
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_operator_corrections").results[0].count, 1);
+  assert.equal((await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "operator-correction-001").send({ category: "policy", correctionType: "edited" })).status, 409);
+  assert.equal((await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "operator-correction-002").send({ category: "free_text", correctionType: "edited" })).status, 400);
+  context.config.suiteRole = "read_only";
+  assert.equal((await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "operator-correction-003").send({ category: "tone", correctionType: "edited" })).status, 403);
+  context.config.intelligenceLedgerEnabled = false;
+  const disabled = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(disabled.body, { ok: true, enabled: false, decisions: [] });
 });
 
 test("legacy metrics envelope carries optional intelligence metrics without breaking on ledger query failure", async () => {
@@ -197,6 +231,45 @@ test("an already suppressed contact is not added to the learning ledger", async 
   });
   assert.equal(result.suppressed, true);
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_decision_records").results[0].count, 0);
+});
+
+test("conversation decision lookup exposes only redacted correction references and honours the capture flag", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const conversationId = stableId("cnv", "decision-lookup-test");
+  d1.query(`INSERT INTO comms_hub_conversations (id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
+    VALUES (?, 'email','onecom','general_enquiry','open','con_contact','Subject','source:lookup','2026-12-01','2026-12-01','2026-12-01','{}')`, [conversationId]);
+  const repository = new CommsOperationsRepository(d1);
+  const recorded = await repository.recordAutonomyOutcome({
+    conversationId, channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z",
+    ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq",
+  });
+  const context = {
+    config: { suiteRole: "operator", intelligenceLedgerEnabled: true },
+    operationsRepository: repository,
+    auditService: { async record() {} },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const result = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.decisions.length, 1);
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
+  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
+  assert.equal((await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions?limit=51`)).status, 400);
+  const correction = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "conversation-contract-test-001")
+    .send({ category: "tone", correctionType: "edited" });
+  assert.equal(correction.status, 201);
+  assert.equal(correction.body.correction.decisionId, recorded.decisionId);
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_operator_corrections").results[0].count, 1);
+  context.config.intelligenceLedgerEnabled = false;
+  const disabled = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(disabled.body, { ok: true, enabled: false, decisions: [] });
 });
 
 test("ledger storage failure never changes the existing autonomy outcome write", async () => {

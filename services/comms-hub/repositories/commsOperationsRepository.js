@@ -11,6 +11,13 @@ const OPERATIONAL_STATUSES = new Set([
   "open", "pending", "snoozed", "resolved", "blocked", "quarantined", "archived", "escalated",
 ]);
 
+function attributionDeadline(at, channel, outcome) {
+  const decidedAt = Date.parse(at);
+  if (!Number.isFinite(decidedAt)) return null;
+  const horizonMs = channel === "chat" ? 60 * 60 * 1000 : outcome === "held_for_review" ? 7 * 86400000 : 14 * 86400000;
+  return new Date(decidedAt + horizonMs).toISOString();
+}
+
 // Restrict the delegated owner alias to the reserved system alert types.
 // Private assignments/mentions, other actors, and notification IDs are unchanged.
 function ownerNotificationScope(actor, includeOwnerSystem) {
@@ -1766,8 +1773,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
             SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
             params: [outcomeEventId,decisionId,outcome,outcome === "auto_sent" ? "authoritative" : "trusted",at,decisionId] },
           { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
-            SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-            params: [decisionId,at,decisionId] },
+            SELECT ?,'pending',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+            params: [decisionId, attributionDeadline(at, safeChannel, outcome), at, decisionId] },
         ];
         if (contactId) statements.push({
           sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
@@ -1818,6 +1825,53 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     };
   }
 
+  async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
+    const expired = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_attribution_projection
+      WHERE status='pending' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at LIMIT ?`, [now, safeLimit]));
+    if (!expired.length) return { expired: 0 };
+    const statements = [];
+    for (const { decision_id: decisionId } of expired) {
+      const eventId = stableId('ats', decisionId, 'expired_no_signal');
+      statements.push({ sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
+        SELECT ?,?,'expired_no_signal',? WHERE EXISTS (SELECT 1 FROM comms_hub_attribution_projection
+        WHERE decision_id=? AND status='pending' AND due_at <= ?)`, params: [eventId,decisionId,now,decisionId,now] });
+      statements.push({ sql: `UPDATE comms_hub_attribution_projection SET status='expired_no_signal',updated_at=?
+        WHERE decision_id=? AND status='pending' AND due_at <= ?`, params: [now,decisionId,now] });
+    }
+    await this.d1.batch(statements);
+    return { expired: expired.length };
+  }
+
+  async listIntelligenceDecisionsForConversation({ conversationId, limit = 20 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 50);
+    return rows(await this.d1.query(`SELECT d.decision_id,d.channel,d.action_class,d.decision_code,d.occurred_at,
+        COALESCE(p.status,'missing') AS attribution_status,
+        (SELECT COUNT(*) FROM comms_hub_operator_corrections c WHERE c.decision_id=d.decision_id) AS correction_count
+      FROM comms_hub_decision_records d
+      JOIN comms_hub_decision_subject_links conversation_link ON conversation_link.decision_id=d.decision_id
+        AND conversation_link.subject_type='comms_conversation' AND conversation_link.subject_ref=?
+      JOIN comms_hub_decision_subject_links source_link ON source_link.decision_id=d.decision_id
+        AND source_link.subject_type='source_action'
+      LEFT JOIN comms_hub_attribution_projection p ON p.decision_id=d.decision_id
+      WHERE d.service_key='comms_hub'
+      ORDER BY d.occurred_at DESC,d.decision_id LIMIT ?`, [conversationId, safeLimit]));
+  }
+
+  async recordLatestIntelligenceCorrectionForConversation({ conversationId, correctionId, category, correctionType, actorRole, at = nowIso() }) {
+    const decision = rows(await this.d1.query(`SELECT d.decision_id FROM comms_hub_decision_records d
+      JOIN comms_hub_decision_subject_links conversation_link ON conversation_link.decision_id=d.decision_id
+        AND conversation_link.subject_type='comms_conversation' AND conversation_link.subject_ref=?
+      JOIN comms_hub_decision_subject_links source_link ON source_link.decision_id=d.decision_id
+        AND source_link.subject_type='source_action'
+      WHERE d.service_key='comms_hub' ORDER BY d.occurred_at DESC,d.decision_id LIMIT 1`, [conversationId]))[0];
+    if (!decision) return null;
+    const correction = await this.recordOperatorCorrection({
+      decisionId: decision.decision_id, correctionId, category, correctionType, actorRole, at,
+    });
+    return correction ? { ...correction, decision_id: correction.decision_id || decision.decision_id } : null;
+  }
+
   async recordOperatorCorrection({ decisionId, correctionId, category, correctionType, actorRole, at = nowIso() }) {
     const decision = rows(await this.d1.query(
       `SELECT decision_id FROM comms_hub_decision_records WHERE decision_id=?`, [decisionId]
@@ -1830,7 +1884,11 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const result = await this.d1.query(`INSERT OR IGNORE INTO comms_hub_operator_corrections
       (correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at)
       VALUES (?,?,?,?,?,?) RETURNING correction_id`, [correctionId,decisionId,category,correctionType,actorRole,at]);
-    return rows(result)[0] || { correction_id: correctionId, duplicate: true };
+    const inserted = rows(result)[0];
+    if (inserted) return inserted;
+    const existing = rows(await this.d1.query(`SELECT correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at
+      FROM comms_hub_operator_corrections WHERE correction_id=?`, [correctionId]))[0];
+    return existing ? { ...existing, duplicate: true } : null;
   }
 
   async recordIntelligenceDecision({ serviceKey, sourceRef, channel = "other", intentCode = "unknown", actionClass, decisionCode,

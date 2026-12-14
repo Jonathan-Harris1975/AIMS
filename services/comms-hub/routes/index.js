@@ -1396,6 +1396,56 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/intelligence/conversations/:conversationId/decisions", permit("read_metrics"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      const conversationId = validConversationId(req.params?.conversationId);
+      const requestedLimit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+      if (!conversationId || !Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 50) {
+        throw new CommsHubError(400, "intelligence_decisions_invalid", "Decision lookup fields are invalid.");
+      }
+      if (context.config?.intelligenceLedgerEnabled !== true) {
+        return res.json({ ok: true, enabled: false, decisions: [] });
+      }
+      const decisions = await context.operationsRepository.listIntelligenceDecisionsForConversation({
+        conversationId, limit: requestedLimit,
+      });
+      return res.json({ ok: true, enabled: true, decisions });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/conversations/:conversationId/corrections", permit("send_reply"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      if (context.config?.intelligenceLedgerEnabled !== true) {
+        return res.status(409).json({ ok: false, error: "intelligence_capture_disabled", message: "Intelligence capture is disabled." });
+      }
+      const conversationId = validConversationId(req.params?.conversationId);
+      const category = String(req.body?.category || "");
+      const correctionType = String(req.body?.correctionType || "");
+      const idempotencyKey = String(req.get("idempotency-key") || "").trim().slice(0, 200);
+      const categories = new Set(["factual", "tone", "policy", "timing", "overreach", "underreach"]);
+      const correctionTypes = new Set(["edited", "retracted", "overridden"]);
+      if (!conversationId || !categories.has(category) || !correctionTypes.has(correctionType) || !idempotencyKey) {
+        throw new CommsHubError(400, "intelligence_correction_invalid", "Conversation correction fields are invalid.");
+      }
+      const actorRole = String(req.commsIdentity?.role || "");
+      if (!["admin", "reviewer", "operator"].includes(actorRole)) {
+        throw new CommsHubError(403, "comms_hub_forbidden", "The current role cannot record an operator correction.");
+      }
+      const correctionId = stableId("cor", conversationId, idempotencyKey);
+      const correction = await context.operationsRepository.recordLatestIntelligenceCorrectionForConversation({
+        conversationId, correctionId, category, correctionType, actorRole,
+      });
+      if (!correction) return res.status(404).json({ ok: false, error: "intelligence_decision_not_found", message: "Decision is unavailable for correction." });
+      if (correction.duplicate && (correction.correction_category !== category || correction.correction_type !== correctionType)) {
+        return res.status(409).json({ ok: false, error: "idempotency_key_reused", message: "The idempotency key was already used for a different correction." });
+      }
+      return res.status(correction.duplicate ? 200 : 201).json({ ok: true, duplicate: Boolean(correction.duplicate),
+        correction: { id: correction.correction_id, decisionId: correction.decision_id, category, correctionType } });
+    } catch (error) { next(error); }
+  });
+
   router.post("/intelligence/decisions/:decisionId/corrections", permit("send_reply"), async (req, res, next) => {
     try {
       const context = contextProvider();
