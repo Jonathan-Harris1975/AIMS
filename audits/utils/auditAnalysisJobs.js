@@ -1,6 +1,8 @@
 import { beginJob, completeJob, failJob, flushJobStoreWrites, getPublicJob, getPublicJobFresh, updateJob } from "../../services/shared/utils/jobStore.js";
 import { forensicCheckpointDigest, runSeoAeoGeoAnalysis } from "./seoAeoGeoAnalysis.js";
 import { error as logError, info } from "../../logger.js";
+import { budgetWebsiteSeoRecoveryRequest, finishWebsiteSeoRecoveryPhase, prepareWebsiteSeoRecoveryAnalysis,
+  readWebsiteSeoRecoveryAnalysis, websiteRecoveryDigest } from "./websiteSeoRecovery.js";
 
 const JOB_TYPE = "audit:seo-aeo-geo:analysis";
 
@@ -38,13 +40,18 @@ function publicShape(job) {
   };
 }
 
-async function executeAnalysisJob(payload, checkpoint) {
+async function executeAnalysisJob(payload, checkpoint, recovery) {
   const sessionId = sessionFromPayload(payload);
   try {
-    const analysis = await runSeoAeoGeoAnalysis(payload, {checkpoint, onCheckpoint: async analysisCheckpoint => {
+    const analysis = await runSeoAeoGeoAnalysis(payload, {checkpoint, ...(recovery ? { loadAi: async () => {
+      const ai = await import("../../services/shared/utils/ai-service.js");
+      return { ...ai, resilientRequest: budgetWebsiteSeoRecoveryRequest(recovery.state, "analysis", ai.resilientRequest) };
+    } } : {}), onCheckpoint: async analysisCheckpoint => {
+      if (recovery) await finishWebsiteSeoRecoveryPhase(recovery.state, "analysis", { checkpoint: analysisCheckpoint });
       updateJob(JOB_TYPE, sessionId, {analysisCheckpoint});
       await flushJobStoreWrites({throwOnError:true});
     }});
+    if (recovery) await finishWebsiteSeoRecoveryPhase(recovery.state, "analysis", { result: analysis });
     const completed = completeJob(JOB_TYPE, sessionId, {
       analysis,
       result: { analysis },
@@ -58,6 +65,7 @@ async function executeAnalysisJob(payload, checkpoint) {
     });
     return completed;
   } catch (err) {
+    if (recovery) await finishWebsiteSeoRecoveryPhase(recovery.state, "analysis", { error: err }).catch(() => {});
     const failed = failJob(JOB_TYPE, sessionId, err, {
       routeCount: payload?.allRoutes?.length ?? 0,
       coverageCount: payload?.coverage?.length ?? 0,
@@ -91,6 +99,12 @@ export async function startSeoAeoGeoAnalysisJob(payload) {
     return publicShape(existing);
   }
 
+  const recovery = await prepareWebsiteSeoRecoveryAnalysis(payload, { forensicDigest: evidenceDigest });
+  if (recovery && !recovery.changed) {
+    return publicShape({ ...existing, sessionId, status: recovery.state.analysis.status,
+      ...(recovery.analysis ? { analysis: recovery.analysis } : {}), error: recovery.state.analysis.error });
+  }
+
   const { started, job } = beginJob(JOB_TYPE, sessionId, {
     evidenceDigest,
     routeCount: payload?.allRoutes?.length ?? 0,
@@ -98,7 +112,7 @@ export async function startSeoAeoGeoAnalysisJob(payload) {
   });
   if (started) {
     Promise.resolve()
-      .then(() => executeAnalysisJob(payload, existing?.analysisCheckpoint))
+      .then(() => executeAnalysisJob(payload, recovery?.state.analysis.checkpoint || existing?.analysisCheckpoint, recovery))
       .catch((err) => {
         logError("audit.seo-aeo-geo.analysis.unhandled", {
           sessionId,
@@ -114,7 +128,17 @@ export function getSeoAeoGeoAnalysisJob(sessionId) {
 }
 
 export async function getSeoAeoGeoAnalysisJobFresh(sessionId) {
-  return publicShape(await getPublicJobFresh(JOB_TYPE, sessionId));
+  const job = await getPublicJobFresh(JOB_TYPE, sessionId);
+  const recovery = await readWebsiteSeoRecoveryAnalysis(sessionId);
+  if (!recovery) return publicShape(job);
+  if (recovery.analysis && websiteRecoveryDigest({ payload: recovery.input.payload,
+    forensicDigest: forensicCheckpointDigest(recovery.input.payload) }) !== recovery.state.analysis.digest) {
+    throw new Error("Retained linked analysis no longer matches the forensic policy/evidence digest");
+  }
+  const phase = recovery.state.analysis.status;
+  const expired = Date.now() >= Date.parse(recovery.state.deadline);
+  return publicShape({ sessionId, status: phase === "pending" ? "queued" : phase === "running" && expired ? "held-expired-unknown" : phase,
+    analysis: recovery.analysis, error: recovery.state.analysis.error });
 }
 
 export async function flushSeoAeoGeoAnalysisJobs(options = {}) {

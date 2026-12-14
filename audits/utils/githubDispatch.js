@@ -160,6 +160,10 @@ export async function getGithubWorkflowRun({ runId }) {
     createdAt: run.created_at || null,
     updatedAt: run.updated_at || null,
     displayTitle: run.display_title || run.name || null,
+    path: run.path || null,
+    event: run.event || null,
+    headBranch: run.head_branch || null,
+    headSha: run.head_sha || null,
   };
 }
 
@@ -170,6 +174,7 @@ export async function verifyGithubWorkflowRun({
   dispatchedAt,
   maxAttempts = 8,
   delayMs = 3000,
+  requireExactSession = false,
 }) {
   const token = requiredEnv("GITHUB_TOKEN_WEBSITE_AUDITS");
   const owner = requiredEnv("AUDIT_WEBSITE_REPO_OWNER");
@@ -220,7 +225,7 @@ export async function verifyGithubWorkflowRun({
         .filter(Boolean)
         .join(" ");
       const sessionMatch = sessionId ? text.includes(sessionId) : false;
-      return sessionMatch || likelySameDispatch;
+      return requireExactSession ? sessionMatch : sessionMatch || likelySameDispatch;
     });
 
     if (matchedRun) {
@@ -233,6 +238,7 @@ export async function verifyGithubWorkflowRun({
         conclusion: matchedRun.conclusion || null,
         createdAt: matchedRun.created_at || null,
         displayTitle: matchedRun.display_title || matchedRun.name || null,
+        headSha: matchedRun.head_sha || null,
       };
     }
 

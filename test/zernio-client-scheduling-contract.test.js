@@ -121,3 +121,19 @@ test("Zernio slot seed keeps the provider request id stable when recovered sched
   assert.equal(requestIds[0], requestIds[1]);
   assert.notEqual(bodies[0].scheduledFor, bodies[1].scheduledFor);
 });
+
+test("bounded publication readback includes response-body timeout and cannot multiply provider calls", async t => {
+  let reads = 0;
+  const server = http.createServer((_req, res) => {
+    reads++;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"post":'); // Provider stalls after accepting the GET and sending headers.
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  process.env.ZERNIO_API_BASE_URL = `http://127.0.0.1:${server.address().port}`;
+  process.env.ZERNIO_API_RETRY_ATTEMPTS = "6";
+  const { getPost } = await import("../services/zernio/utils/zernioClient.js");
+  await assert.rejects(getPost("original-post", "fixture", { maxAttempts: 1, timeoutMs: 30 }), /timed out/);
+  assert.equal(reads, 1);
+});

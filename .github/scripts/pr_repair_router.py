@@ -16,6 +16,7 @@ import urllib.request
 from pathlib import Path
 from kilo_webhook_url import valid_kilo_webhook_url
 from kilo_failure_classifier import repairable_failed_steps
+from maintenance_operation_evidence import repair_origin_receipt
 
 class KiloConfigurationError(RuntimeError):
     """The repair webhook configuration is missing or unsupported."""
@@ -49,6 +50,7 @@ HOLD_LABELS = {
 KILO_IMPLEMENTER = os.environ.get("KILO_REPAIR_PR_LOGIN") or "kilo-code-bot[bot]"
 REPAIR_APP_LOGIN = os.environ.get("REPAIR_APP_LOGIN", "")
 KILO_MACHINE_CONTRACT = Path(__file__).resolve().parents[1] / "kilo-machine-repair-contract.md"
+_DISPATCH_ORIGINS: dict[int, str] = {}
 REPAIRABLE = re.compile(r"\b(fail(?:s|ed|ure)?|break(?:s|ing)?|broken|regression|mismatch|"
                         r"vulnerab\w*|security|unsafe|incorrect|bug|error|risk|suggest|"
                         r"should|fix|bump|update|regenerat\w*|missing|stale)\b", re.I)
@@ -311,6 +313,9 @@ def machine_contract() -> str:
 
 def patch_reservation(reservation_id: int, body: str) -> bool:
     """Retry expected GitHub HTTP/transport errors once without hiding programming failures."""
+    origin = _DISPATCH_ORIGINS.get(reservation_id)
+    if origin:
+        body += "\n" + origin
     for attempt in range(2):
         try:
             api("PATCH", f"/repos/{REPO}/issues/comments/{reservation_id}", {"body": body})
@@ -505,12 +510,14 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
     # Persist the deduplication marker before the external side effect. A rerun
     # after a successful Kilo dispatch can then never create a competing repair.
 
+    origin_receipt = repair_origin_receipt(pr, kind)
     reservation = api("POST", f"/repos/{REPO}/issues/{number}/comments", {"body":
         f"{marker}\ndispatch-state: pending\nAutonomous Kilo repair handoff reserved for the current {kind} findings. "
-        "If delivery outcome is uncertain, inspect Kilo before retrying; the source PR remains governed by its normal checks."})
+        "If delivery outcome is uncertain, inspect Kilo before retrying; the source PR remains governed by its normal checks.\n" + origin_receipt})
     reservation_id = (reservation or {}).get("id") if isinstance(reservation, dict) else None
     if not isinstance(reservation_id, int):
         raise RuntimeError("Could not persist the repair handoff deduplication marker")
+    _DISPATCH_ORIGINS[reservation_id] = origin_receipt
 
     request = urllib.request.Request(
         url,

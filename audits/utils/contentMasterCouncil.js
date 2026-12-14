@@ -3,7 +3,7 @@ import { AUDIT_COUNCILS, CONTENT_FIX_CLASSES, applyCouncilVerification, councilO
 import { applyMonthlyMediaEvidenceLimits } from "./contentMasterMediaEvidence.js";
 import fs from "node:fs";
 import { collectMonthlyPublishedContent } from "./monthlyPublishedContent.js";
-import { retryTruncatedAuditSection, reviewAuditEvidence, synthesiseAuditSections, retainAuditSourceFindings } from "./stagedAuditReview.js";
+import { reviewAuditEvidence, synthesiseAuditSections, retainAuditSourceFindings } from "./stagedAuditReview.js";
 import { spawnSync } from "node:child_process";
 import { chromium } from "playwright-core";
 import { auditKeyFromPublicUrl, readAuditJson } from "./publishAuditArtifacts.js";
@@ -79,7 +79,7 @@ manual_review|future_guidance","fixClass":"content_prompt_fix|validator_fix|coun
 "link_fix"],"requiresExactPathsForCodeFix":true,"fiveAttemptPolicy":true,"hardQuarantineOnSourceIntegrityFailure":true},
  "councilRecord":{"seats":[{"seat":1,"role":"...","reviewNote":"...","evidenceStatus":"verified|unverified|not_applicable","evidenceRefs":[]}],
  "majorVotes":[],"dissent":[],"rejectedAssumptions":[],"unresolvedVerificationItems":[]},
- "definitionOfDone":[]
+ "definitionOfDone":["State a specific, evidence-grounded acceptance criterion for this report"]
 }`;
 
 function arr(v){return Array.isArray(v)?v:[];} function obj(v){return v&&typeof v==="object"&&!Array.isArray(v)?v:{};} function text(v){return String(v??"").trim();}
@@ -234,7 +234,12 @@ export function validateContentMasterSynthesis(value, evidenceKeys = []) {
   }
   const lanes = ["zernioSocial", "blotatoShorts", "ebookPosts", "hashtagStrategy", "weeklyBlog", "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter"];
   if (lanes.some(lane => !Array.isArray(value.laneFindings?.[lane]))) throw new Error("Content council omitted a required content lane");
-  if (!Array.isArray(value.masterIssueLedger) || !Array.isArray(value.topActions) || !arr(value.definitionOfDone).length) throw new Error("Content council omitted remediation or acceptance sections");
+  for (const key of ["masterIssueLedger", "topActions", "definitionOfDone"]) {
+    if (!Object.hasOwn(value, key)) throw new Error(`Content council missing required field: ${key}`);
+    if (!Array.isArray(value[key])) throw new Error(`Content council field ${key} must be an array`);
+  }
+  if (!value.definitionOfDone.length) throw new Error("Content council definitionOfDone must contain at least one substantive acceptance criterion");
+  if (value.definitionOfDone.some(item => typeof item !== "string" || !item.trim())) throw new Error("Content council definitionOfDone entries must be nonempty strings");
   if (!hasCanonicalCouncilSeats("content", value.councilRecord?.seats, evidenceKeys)) {
     throw new Error("Content council omitted substantive canonical specialist reviews");
   }
@@ -245,7 +250,70 @@ export function validateContentMasterSynthesis(value, evidenceKeys = []) {
   }
 }
 
-export async function runContentMasterCouncil(sources, request = null, mediaEvidence = null) {
+function validateContentMasterSection(name, value, evidenceKeys, sourceFindingIds) {
+  const substantive = (candidate, field) => {
+    if (typeof candidate !== "string") throw new Error(`${field} must be a string`);
+    const content = text(candidate);
+    if (!content || /^(?:tbd|todo|n\/a|none|complete the audit|pass tests?)\.?$/i.test(content)) {
+      throw new Error(`${field} must contain a substantive, evidence-based value`);
+    }
+  };
+  if (name === "editorial") {
+    if (value.synthesisState !== "Complete") throw new Error("synthesisState must be Complete");
+    substantive(value.executiveSummary, "executiveSummary");
+    substantive(value.councilVerdict?.overallDiagnosis, "councilVerdict.overallDiagnosis");
+    const scoreKeys = ["overallContentQuality", "zernioSocial", "blotatoShorts", "ebookConversion", "hashtagStrategy", "weeklyBlog",
+      "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter", "newsletterImageBrandFit", "crossChannelCoherence", "councilConfidence"];
+    for (const key of scoreKeys) {
+      const row = value.scorecard?.[key];
+      if (!row || !text(row.basis) || !(row.score === null || (typeof row.score === "number" && row.score >= 0 && row.score <= 10))) {
+        throw new Error(`scorecard.${key} needs a bounded score or explicit unscored basis`);
+      }
+    }
+    const lanes = ["zernioSocial", "blotatoShorts", "ebookPosts", "hashtagStrategy", "weeklyBlog", "blogSocial", "podcastTranscript", "podcastKeywords", "newsletter"];
+    for (const lane of lanes) if (!Array.isArray(value.laneFindings?.[lane])) throw new Error(`laneFindings.${lane} must be an array`);
+    if (!Array.isArray(value.crossChannelFindings)) throw new Error("crossChannelFindings must be an array");
+  } else if (name === "specialists") {
+    if (!hasCanonicalCouncilSeats("content", value.councilRecord?.seats, evidenceKeys)) {
+      throw new Error("councilRecord.seats must include substantive canonical specialist reviews");
+    }
+  } else if (name === "remediation") {
+    if (!value.retryAndQuarantinePolicy || typeof value.retryAndQuarantinePolicy !== "object" || Array.isArray(value.retryAndQuarantinePolicy)) {
+      throw new Error("retryAndQuarantinePolicy must be an object");
+    }
+    if (!Array.isArray(value.modelRoutingRecommendations)) throw new Error("modelRoutingRecommendations must be an array");
+    if (!value.ramsUpdateContract || typeof value.ramsUpdateContract !== "object" || Array.isArray(value.ramsUpdateContract)) {
+      throw new Error("ramsUpdateContract must be an object");
+    }
+    if (!Array.isArray(value.topActions)) throw new Error("topActions must be an array");
+    if (!Array.isArray(value.masterIssueLedger)) throw new Error("masterIssueLedger must be an array");
+    if (!Array.isArray(value.definitionOfDone) || value.definitionOfDone.length === 0) {
+      throw new Error("definitionOfDone must contain at least one substantive acceptance criterion");
+    }
+    value.definitionOfDone.forEach((item, index) => substantive(item, `definitionOfDone[${index}]`));
+    for (const [index, row] of value.masterIssueLedger.entries()) {
+      for (const field of ["findingId", "title", "owner", "exactRemediation", "acceptanceCriterion", "verificationMethod"]) {
+        substantive(row?.[field], `masterIssueLedger[${index}].${field}`);
+      }
+      if (!Array.isArray(row.sourceFindingIds) || !row.sourceFindingIds.length ||
+          row.sourceFindingIds.some(id => !sourceFindingIds.has(id))) {
+        throw new Error(`masterIssueLedger[${index}].sourceFindingIds must reference supplied source findings`);
+      }
+    }
+    for (const [index, action] of value.topActions.entries()) {
+      for (const field of ["actionId", "exactChange", "owner", "acceptanceCriterion", "verificationMethod"]) {
+        substantive(action?.[field], `topActions[${index}].${field}`);
+      }
+      if (!Array.isArray(action.sourceFindingIds) || !action.sourceFindingIds.length ||
+          action.sourceFindingIds.some(id => !sourceFindingIds.has(id))) {
+        throw new Error(`topActions[${index}].sourceFindingIds must reference supplied source findings`);
+      }
+    }
+  }
+}
+
+export async function runContentMasterCouncil(sources, request = null, mediaEvidence = null, checkpoint = {}) {
+  let partialResult = {};
   try {
     const resilientRequest = request || (await import("../../services/shared/utils/ai-service.js")).resilientRequest;
     const evidence = Object.fromEntries(Object.entries(compactSources(sources)).map(([key, bundle]) => [key, {
@@ -255,7 +323,7 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
     const evidenceKeys = Object.keys(evidence).filter(key =>
       ["available", "complete", "partial"].includes(evidence[key].status) && Object.keys(obj(evidence[key].report)).length);
     if (mediaEvidence && Object.keys(mediaEvidence).length) evidenceKeys.push("mediaEvidence");
-    const reviews = await reviewAuditEvidence(evidence, resilientRequest);
+    const reviews = await reviewAuditEvidence(evidence, resilientRequest, { previous: checkpoint.reviews || [], onReview: checkpoint.onReview });
     const sourceFindingLedger = [];
     const collectFindings = (value, source) => {
       if (!value || typeof value !== "object") return;
@@ -263,12 +331,15 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
       else for (const child of Object.values(value)) if (child && typeof child === "object") collectFindings(child, source);
     };
     for (const [source, bundle] of Object.entries(evidence)) collectFindings(bundle.report, source);
-    const parsed = await synthesiseAuditSections(retryTruncatedAuditSection(resilientRequest), {
+    const parsed = await synthesiseAuditSections(resilientRequest, {
       sections: [
         ["editorial", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict", "laneFindings", "crossChannelFindings"],
-          "Use one short executive verdict and at most three findings per lane."],
-        ["specialists", ["councilRecord"], councilSeatPrompt("content", evidenceKeys)],
-        ["remediation", ["topActions", "retryAndQuarantinePolicy", "modelRoutingRecommendations", "masterIssueLedger", "ramsUpdateContract", "definitionOfDone"]],
+          "Use one short executive verdict and at most three findings per lane. Give every score a score from 0–10 or null with a clear evidence limitation; never use an empty basis."],
+        ["specialists", ["councilRecord"], `${councilSeatPrompt("content", evidenceKeys)} ` +
+          "Each required seat must provide an evidence-grounded review note; identify missing specialist evidence explicitly."],
+        ["remediation", ["topActions", "retryAndQuarantinePolicy", "modelRoutingRecommendations", "masterIssueLedger", "ramsUpdateContract", "definitionOfDone"],
+          "Provide non-empty substantive definitionOfDone criteria. Every proposed action and ledger finding must cite supplied sourceFindingIds. " +
+          "Do not add placeholders; use empty action arrays only when no action is justified by evidence."],
       ], parse: firstJson,
       options: {
         section: "content-master-editorial-board",
@@ -288,7 +359,17 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
         return rules + "\nSchema for the requested fields:\n{\n" + selected.join("\n").replace(/,\s*$/, "") + "\n}\n" + notes.join("\n");
       },
       user: `Produce the final report from these source-by-source reviews.\n${JSON.stringify({reviews, sourceFindingLedger, mediaEvidence})}`,
+      validateSection: (name, value) => validateContentMasterSection(name, value, evidenceKeys,
+        new Set(sourceFindingLedger.map(row => row.finding?.findingId || row.finding?.issueId).filter(Boolean))),
+      correctInvalidSections: true,
+      revalidatePreviousSections: true,
+      previous: checkpoint.previous || {},
+      onSectionAccepted: async value => {
+        partialResult = value;
+        await checkpoint.onSectionAccepted?.(value);
+      },
     });
+    partialResult = parsed;
     validateContentMasterSynthesis(parsed, evidenceKeys);
     const council = normalise(parsed, sources, evidenceKeys);
     applyMonthlyMediaEvidenceLimits(council, mediaEvidence);
@@ -318,7 +399,7 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
     const verification = await verifyCouncilIndependently("content", retained, originals, { ...observations, mediaEvidence }, resilientRequest);
     return applyCouncilVerification(retained, verification);
   } catch (err) {
-    const council = fallback(sources, err?.message || String(err), err?.partialResult);
+    const council = fallback(sources, err?.message || String(err), err?.partialResult || partialResult);
     applyMonthlyMediaEvidenceLimits(council, mediaEvidence);
     const sourceReports = Object.fromEntries(Object.entries(sources).map(([key, bundle]) => [key, bundle.report]));
     return applyCouncilVerification(retainAuditSourceFindings(council, sourceReports), {

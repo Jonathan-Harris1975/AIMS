@@ -92,12 +92,16 @@ test("Friday preparation and weekly series receipts are attributed to the origin
     { ...scheduled, index: 5, day: "saturday", publishDate: "2026-07-11",
       scheduledDateTime: "2026-07-12 10:30", failed: true, rolledBack: true },
   ] } }] };
-  const publication = { platform: "facebook", postId: "post-1", platformPostId: "live-1", observedPublishedAt: "2026-07-11T10:00:00Z" };
+  const publication = { platform: "facebook", accountId: "account-1", status: "published", postId: "post-1",
+    platformPostId: "live-1", observedPublishedAt: "2026-07-11T10:00:00Z", observedAt: "2026-07-12T12:00:00Z" };
   const report = reconcilePublishingEvidence({ period: { fromDate: "2026-07-11", toDate: "2026-07-11" }, mast, operations, jobs,
     analytics: [publication], now: new Date("2026-07-12T12:00:00Z") });
   const slots = Object.fromEntries(report.slots.map(slot => [slot.slot, slot]));
   assert.equal(slots["zernio-saturday"].preparationDate, "2026-07-10");
-  assert.equal(slots["zernio-saturday"].status, "scheduled");
+  // The configured Instagram destination cannot disappear because only a
+  // Facebook receipt survived. Its individual Facebook proof is retained.
+  assert.equal(slots["zernio-saturday"].status, "unverified");
+  assert.equal(slots["zernio-saturday"].destinations.includes("instagram:unverified-account"), true);
   assert.equal(slots["zernio-saturday"].platforms[0].published, "confirmed");
   assert.equal(slots["blotato-saturday-am"].status, "unverified");
   assert.equal(slots["blotato-saturday-am"].creation, "unverified");

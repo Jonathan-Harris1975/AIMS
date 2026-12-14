@@ -42,6 +42,8 @@ test("AI Edge social copy is grounded in the stored lead and reuses exact approv
     assert.match(post.content, /Agents and the new security problem/);
     assert.match(post.content, /Teams need to audit tool access|Giving an agent more tools/);
     assert.match(post.content, /utm_source=zernio/);
+    const destination = new URL(post.content.match(/https:\/\/[^\s]+/)[0]);
+    assert.equal(destination.origin + destination.pathname, "https://jonathan-harris.online/newsletter/");
     assert.match(post.content, new RegExp("utm_content=" + weekday + "-" + sourceDate));
     assert.ok(post.content.length < 1800);
   }

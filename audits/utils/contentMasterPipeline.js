@@ -1,6 +1,10 @@
-import { publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
+import { headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
 import { CONTENT_MASTER_COUNCIL_MEMBERS, buildContentMasterHtml, loadContentMasterSources,
-  renderContentMasterPdf, runContentMasterCouncil } from "./contentMasterCouncil.js";
+  renderContentMasterPdf, runContentMasterCouncil, validateContentMasterSynthesis } from "./contentMasterCouncil.js";
+import { CONTENT_FINALISATION_POLICY, contentFinalisationKeys, contentFinalisationStore, contentEvidenceDigest,
+  makeContentSourceSnapshot, persistContentSourceSnapshot, loadContentSourceSnapshot, claimContentFinalisation,
+  updateContentFinalisation, budgetContentCouncilRequest } from "./contentMasterCheckpoint.js";
+import { flushJobStoreWrites, getPublicJobFresh, updateJob, failJob } from "../../services/shared/utils/jobStore.js";
 import { runOnBrandAudit } from "./onBrandAudit.js";
 import { runZernioSocialPerformanceReport } from "./zernioSocialPerformance.js";
 import { runNewsletterAudit } from "./newsletterAudit.js";
@@ -9,6 +13,7 @@ import { dispatchContentAuditToRams } from "./ramsContentDispatch.js";
 import { info } from "../../logger.js";
 import { buildMonthlyMediaEvidence } from "./contentMasterMediaEvidence.js";
 import { collectVisualQualityEvidence, renderVisualQualityAppendix } from "../../services/blotato/utils/visualQualityEvidence.js";
+import { getObjectAsBuffer } from "../../services/shared/utils/r2-client.js";
 
 const AUDIT_TYPE = "content-master";
 
@@ -77,9 +82,11 @@ function assertFreshSources(sources, refreshed) {
 }
 
 export async function runContentMasterAudit({ sessionId = `content-master-${Date.now()}`, auditMonth } = {}) {
-  if (!/^[A-Za-z0-9._-]+$/.test(sessionId)) throw new Error("Content master sessionId must be a safe single path segment");
-  if (auditMonth && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(auditMonth)) throw new Error("Invalid content audit month");
-  const reportPrefix = `audits/${AUDIT_TYPE}/${auditMonth || new Date().toISOString().slice(0, 7)}/${sessionId}`;
+  auditMonth ||= new Date().toISOString().slice(0, 7);
+  const keys = contentFinalisationKeys(sessionId, auditMonth);
+  if (await contentFinalisationStore.read(keys.snapshot)) {
+    throw new Error("Content source transaction already exists; resume finalisation without repeating source collection");
+  }
   const generatedAt = new Date().toISOString();
 
   // A monthly master review is a transaction, not a reader of arbitrary
@@ -96,26 +103,56 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
   ]);
   const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality, newsletterAudit: sources.newsletter?.report || {} });
-  const council = await runContentMasterCouncil(sources, null, mediaEvidence);
-  const sourceHtml = buildContentMasterHtml({ sessionId, generatedAt, council });
+  const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality, mediaEvidence, generatedAt });
+  await persistContentSourceSnapshot(snapshot);
+  const claim = await claimContentFinalisation(snapshot);
+  if (!claim.claimed) throw new Error(claim.reason);
+  return finaliseContentSnapshot(snapshot, claim);
+}
+
+async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
+  const { sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality, mediaEvidence, generatedAt, capturedAt } = snapshot;
+  const reportPrefix = contentFinalisationKeys(sessionId, auditMonth).prefix;
+  const recovery = claim.state.attempts.at(-1).kind === "recovery";
+  const artifactPrefix = recovery ? `${reportPrefix}/finalisation-1` : reportPrefix;
+  const io = { buildHtml: buildContentMasterHtml, renderPdf: renderContentMasterPdf, publishBuffer: publishAuditBuffer,
+    publishText: publishAuditText, publishJson: publishAuditJson, publishLatest: publishAuditLatest,
+    readArtifact: key => getObjectAsBuffer("audits", key, { maxBytes: 32 * 1024 * 1024 }),
+    read: readAuditJson, head: headAuditArtifact, dispatch: dispatchContentAuditToRams, ...dependencies };
+  const request = dependencies.request || (await import("../../services/shared/utils/ai-service.js")).resilientRequest;
+  let council = claim.state.council;
+  try {
+  if (council?.synthesisState === "Complete" && council.councilVerification?.status === "verified" &&
+      claim.state.councilDigest === contentEvidenceDigest(council)) {
+    validateContentMasterSynthesis(council, Object.keys(sources).concat("mediaEvidence"));
+  } else {
+    council = await runContentMasterCouncil(sources, budgetContentCouncilRequest(claim, request), mediaEvidence, {
+      previous: claim.state.sections, reviews: claim.state.reviews,
+      onReview: reviews => updateContentFinalisation(claim, state => ({ ...state, reviews })),
+      onSectionAccepted: sections => updateContentFinalisation(claim, state => ({ ...state, sections })),
+    });
+    await updateContentFinalisation(claim, state => ({ ...state, council, councilDigest: contentEvidenceDigest(council) }));
+  }
+  const sourceHtml = io.buildHtml({ sessionId, generatedAt, council });
   const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality);
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
     : sourceHtml + appendix;
-  const pdfBuffer = await renderContentMasterPdf(html);
+  const pdfBuffer = await io.renderPdf(html);
   const keys = {
-    pdf: `${reportPrefix}/content-audit.pdf`,
-    html: `${reportPrefix}/content-audit.html`,
+    pdf: `${artifactPrefix}/content-audit.pdf`,
+    html: `${artifactPrefix}/content-audit.html`,
     json: `${reportPrefix}/content-audit.json`,
   };
 
+  await updateContentFinalisation(claim, state => state);
   const [pdf, htmlReport] = await Promise.all([
-    publishAuditBuffer({ key: keys.pdf, body: pdfBuffer, contentType: "application/pdf" }),
-    publishAuditText({ key: keys.html, text: html, contentType: "text/html; charset=utf-8" }),
+    io.publishBuffer({ key: keys.pdf, body: pdfBuffer, contentType: "application/pdf" }),
+    io.publishText({ key: keys.html, text: html, contentType: "text/html; charset=utf-8" }),
   ]);
 
   const sourceRefresh = {
-    completedAt: new Date().toISOString(),
+    completedAt: capturedAt,
     freshnessLocked: true,
     sessions: sourceSessions,
   };
@@ -127,15 +164,18 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     reportType: "unified-content-editorial-audit",
     sessionId,
     generatedAt,
-    retentionPolicy: "final-pdf-html-json-only",
+    retentionPolicy: "final-reports-and-private-finalisation-evidence",
     sourceRefresh,
+    sourceCheckpoint: { key: contentFinalisationKeys(sessionId, auditMonth).snapshot, digest: snapshot.digest },
+    finalisation: { policy: CONTENT_FINALISATION_POLICY, recovered: recovery, finalisedAt: new Date().toISOString(),
+      attempt: claim.state.attempts.length, fullSourceAttemptsChanged: false },
     council,
     podcastGrowth,
     visualQuality,
     mediaEvidence,
     reportSet: {
-      pdf: { key: pdf.key, url: pdf.url },
-      html: { key: htmlReport.key, url: htmlReport.url },
+      pdf: { key: pdf.key, url: pdf.url, digest: contentEvidenceDigest([...pdfBuffer]) },
+      html: { key: htmlReport.key, url: htmlReport.url, digest: contentEvidenceDigest(html) },
       json: { key: keys.json },
     },
     operational: {
@@ -163,24 +203,54 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     },
   };
 
-  const json = await publishAuditJson({ key: keys.json, payload: jsonPayload });
+  if (recovery) {
+    let original;
+    try { original = await io.read({ key: keys.json }); }
+    catch (error) { if (error?.$metadata?.httpStatusCode !== 404 && !["NoSuchKey", "NotFound"].includes(error?.name || error?.code)) throw error; }
+    const historyKey = `${reportPrefix}/history/content-audit-initial.json`;
+    if (original && (original.sessionId !== sessionId || original.schemaVersion !== CONTENT_FINALISATION_POLICY.reportSchema ||
+        original.sourceCheckpoint?.digest !== snapshot.digest)) throw new Error("Original Content report does not match the retained source snapshot");
+    if (original && !await claim.store.write(historyKey, original) &&
+        contentEvidenceDigest((await claim.store.read(historyKey))?.value) !== contentEvidenceDigest(original)) {
+      throw new Error("Original Content audit history already exists with different evidence");
+    }
+  }
+  await updateContentFinalisation(claim, state => state);
+  const currentJson = recovery ? await io.head(keys.json) : null;
+  if (currentJson && !currentJson.etag) throw new Error("Content canonical report lacks a conditional-write version");
+  const json = await io.publishJson({ key: keys.json, payload: jsonPayload,
+    ...(currentJson ? { ifMatch: currentJson.etag } : { ifNoneMatch: "*" }) });
+  const persisted = await Promise.all(Object.values(keys).map(io.head));
+  if (persisted.some(value => !value || value.bytes <= 0 || !value.url)) throw new Error("Content report set is incomplete after persistence");
+  const [savedJson, savedPdf, savedHtml] = await Promise.all([io.read({ key: keys.json }), io.readArtifact(keys.pdf), io.readArtifact(keys.html)]);
+  if (contentEvidenceDigest(savedJson) !== contentEvidenceDigest(jsonPayload) ||
+      contentEvidenceDigest([...savedPdf]) !== jsonPayload.reportSet.pdf.digest ||
+      contentEvidenceDigest(savedHtml.toString("utf8")) !== jsonPayload.reportSet.html.digest) throw new Error("Content report set readback digest mismatch");
+  await updateContentFinalisation(claim, state => ({ ...state, reportSet: jsonPayload.reportSet }));
   const synthesisComplete = council.synthesisState === "Complete";
   let ramsDispatch = { ok: false, status: "blocked_incomplete_synthesis", enabled: false,
     reason: "Final synthesis is incomplete; retained for diagnosis only." };
   if (synthesisComplete) {
-    try { ramsDispatch = await dispatchContentAuditToRams({ sessionId, auditJsonKey: json.key }); }
+    try {
+      ramsDispatch = claim.state.handoff || await io.dispatch({ sessionId, auditJsonKey: json.key });
+      await updateContentFinalisation(claim, state => ({ ...state, handoff: ramsDispatch?.runId ? ramsDispatch : null }));
+    }
     catch (error) { ramsDispatch = { ok: false, status: "dispatch_failed", error: error.message }; }
   }
-  const latest = await publishAuditLatest({
+  const currentLatest = await io.head(`audits/${AUDIT_TYPE}/latest.json`);
+  if (currentLatest && !currentLatest.etag) throw new Error("Content latest pointer lacks a conditional-write version");
+  await updateContentFinalisation(claim, state => state);
+  const latest = await io.publishLatest({
     auditType: AUDIT_TYPE,
     sessionId,
+    ...(currentLatest ? { ifMatch: currentLatest.etag } : { ifNoneMatch: "*" }),
     payload: {
       reportPrefix,
       reportUrl: pdf.url,
       reportPdfUrl: pdf.url,
       reportHtmlUrl: htmlReport.url,
       reportJsonUrl: json.url,
-      retentionPolicy: "final-pdf-html-json-only",
+      retentionPolicy: "final-reports-and-private-finalisation-evidence",
       sourceRefresh,
       podcastGrowth: { discoveryStatus: podcastGrowth.discovery.status, bookSalesStatus: podcastGrowth.bookSales.status },
       ramsDispatch,
@@ -195,7 +265,7 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     sourceSessions,
   });
 
-  return {
+  const result = {
     ok: synthesisComplete && ramsDispatch.ok !== false && ramsDispatch.status !== "disabled",
     remediationPending: synthesisComplete && ramsDispatch.status === "awaiting-remediation",
     synthesisState: council.synthesisState,
@@ -213,6 +283,49 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
     ramsDispatch,
     councilSeats: council.councilRecord?.seats?.length || 0,
   };
+  await updateContentFinalisation(claim, state => {
+    state.attempts.at(-1).status = synthesisComplete ? "completed" : "incomplete";
+    state.attempts.at(-1).finishedAt = new Date().toISOString();
+    state.result = result;
+    return state;
+  }, { allowExpired: true });
+  return result;
+  } catch (error) {
+    await updateContentFinalisation(claim, state => {
+      state.attempts.at(-1).status = "failed";
+      state.attempts.at(-1).finishedAt = new Date().toISOString();
+      state.attempts.at(-1).error = String(error?.message || error).slice(0, 500);
+      return state;
+    }, { allowExpired: true }).catch(() => {});
+    throw error;
+  }
+}
+
+// Both the existing monthly adapter and the authenticated operator route use
+// this same persistent allowance. No source runner or latest pointer is read.
+export async function retryContentAuditFinalisation(sessionId, auditMonth) {
+  const snapshot = await loadContentSourceSnapshot(sessionId, auditMonth);
+  // A crash can leave the immutable source write committed before the empty
+  // state write. If absent, initialise it conditionally; never replace a claim.
+  await persistContentSourceSnapshot(snapshot);
+  const claim = await claimContentFinalisation(snapshot, { recovery: true });
+  const type = "audit:content-master:route-run";
+  if (!claim.claimed) return { started: false, reason: claim.reason, job: await getPublicJobFresh(type, sessionId) };
+  updateJob(type, sessionId, { status: "running", phase: "content-finalisation", auditMonth,
+    evidenceRetentionRequired: true, error: undefined, finishedAt: undefined });
+  await flushJobStoreWrites({ throwOnError: true });
+  setImmediate(() => {
+    void finaliseContentSnapshot(snapshot, claim).then(async result => {
+      updateJob(type, sessionId, { result, status: result.ok ? "running" : "failed",
+        phase: result.remediationPending ? "awaiting-remediation" : "remediation-blocked",
+        error: result.error ? { message: result.error } : undefined, evidenceRetentionRequired: true });
+      await flushJobStoreWrites({ throwOnError: true });
+    }).catch(async error => {
+      failJob(type, sessionId, error, { phase: "content-finalisation-failed", evidenceRetentionRequired: true });
+      await flushJobStoreWrites({ throwOnError: false });
+    });
+  });
+  return { started: true, job: await getPublicJobFresh(type, sessionId) };
 }
 
 export function getContentMasterAuditStatus() {
@@ -220,9 +333,10 @@ export function getContentMasterAuditStatus() {
     ok: true,
     auditType: AUDIT_TYPE,
     output: ["content-audit.pdf", "content-audit.html", "content-audit.json", "latest.json"],
-    retentionPolicy: "final-pdf-html-json-only",
+    retentionPolicy: "final-reports-and-private-finalisation-evidence",
     sourceRefreshRequired: true,
     sourceFreshnessLocked: true,
+    finalisationPolicy: CONTENT_FINALISATION_POLICY,
     councilSeats: CONTENT_MASTER_COUNCIL_MEMBERS.length,
     rams: {
       schemaVersion: "rams-content/v1",
@@ -233,4 +347,4 @@ export function getContentMasterAuditStatus() {
   };
 }
 
-export const __contentMasterPipelineTestHooks = { assertFreshSources };
+export const __contentMasterPipelineTestHooks = { assertFreshSources, finaliseContentSnapshot };

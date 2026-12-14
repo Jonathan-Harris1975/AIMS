@@ -29,26 +29,22 @@ export function tagOwnedWebsiteUrl(input, { source, medium, campaign } = {}) {
   return url.toString();
 }
 
-// Spotify remains the default. Website mode is a deliberate opt-in only.
+// Zernio podcast promotions always direct readers to the canonical podcast webpage.
 export function resolvePodcastPromoDestination({
-  mode = "spotify",
   episode = {},
-  spotifyUrl = "https://open.spotify.com/show/4NluRPjuAIGK59vVf7GcoF",
   websiteUrl = "https://jonathan-harris.online/podcast/",
 } = {}) {
   const preview = episode.mode === "preview";
-  if (mode !== "website") {
-    return { url: spotifyUrl, label: preview ? "Follow on Spotify" : "Listen on Spotify", mode: "spotify" };
-  }
-  const episodeUrl = !preview && isOwnedWebsiteUrl(episode.link) ? episode.link : websiteUrl;
-  const safeUrl = isOwnedWebsiteUrl(episodeUrl) ? episodeUrl : "https://jonathan-harris.online/podcast/";
+  const safeUrl = isOwnedWebsiteUrl(websiteUrl) && new URL(websiteUrl).pathname === "/podcast/"
+    ? websiteUrl
+    : "https://jonathan-harris.online/podcast/";
   return {
     url: tagOwnedWebsiteUrl(safeUrl, {
       source: "zernio",
       medium: "social",
       campaign: preview ? "podcast_thursday_preview" : "podcast_published_recommendation",
     }),
-    label: preview ? "Explore the podcast" : "Listen to the episode",
+    label: preview ? "Explore the podcast" : "Listen to the podcast",
     mode: "website",
   };
 }

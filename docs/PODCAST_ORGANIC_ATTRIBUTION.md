@@ -11,13 +11,12 @@ vendors, pixels, new subscriptions, paid promotions, or new posting schedules.
 - Existing campaign parameters are preserved; link fragments remain intact.
 
 ## Thursday Zernio podcast promotion
-- Default remains the currently published Spotify show URL, unchanged.
-- Only if ZERNIO_PODCAST_PROMO_LINK_MODE=website is explicitly configured does
-  the Thursday Zernio post link to the owned website with social UTMs.
-- A verified published episode's own website link is used for a published
-  recommendation. A preview always links to the podcast landing page.
+- Every Thursday Zernio post links to the canonical podcast webpage:
+  https://jonathan-harris.online/podcast/ (with organic social UTMs).
+- The post can still identify the verified published episode in its copy; its
+  link destination remains the requested podcast webpage.
 - No early claim that an upcoming episode is already released.
-- The setting does not change the Thursday posting time, account, cost,
+- The link correction does not change the Thursday posting time, account, cost,
   content model, creative requirements, audience, or platform distribution.
 
 ## Measurement and privacy
@@ -35,6 +34,4 @@ and supplied existing UTM parameters remain untouched. Never add paid ads.
 ## Production rollout
 
 Deploy under existing CI/trusted admission. The newsletter attribution activates
-on the next governed Thursday send. The Zernio website destination is OFF by
-default and can be A/B tested only after the original promotional performance
-is measured. No other settings need changing.
+on the next governed Thursday send. The Zernio podcast webpage destination is the required default. No other settings need changing.

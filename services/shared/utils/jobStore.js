@@ -251,10 +251,10 @@ function isRecentEnough(job, maxAgeMs) {
   return Number.isFinite(timestamp) && Date.now() - timestamp <= maxAgeMs;
 }
 
-export function getMostRecentActiveJob(type, { maxAgeMs = 20 * 60 * 1000 } = {}) {
+export function getMostRecentActiveJob(type, { maxAgeMs = 20 * 60 * 1000, excludeLinkedRecovery = false } = {}) {
   pruneExpired();
   return [...jobs.values()]
-    .filter((job) => job.type === type && isActiveStatus(job.status) && isRecentEnough(job, maxAgeMs))
+    .filter((job) => job.type === type && isActiveStatus(job.status) && isRecentEnough(job, maxAgeMs) && (!excludeLinkedRecovery || !job.linkedRecovery))
     .sort((a, b) => Date.parse(b.updatedAt || b.startedAt || b.createdAt || 0) - Date.parse(a.updatedAt || a.startedAt || a.createdAt || 0))
     .map(toPublicJob)[0] || null;
 }
