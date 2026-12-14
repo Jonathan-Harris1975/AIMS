@@ -168,6 +168,37 @@ test('Bookshelf follows a verified same-origin next-page URL instead of a flaky 
     ['https://kdp.amazon.com/en_US/bookshelf?page=2']);
 });
 
+test('fragment pagination retries once only while the exact source page remains selected', async () => {
+  let index = 0, selected = 1, clicks = 0;
+  const page = {
+    url: () => 'https://kdp.amazon.com/en_US/bookshelf',
+    locator: (selector) => selector === '.a-pagination:visible' ? {
+      locator: () => ({ count: async () => 1, textContent: async () => String(selected) }),
+      getByRole: (_role, { name, exact }) => ({
+        count: async () => exact && Number(name) === selected + 1 ? 1 : 0,
+        getAttribute: async () => `#${name}`,
+        click: async () => {
+          clicks++;
+          if (clicks === 2) { index++; selected++; }
+        },
+      }),
+    } : { first: () => ({
+      count: async () => index === 0 ? 1 : 0,
+      getAttribute: async () => '#next',
+      click: async () => assert.fail('generic Next must not be used for fragment pagination'),
+    }) },
+    waitForFunction: async () => {
+      if (index === 0) throw Object.assign(new Error('rows unchanged'), { name: 'TimeoutError' });
+    },
+  };
+  const result = await collectBookshelfRefsViaBrowser(page, {
+    scanPage: async () => pageScan(index), navigate: async () => {}, throttle: async () => {},
+  });
+  assert.equal(result.pagesScanned, 2);
+  assert.equal(result.refs.length, 2);
+  assert.equal(clicks, 2);
+});
+
 test('Bookshelf timeout after a failed page transition reports a bounded identity error', async () => {
   let reloads = 0;
   const page = {
