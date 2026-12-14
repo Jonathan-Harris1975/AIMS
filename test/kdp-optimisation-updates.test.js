@@ -57,18 +57,19 @@ test('submissions observe window and expiry, verification can run outside the wi
 test('stale prepared intents expire outside the write window without KDP access', async () => {
   const key = 'research/updates/2026-11-02/1.json';
   const value = { ...intent(), createdAt: '2026-11-06T10:00:00.000Z',
-    nextAttemptAt: '2026-11-09T12:00:00.000Z', status: 'prepared' };
+    nextAttemptAt: '2026-11-09T13:00:00.000Z', status: 'prepared' };
   const now = new Date('2026-11-09T12:00:00.000Z'); // Monday, outside the update window.
-  let saved, processCalls = 0;
+  let saved, savedKeys = [], processCalls = 0;
   const result = await runOptimisationUpdates({
     now: () => now,
     claim: async () => ({ claimed: true, lease: { backend: 'r2' } }),
     release: async () => {},
     list: async () => [{ key }],
     load: async (entry) => entry.includes('control') ? {} : value,
-    save: async (entry, next) => { if (entry === key) saved = structuredClone(next); },
+    save: async (entry, next) => { savedKeys.push(entry); if (entry === key) saved = structuredClone(next); },
     process: async () => { processCalls++; return { status: 'submitted' }; },
   });
+  assert.deepEqual(savedKeys, [key]);
   assert.equal(result.results[0].status, 'expired');
   assert.equal(saved.status, 'expired');
   assert.equal(saved.updatedAt, now.toISOString());

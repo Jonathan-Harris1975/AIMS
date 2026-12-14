@@ -209,7 +209,12 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
         if (Number.isFinite(createdAt) && currentTime - createdAt > 48 * 3600000) {
           intent.status = 'expired';
           intent.updatedAt = new Date(currentTime).toISOString();
-          await save(object.key, intent);
+          try {
+            await save(object.key, intent);
+          } catch {
+            results.push({ key: object.key, status: 'retry_pending', ...evidence(intent) });
+            continue;
+          }
           results.push({ key: object.key, status: 'expired', ...evidence(intent) });
           continue;
         }
