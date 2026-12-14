@@ -97,8 +97,7 @@ test("conversation decision lookup exposes only redacted correction references a
   const result = await request(app).get(endpoint);
   assert.equal(result.status, 200);
   assert.equal(result.body.enabled, true);
-  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
-  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);  assert.equal(result.body.decisions[0].attribution_status, "pending");
   assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
   assert.equal((await request(app).get(endpoint + "?limit=51")).status, 400);
   context.config.intelligenceLedgerEnabled = false;
@@ -197,7 +196,6 @@ test("intelligence metrics count absent attribution projections as missing, not 
   assert.equal(metrics.queryComplete, true);
   assert.equal(metrics.attributionSummary, "pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 1");
 });
-
 test("suppression removes erasable identity links while keeping anonymous facts", async () => {
   const d1 = new SqliteD1();
   seedConversation(d1);
@@ -237,6 +235,44 @@ test("an already suppressed contact is not added to the learning ledger", async 
   });
   assert.equal(result.suppressed, true);
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_decision_records").results[0].count, 0);
+});
+
+test("conversation decision lookup exposes only redacted correction references and honours the capture flag", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const conversationId = stableId("cnv", "decision-lookup-test");
+  d1.query(`INSERT INTO comms_hub_conversations (id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
+    VALUES (?, 'email','onecom','general_enquiry','open','con_contact','Subject','source:lookup','2026-12-01','2026-12-01','2026-12-01','{}')`, [conversationId]);
+  const repository = new CommsOperationsRepository(d1);
+  const recorded = await repository.recordAutonomyOutcome({
+    conversationId, channel: "email", outcome: "auto_sent", at: "2026-12-01T10:00:00.000Z",
+    ledgerEnabled: true, sourceRef: "src_1123456789abcdefghjkmnpq",
+  });
+  const context = {
+    config: { suiteRole: "operator", intelligenceLedgerEnabled: true },
+    operationsRepository: repository,
+    auditService: { async record() {} },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const result = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.enabled, true);
+  assert.equal(result.body.decisions.length, 1);
+  assert.equal(result.body.decisions[0].decision_id, recorded.decisionId);
+  assert.equal(result.body.decisions[0].attribution_status, "pending");
+  assert.equal(Object.keys(result.body.decisions[0]).some((key) => /body|email|address|recipient|subject|source_ref/i.test(key)), false);
+  assert.equal((await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions?limit=51`)).status, 400);
+  const correction = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .send({ category: "tone", correctionType: "edited" });
+  assert.equal(correction.status, 201);
+  assert.equal(correction.body.correction.decisionId, recorded.decisionId);
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_operator_corrections").results[0].count, 1);
+  context.config.intelligenceLedgerEnabled = false;
+  const disabled = await request(app).get(`/comms-hub/intelligence/conversations/${conversationId}/decisions`);
+  assert.equal(disabled.status, 200);
+  assert.deepEqual(disabled.body, { ok: true, enabled: false, decisions: [] });
 });
 
 test("ledger storage failure never changes the existing autonomy outcome write", async () => {
