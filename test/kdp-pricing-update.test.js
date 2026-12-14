@@ -166,6 +166,37 @@ test('guarded pricing blocks an auto-recomputed foreign marketplace price', asyn
   assert.equal(p.clicks(), 0)
 })
 
+test('guarded price preflight preserves stable reason codes and never writes on identity or timeout failure', async () => {
+  const wrongAsin = guardedPage({ liveAsin: 'B099999999' })
+  await assert.rejects(publishGuardedUkKindlePrice(wrongAsin.intent, wrongAsin.deps), error => {
+    assert.equal(error.code, 'pricing_form_asin_unverified')
+    assert.doesNotMatch(error.message, /private/)
+    return true
+  })
+  assert.equal(wrongAsin.fills(), 0)
+  assert.equal(wrongAsin.clicks(), 0)
+
+  const staleBasis = guardedPage({ ukPrice: '5.99' })
+  await assert.rejects(publishGuardedUkKindlePrice(staleBasis.intent, staleBasis.deps),
+    error => error.code === 'pricing_basis_changed')
+  assert.equal(staleBasis.fills(), 0)
+  assert.equal(staleBasis.clicks(), 0)
+
+  const timedOut = guardedPage()
+  const originalUsePage = timedOut.deps.usePage
+  timedOut.deps.usePage = fn => originalUsePage(page => {
+    page.waitForFunction = async () => { const error = new Error('private browser detail'); error.name = 'TimeoutError'; throw error }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(timedOut.intent, timedOut.deps), error => {
+    assert.equal(error.code, 'pricing_preflight_timeout')
+    assert.doesNotMatch(error.message, /private browser detail/)
+    return true
+  })
+  assert.equal(timedOut.fills(), 0)
+  assert.equal(timedOut.clicks(), 0)
+})
+
 test('the only submission click is never retried after an ambiguous result', async () => {
   const p = guardedPage()
   let clicks = 0

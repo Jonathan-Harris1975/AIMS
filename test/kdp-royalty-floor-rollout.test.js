@@ -260,3 +260,21 @@ test('a public price above the target is not inferred to be the submitted correc
   assert.equal(result.results[0].status, 'awaiting_public_price');
   assert.equal(result.status, 'publication_pending');
 });
+
+
+test('guarded pricing reason codes persist without provider text or a KDP write', async () => {
+  const h = harness({
+    publishResult: () => {
+      throw new KdpGuardedPricePreflightError(
+        'private provider page detail',
+        'pricing_identity_content_link_mismatch',
+      );
+    },
+  });
+  const report = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  const entry = h.saved.get('pricing/royalty-floor/ledger.json').entries[titleId];
+  assert.equal(entry.status, 'blocked');
+  assert.equal(entry.errorCode, 'pricing_identity_content_link_mismatch');
+  assert.equal(report.kdpWritesPerformed, false);
+  assert.doesNotMatch(JSON.stringify(entry), /private provider page detail/);
+});
