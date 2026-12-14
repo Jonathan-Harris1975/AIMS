@@ -992,6 +992,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     );
     const redactContact = Number(rows(otherResult)[0]?.count || 0) === 0;
     const statements = [
+      { sql: `DELETE FROM comms_hub_outcome_events WHERE decision_id IN
+          (SELECT id FROM comms_hub_decision_records WHERE conversation_id = ?)`, params: [conversationId] },
+      { sql: `DELETE FROM comms_hub_decision_records WHERE conversation_id = ?`, params: [conversationId] },
       {
         sql: `UPDATE comms_hub_messages SET sender = NULL, recipients_json = '[]', body_text = '[deleted]', body_html = NULL,
                 metadata_json = '{"retention":"anonymised"}' WHERE conversation_id = ?`,
@@ -1042,6 +1045,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const pseudonym = `deleted-${sha256Hex(contactId).slice(0, 12)}`;
     const deletedHash = sha256Hex("{}");
     const statements = [
+      { sql: `DELETE FROM comms_hub_outcome_events WHERE decision_id IN
+          (SELECT id FROM comms_hub_decision_records WHERE conversation_id = ?)`, params: [conversationId] },
+      { sql: `DELETE FROM comms_hub_decision_records WHERE conversation_id = ?`, params: [conversationId] },
       {
         sql: `UPDATE comms_hub_attachment_objects
                 SET deleted_at = ?, metadata_json = '{"retention":"deleted"}'

@@ -506,6 +506,12 @@ test("High-risk social moderation requires a scope-matched approval before provi
   const { conversationId } = seedConversation(d1, { workflow: "social_comment_moderation", channel: "social" });
   const aiRepository = new CommsAiRepository(d1);
   let providerCalls = 0;
+  const intelligenceDecisions = [];
+  const intelligenceOutcomes = [];
+  const intelligenceLedger = { enabled: true,
+    async recordDecision(input) { intelligenceDecisions.push(input); return "social-moderation-decision"; },
+    async recordOutcome(input) { intelligenceOutcomes.push(input); return true; },
+  };
   const repository = {
     async getSocialThreadByConversation() { return { credential_family: "video", platform: "youtube", thread_type: "comment", account_id: "channel-1", provider_post_id:
        "video-1", root_comment_id: "comment-1" }; },
@@ -514,20 +520,21 @@ test("High-risk social moderation requires a scope-matched approval before provi
   };
   const context = {
     config: { aiEnabled: true, approvalsEnforced: true },
+    intelligenceLedger,
     repository,
     aiRepository,
     zernio: { video: { async moderateYouTubeComment() { providerCalls += 1; return { success: true }; } } },
   };
   const idempotencyKey = "moderate:youtube:approved:1";
   await assert.rejects(() => executeSocialAction({
-    conversationId, action: "moderate", body: { moderationStatus: "rejected" }, idempotencyKey, context,
+    conversationId, action: "moderate", body: { moderationStatus: "rejected", reasonCategory: "policy" }, idempotencyKey, context,
   }), (error) => error?.code === "approval_required");
   assert.equal(providerCalls, 0);
 
   const approval = await requestSocialActionApproval({
     conversationId,
     action: "moderate",
-    body: { moderationStatus: "rejected" },
+    body: { moderationStatus: "rejected", reasonCategory: "policy" },
     idempotencyKey,
     requestedBy: "operator@example.com",
     context,
@@ -536,12 +543,41 @@ test("High-risk social moderation requires a scope-matched approval before provi
   const result = await executeSocialAction({
     conversationId,
     action: "moderate",
-    body: { moderationStatus: "rejected", approvalId: approval.id },
+    body: { moderationStatus: "rejected", approvalId: approval.id, reasonCategory: "policy" },
     idempotencyKey,
     context,
   });
   assert.equal(result.duplicate, false);
   assert.equal(providerCalls, 1);
+  assert.ok(intelligenceDecisions.some((decision) => decision.proposedAction === "moderate" && decision.channel === "youtube"));
+  assert.ok(intelligenceOutcomes.some((outcome) => outcome.eventType === "moderation_applied"));
+  assert.ok(intelligenceOutcomes.some((outcome) => outcome.metadata?.reasonCategory === "policy"));
+  assert.doesNotMatch(JSON.stringify(intelligenceDecisions), /moderationStatus|rejected/);
+});
+
+test("social unhide records a reasoned moderation reversal without weakening moderation gates", async () => {
+  const d1 = new SqliteD1();
+  const { conversationId } = seedConversation(d1, { workflow: "social_comment_moderation", channel: "social" });
+  const outcomes = [];
+  const context = {
+    config: { aiEnabled: false, approvalsEnforced: false },
+    intelligenceLedger: {
+      enabled: true,
+      async recordDecision() { return "unhide-decision"; },
+      async recordOutcome(outcome) { outcomes.push(outcome); return true; },
+    },
+    repository: {
+      async getSocialThreadByConversation() { return { credential_family: "meta", platform: "facebook", thread_type: "comment",
+        account_id: "page-1", provider_post_id: "post-1", root_comment_id: "comment-1" }; },
+      async claimOutboundAction() { return { acquired: true, duplicate: false }; },
+      async completeOutboundAction() {}, async failOutboundAction() {},
+    },
+    zernio: { meta: { async setCommentHidden({ hidden }) { assert.equal(hidden, false); return { success: true }; } } },
+  };
+  const result = await executeSocialAction({ conversationId, action: "unhide", body: { reasonCategory: "policy" },
+    idempotencyKey: "unhide:comment-1", context });
+  assert.equal(result.duplicate, false);
+  assert.ok(outcomes.some((outcome) => outcome.eventType === "moderation_reversed" && outcome.metadata?.reasonCategory === "policy"));
 });
 
 test("Unsupported moderation actions are quarantined and never reach the provider", async () => {

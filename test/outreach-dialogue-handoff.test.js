@@ -15,8 +15,12 @@ function fixture({ mode = "pilot", workflow = "outreach_book_feature", bodyText 
   const transport = [];
   const audits = [];
   const eventWrites = [];
+  const intelligence = { decisions: [], outcomes: [] };
   const flags = { mode, version: 3, suppressed: false, changedBeforeSend: false };
   const context = {
+    intelligenceLedger: { enabled: true,
+      recordDecision: async (decision) => { intelligence.decisions.push(decision); return decision.decisionKey; },
+      recordOutcome: async (outcome) => { intelligence.outcomes.push(outcome); } },
     repository: { getConversation: async () => conversation },
     operationsRepository: { recordAuditEvent: async (event) => {
       assert.ok(["success", "denied", "failed"].includes(event.outcome), "audit row must match the production schema");
@@ -49,7 +53,7 @@ function fixture({ mode = "pilot", workflow = "outreach_book_feature", bodyText 
     } },
   };
   const checkAssessment = async ({ domain, email, assessmentKey }) => domain === "example.org" && email === genuine && assessmentKey === "fixture";
-  return { conversation, context, flags, transport, audits, eventWrites, checkAssessment };
+  return { conversation, context, flags, transport, audits, eventWrites, checkAssessment, intelligence };
 }
 
 test("Outreach current-turn disposition handles negation, planned publication, and ordinary compound intent", () => {
@@ -97,7 +101,7 @@ test("authenticated mailbox matches a later turn to an original provider referen
 });
 
 test("pilot Book Feature auto-reply answers only the exact routine current turn and records provider acceptance", async () => {
-  const { context, transport, audits, eventWrites, checkAssessment } = fixture();
+  const { context, transport, audits, eventWrites, checkAssessment, intelligence } = fixture();
   const result = await processAutomaticBookFeatureTurn({ context, conversationId: "conv", messageId: "inbound", eventId: "<reply-event>",
     env, now, checkAssessment });
   assert.deepEqual(result, { sent: true, duplicate: false, accepted: true });
@@ -107,6 +111,9 @@ test("pilot Book Feature auto-reply answers only the exact routine current turn 
   assert.deepEqual(transport[0].recipients, [genuine]);
   assert.equal(audits[0].action, "outreach_automatic_reply_handoff");
   assert.equal(JSON.parse(eventWrites[0][0]).action, "automatic_reply_provider_accepted");
+  assert.equal(intelligence.decisions[0].service, "outreach_book_feature");
+  assert.equal(intelligence.decisions[0].proposedAction, "outreach_reply");
+  assert.equal(intelligence.outcomes[0].eventType, "auto_sent");
 });
 
 test("the Book Feature automatic path refuses test recipients, stale turns and broader questions", async () => {

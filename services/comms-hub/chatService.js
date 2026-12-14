@@ -6,6 +6,7 @@ import { assessConversationConduct, conversationInteractionSignals, scanOutbound
 import { assertConversationReplyAllowed, autonomousInboundTurn, conversationReplyState } from './domain/replySafety.js';
 import { log } from '../../logger.js';
 import { humanContactOffer, humanHandoffStatus, notifyHumanHandoff, proactiveHumanHandoffDecision } from './humanContactService.js';
+import { captureOperatorUiReply } from './intelligence/operatorReplyCapture.js';
 
 function text(value, maximum = 4000) {
   return String(value ?? '').trim().slice(0, maximum);
@@ -104,6 +105,10 @@ export class CommsHubChatService {
     const page = safePage(payload);
     const existingSession = await this.context.operationsRepository.getChatSession({ provider: 'coginpal', websiteId, providerSessionId: sessionId });
     const existingSessionMetadata = object(existingSession?.metadata_json);
+    let existingConversation = null;
+    if (existingSession?.conversation_id && typeof this.context.repository?.getConversation === 'function') {
+      try { existingConversation = await this.context.repository.getConversation(existingSession.conversation_id); } catch {}
+    }
 
     const since = new Date(Date.now() - 60_000).toISOString();
     const recent = await this.context.operationsRepository.countRecentChatInbound({ conversationId, since });
@@ -147,6 +152,19 @@ export class CommsHubChatService {
       },
       at: now,
     });
+
+    if (!persistence.duplicate && this.context.intelligenceLedger?.enabled) {
+      const previousInbound = (existingConversation?.messages || []).filter((item) => item.direction === 'inbound').at(-1);
+      const normaliseBody = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const repeatedQuestion = previousInbound && messageText.includes('?') && normaliseBody(previousInbound.body_text) === normaliseBody(messageText);
+      const eventType = requestHuman ? 'human_requested' : repeatedQuestion ? 'visitor_repeated_question' : 'visitor_continued';
+      try {
+        await this.context.intelligenceLedger.recordConversationOutcome({ conversationId, eventType, sourceType: 'website_chat',
+          sourceRef: messageId, trustClass: 'external_unverified', attributionStatus: 'attributed', occurredAt: now });
+      } catch (error) {
+        log.warn('commsHub.intelligenceLedger.outcomeFailed', { error: safeErrorLog(error) });
+      }
+    }
 
     await this.context.operationsRepository.ensureConversationOperations(conversationId, 'chat-adapter', now);
     await this.context.operationsRepository.upsertChatSession({
@@ -450,7 +468,7 @@ export class CommsHubChatService {
     }
   }
 
-  async send({ conversationId, message, idempotencyKey }) {
+  async send({ conversationId, message, idempotencyKey, operatorAction = false, sourceDraftId = '', reasonCategory = 'unspecified' }) {
     if (!this.context.config.chatEnabled) throw new CommsHubError(409, 'chat_channel_disabled', 'Website chat channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const body = String(message ?? '').trim();
@@ -498,6 +516,8 @@ export class CommsHubChatService {
         metadata: { mode: session.mode, transport: localTransport ? 'aims_first_party' : 'provider_api' },
       });
       await this.context.operationsRepository.completeChannelOutboundAction({ idempotencyKey, providerMessageId, response, at });
+      if (operatorAction) await captureOperatorUiReply(this.context, { conversationId, channel: 'chat', idempotencyKey,
+        sourceDraftId, bodyText: body, reasonCategory, providerMessageId, occurredAt: at });
       log.info('commsHub.chat.replyRecorded', { conversationId, providerMessageId, transport: localTransport ? 'aims_first_party' : 'provider_api' });
       return { duplicate: false, providerMessageId, transport: localTransport ? 'aims_first_party' : 'provider_api' };
     } catch (error) {

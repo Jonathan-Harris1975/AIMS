@@ -79,7 +79,10 @@ export class CommsHubHousekeepingService {
     const counts = dryRun
       ? await this.context.housekeepingRepository.previewDatabaseJanitor(input)
       : await this.context.housekeepingRepository.runDatabaseJanitor(input);
-    return { dryRun, recordCutoff: input.recordCutoff, counts };
+    const attributionExpiry = this.context.intelligenceLedger
+      ? await this.context.intelligenceLedger.expirePendingAttributions({ at: input.at, dryRun })
+      : { disabled: true, expired: 0 };
+    return { dryRun, recordCutoff: input.recordCutoff, counts, attributionExpiry };
   }
 
   async archiveAuditTrail({ at, dryRun }) {

@@ -161,6 +161,16 @@ export class CommsHousekeepingRepository {
                RETURNING id`,
         params: [recordCutoff],
       },
+      {
+        key: "intelligenceEventsDeleted",
+        sql: `DELETE FROM comms_hub_outcome_events WHERE occurred_at < ? RETURNING id`,
+        params: [recordCutoff],
+      },
+      {
+        key: "intelligenceDecisionsDeleted",
+        sql: `DELETE FROM comms_hub_decision_records WHERE created_at < ? RETURNING id`,
+        params: [recordCutoff],
+      },
     ];
   }
 
@@ -189,6 +199,8 @@ export class CommsHousekeepingRepository {
                          AND a.id = source_id AND a.status NOT IN ('complete','cancelled'))`, [recordCutoff]],
       ["retentionJobsDeleted", `SELECT COUNT(*) AS count FROM comms_hub_retention_jobs
         WHERE conversation_id IS NULL AND status IN ('complete','failed') AND COALESCE(completed_at, requested_at) < ?`, [recordCutoff]],
+      ["intelligenceEventsDeleted", `SELECT COUNT(*) AS count FROM comms_hub_outcome_events WHERE occurred_at < ?`, [recordCutoff]],
+      ["intelligenceDecisionsDeleted", `SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE created_at < ?`, [recordCutoff]],
     ];
     const results = await this.d1.batch(queries.map(([, sql, params]) => ({ sql, params })));
     const summary = Object.fromEntries(queries.map(([key], index) => [key, count(results[index])]));

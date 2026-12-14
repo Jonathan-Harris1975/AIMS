@@ -519,6 +519,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     aiSearchTimeoutMs: positiveInteger(env.COMMS_HUB_AI_SEARCH_TIMEOUT_MS, 20_000, "COMMS_HUB_AI_SEARCH_TIMEOUT_MS", { min: 1_000, max: 60_000 }),
     aiMaximumEvidence: positiveInteger(env.COMMS_HUB_AI_MAX_EVIDENCE, 8, "COMMS_HUB_AI_MAX_EVIDENCE", { min: 1, max: 30 }),
     smartContextEnabled: booleanValue(env.COMMS_HUB_SMART_CONTEXT_ENABLED, true),
+    intelligenceLedgerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED, false),
     smartMaximumBookCandidates: positiveInteger(env.COMMS_HUB_SMART_MAX_BOOK_CANDIDATES, 3, "COMMS_HUB_SMART_MAX_BOOK_CANDIDATES", { min: 1, max: 6 }),
     smartLiveContentEnabled: booleanValue(env.COMMS_HUB_SMART_LIVE_CONTENT_ENABLED, true),
     smartLiveContentMaxItems: positiveInteger(env.COMMS_HUB_SMART_LIVE_CONTENT_MAX_ITEMS, 4, "COMMS_HUB_SMART_LIVE_CONTENT_MAX_ITEMS", { min: 1, max: 8 }),

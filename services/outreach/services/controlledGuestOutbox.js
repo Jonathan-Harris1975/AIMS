@@ -1,16 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
 import { BookFeatureRepository } from "../bookFeature/repository.js";
-import { OutreachRepository } from "./outreachRepository.js";
+import { OutreachRepository, suppressionPrivacyPurgeStatements } from "./outreachRepository.js";
 import { describeOutreachInboundTurn } from "../bookFeature/inboundLifecycle.js";
 import { checkCurrentContactAssessment } from "../bookFeature/contactEligibility.js";
 import { isAuthorisedOutreachSession } from "../utils/schedule.js";
 import { isSingleInboxDispatchApproved } from "./controlledDispatchPolicy.js";
+import { stableId } from "../../comms-hub/domain/ids.js";
 
 const first = (r) => r?.results?.[0] || null;
 const changes = (r) => Number(r?.meta?.changes || 0);
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const normal = (v) => String(v || "").trim().toLowerCase();
+export const controlledGuestDecisionKey = (outboxId) => stableId("outdec", outboxId, `guest-controlled:${outboxId}`);
+export const controlledGuestDecisionId = (outboxId) => stableId("ind", controlledGuestDecisionKey(outboxId));
+
+async function captureGuestOutcome(ledger, decisionId, eventType, sourceRef, trustClass = "system_observed") {
+  if (!ledger?.enabled || !decisionId) return;
+  try { await ledger.recordOutcome({ decisionId, eventType, sourceType: "guest_article_controlled_outbox", sourceRef, trustClass }); }
+  catch { /* Learning capture must not affect the controlled dispatch path. */ }
+}
 
 export class ControlledGuestOutbox {
   constructor(d1, { now = () => new Date(), persist = putPrivateJson, read = getObjectAsText, checkAssessment = checkCurrentContactAssessment } = {}) {
@@ -92,9 +101,18 @@ export class ControlledGuestOutbox {
           hash(`${archived.pitch.subject}\n${archived.pitch.body}`) !== row.content_sha256) {
         await finish("quarantined","qa_archive_mismatch"); return { processed: true, status: "quarantined", outboxId: row.id };
       }
+      const intelligenceLedger = context.intelligenceLedger;
+      let intelligenceDecisionId = null;
+      if (intelligenceLedger?.enabled) {
+        try {
+          intelligenceDecisionId = await intelligenceLedger.recordDecision({ decisionKey: controlledGuestDecisionKey(row.id),
+            service: "outreach_guest_article", channel: "email", proposedAction: "outreach_pitch", eligible: true,
+            decisionKind: "controlled_test_pitch", decisionVersion: "controlled-outbox-v1", costStatus: "unknown" });
+        } catch { /* Learning capture must not affect the controlled dispatch path. */ }
+      }
       const conversation = await this.shared.createOutboundConversation({ email: row.delivery_recipient,
         domain: row.official_domain, keyword: archived.keyword, subject: row.subject, sourceUrl: row.source_url,
-        workflow: "outreach_guest_article_test", campaignType: "guest_article", opportunityId: row.id });
+        workflow: "outreach_guest_article_test", campaignType: "guest_article", opportunityId: row.id, intelligenceDecisionId });
       const beforeProviderHandoff = async () => {
         const effective = await this.controls.mode();
         if (!isAuthorisedOutreachSession(this.now()) || effective.effective !== "controlled_test" || effective.killSwitch || effective.version !== row.configuration_version ||
@@ -127,11 +145,17 @@ export class ControlledGuestOutbox {
       const sent = await context.emailService.send({ conversationId: conversation.conversationId, bodyText: archived.pitch.body,
         subject: row.subject, recipients: [row.delivery_recipient], idempotencyKey: `guest-controlled:${row.id}`,
         scheduledDelivery: true, beforeProviderHandoff });
-      if (!admitted || !sent?.providerMessageId) { await finish("unknown","provider_receipt_missing"); return { processed: true, status: "unknown", outboxId: row.id }; }
+      if (!admitted || !sent?.providerMessageId) {
+        await finish("unknown","provider_receipt_missing");
+        await captureGuestOutcome(intelligenceLedger, intelligenceDecisionId, admitted ? "delivery_unknown" : "held_for_review", row.id);
+        return { processed: true, status: "unknown", outboxId: row.id };
+      }
       await finish("accepted",null,sent.providerMessageId);
+      await captureGuestOutcome(intelligenceLedger, intelligenceDecisionId, "delivery_accepted", sent.providerMessageId);
       return { processed: true, status: "accepted", outboxId: row.id, providerMessageId: sent.providerMessageId };
     } catch {
       await finish(admitted ? "unknown" : "cancelled", admitted ? "provider_outcome_unknown" : "dispatch_blocked");
+      await captureGuestOutcome(context.intelligenceLedger, controlledGuestDecisionId(row.id), admitted ? "delivery_unknown" : "held_for_review", row.id);
       return { processed: true, status: admitted ? "unknown" : "cancelled", outboxId: row.id };
     }
   }
@@ -148,6 +172,13 @@ export class ControlledGuestOutbox {
       { sql: `INSERT OR IGNORE INTO guest_article_controlled_events (id,outbox_id,category,created_at)
         SELECT ?,?,?,? WHERE changes()=1`, params: [eventId,outboxId,outcome,at] },
     ]);
+    if (changes(result?.[1]) === 1) {
+      const eventType = outcome === "delivered" ? "delivery_confirmed" : outcome === "bounced" ? "bounce" : "delivery_failed";
+      try {
+        const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+        await captureGuestOutcome(getCommsHubContext()?.intelligenceLedger, controlledGuestDecisionId(outboxId), eventType, eventId);
+      } catch { /* Learning capture must not affect delivery reconciliation. */ }
+    }
     return { status, duplicate: changes(result[1]) !== 1 };
   }
 
@@ -165,6 +196,7 @@ export class ControlledGuestOutbox {
       statements.push({ sql: `INSERT OR IGNORE INTO comms_hub_outreach_suppression (id,email,domain,reason,source,created_at,metadata_json)
         SELECT ?,?,'',?,'guest_article_controlled_inbound',?,'{}' WHERE NOT EXISTS (SELECT 1 FROM guest_article_controlled_events WHERE id=?)`,
         params: [hash(`guest-test-suppression:${row.delivery_recipient}`),row.delivery_recipient,category,at,eventId] });
+      statements.push(...suppressionPrivacyPurgeStatements(row.delivery_recipient));
       statements.push({ sql: `UPDATE guest_article_controlled_outbox SET status=CASE WHEN status='leased' THEN 'unknown' ELSE 'cancelled' END,
         lease_owner=NULL,lease_expires_at=NULL,last_error_code=?,updated_at=? WHERE delivery_recipient=? AND status IN ('queued','leased')
         AND NOT EXISTS (SELECT 1 FROM guest_article_controlled_events WHERE id=?)`, params: [category,at,row.delivery_recipient,eventId] });

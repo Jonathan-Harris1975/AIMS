@@ -24,6 +24,7 @@ import { sendReplyDraft } from "../replyDraftService.js";
 import { getFirstPartyBookCatalogueStatus } from "../smartContextService.js";
 import { processZernioWebhook, reconcileEnabledZernioWebhooks, reconcileZernioWebhook, withZernioAcceptanceDeadline } from "../socialService.js";
 import { processNewsletterJotformSignup } from "../../newsletter/jotformIntake.js";
+import { INTELLIGENCE_OVERRIDE_REASON_CATEGORIES } from "../intelligence/ledger.js";
 
 function publicError(error) {
   const normalised = toCommsHubError(error, {
@@ -708,8 +709,13 @@ export function createCommsHubRouter({
       const conversationId = validConversationId(req.params.conversationId);
       if (!conversationId) throw new CommsHubError(400, "conversation_id_invalid", "Conversation ID is invalid.");
       const override = normalisePriorityOverride(req.body || {});
+      const reasonCategory = String(req.body?.reasonCategory || "unspecified");
+      if (!INTELLIGENCE_OVERRIDE_REASON_CATEGORIES.includes(reasonCategory)) {
+        throw new CommsHubError(400, "priority_override_reason_category_invalid", "Priority override reason category is invalid.");
+      }
+      const context = contextProvider();
       const createdAt = new Date().toISOString();
-      const result = await contextProvider().aiRepository.overridePriority({
+      const result = await context.aiRepository.overridePriority({
         id: stableId("pro", conversationId, override.score, override.reason, createdAt),
         conversationId,
         score: override.score,
@@ -718,6 +724,28 @@ export function createCommsHubRouter({
         actor: authenticatedActor(req),
         createdAt,
       });
+      if (context.intelligenceLedger?.enabled) {
+        try {
+          const conversation = await context.repository.getConversation(conversationId);
+          const decisionId = await context.intelligenceLedger.recordDecision({
+            decisionKey: stableId("ind", "priority-override", result.override?.id || conversationId, createdAt),
+            service: "comms_hub",
+            conversationId,
+            channel: conversation?.channel || "other",
+            decisionKind: "operator_priority_override",
+            decisionVersion: "priority-override-v1",
+            intent: "unknown",
+            proposedAction: "review",
+            eligible: false,
+            featureSnapshot: { humanReviewRequired: true },
+          });
+          if (decisionId) await context.intelligenceLedger.recordOutcome({ decisionId, eventType: "human_override",
+            sourceType: "operator_priority_override", sourceRef: result.override?.id || conversationId,
+            trustClass: "operator_verified", occurredAt: createdAt, metadata: { reasonCategory } });
+        } catch (error) {
+          log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+        }
+      }
       return res.status(201).json({ ok: true, service: "comms-hub", ...result });
     } catch (error) { next(error); }
   });
@@ -726,7 +754,8 @@ export function createCommsHubRouter({
     try {
       const draftId = boundedId(req.params.draftId, "drf");
       if (!draftId) throw new CommsHubError(400, "reply_draft_id_invalid", "Reply draft ID is invalid.");
-      const result = await sendReplyDraft({ draftId, context: contextProvider() });
+      const result = await sendReplyDraft({ draftId, context: contextProvider(),
+        reasonCategory: String(req.body?.reasonCategory || "unspecified") });
       return res.status(200).json({ ok: true, service: "comms-hub", ...result });
     } catch (error) { next(error); }
   });
@@ -1148,7 +1177,9 @@ export function createCommsHubRouter({
   router.post("/conversations/:conversationId/email", permit("send_reply"), async (req, res, next) => {
     try { const result = await contextProvider().emailService.send({ conversationId: req.params.conversationId, bodyText: req.body?.bodyText, bodyHtml: req.body?.bodyHtml,
        subject: req.body?.subject, recipients: req.body?.recipients || [], cc: req.body?.cc || [], attachments: [], attachmentIds: req.body?.attachmentIds || [],
-          idempotencyKey: req.get("idempotency-key"), manualReply: true, outreachOperator: req.body?.outreachReplyMessageId ? {
+          idempotencyKey: req.get("idempotency-key"), manualReply: true, operatorAction: true,
+          sourceDraftId: boundedId(req.body?.sourceDraftId, "drf") || "", reasonCategory: String(req.body?.reasonCategory || "unspecified"),
+          outreachOperator: req.body?.outreachReplyMessageId ? {
             identity: req.commsIdentity, messageId: boundedId(req.body.outreachReplyMessageId, "msg"),
           } : null }); return res.json({ ok: true, ...result }); }
     catch (error) { next(error); }
@@ -1171,8 +1202,10 @@ export function createCommsHubRouter({
   });
 
   router.post("/conversations/:conversationId/chat", permit("send_reply"), async (req, res, next) => {
-    try { const result = await contextProvider().chatService.send({ conversationId: req.params.conversationId, message: req.body?.message, idempotencyKey: req.get(
-      "idempotency-key") }); return res.json({ ok: true, ...result }); }
+    try { const result = await contextProvider().chatService.send({ conversationId: req.params.conversationId, message: req.body?.message,
+      operatorAction: true, sourceDraftId: boundedId(req.body?.sourceDraftId, "drf") || "",
+      reasonCategory: String(req.body?.reasonCategory || "unspecified"), idempotencyKey: req.get("idempotency-key") });
+      return res.json({ ok: true, ...result }); }
     catch (error) { next(error); }
   });
 

@@ -48,6 +48,7 @@ import { CommsHubCredentialVaultService } from "./credentialVaultService.js";
 import { CommsHubQuarantineService } from "./quarantineService.js";
 import { CommsHubMetricsService } from "./metricsService.js";
 import { CommsHubWorkerHeartbeatService } from "./workerHeartbeatService.js";
+import { CommsHubIntelligenceLedger } from "./intelligence/ledger.js";
 import { OutreachAutomationService } from "../outreach/services/automationService.js";
 import { ControlledOutreachDispatchWorker } from "../outreach/services/controlledDispatchWorker.js";
 import { safeErrorLog } from "./domain/redaction.js";
@@ -187,6 +188,7 @@ export function createCommsHubContext({ env = process.env, fetchImpl, r2ArchiveS
     aiRepository,
     operationsRepository,
     housekeepingRepository,
+    intelligenceLedger: new CommsHubIntelligenceLedger({ d1, enabled: config.intelligenceLedgerEnabled }),
     aiSearch: new AiSearchClient(config, fetchImpl ? { fetchImpl } : undefined),
     primaryR2,
     privateR2,

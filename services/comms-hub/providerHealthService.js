@@ -1,5 +1,7 @@
 import { aiConfig } from "../../ai-config.js";
 import { stableId } from "./domain/ids.js";
+import { warn } from "../../logger.js";
+import { safeErrorLog } from "./domain/redaction.js";
 
 const CURRENT_AI_ROUTE_MODELS = aiConfig.routeModels || {};
 
@@ -192,6 +194,21 @@ export class CommsHubProviderHealthService {
   async capture() {
     const { providers } = await this.currentHealth();
     if (providers.length) await this.context.aiRepository.recordProviderHealthBatch(providers);
+    const ledger = this.context.intelligenceLedger;
+    if (ledger?.enabled) {
+      for (const provider of providers) {
+        if (!["unavailable", "degraded", "rate_limited"].includes(provider.status) || !provider.lastFailureAt) continue;
+        const from = provider.lastFailureAt;
+        const to = provider.observedAt;
+        if (!(Date.parse(to) > Date.parse(from))) continue;
+        try {
+          await ledger.recordConfounding({ from, to, service: "comms_hub", confounderType: "provider_incident",
+            sourceRef: `${provider.adapter}:${provider.status}:${from}` });
+        } catch (error) {
+          warn("commsHub.intelligenceLedger.confounderCaptureFailed", { error: safeErrorLog(error) });
+        }
+      }
+    }
     return providers;
   }
 

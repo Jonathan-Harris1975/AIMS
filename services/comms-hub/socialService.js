@@ -254,11 +254,39 @@ async function scheduleSocialConversationAutomation(event, context) {
   return scheduled.scheduled;
 }
 
+async function recordSocialIntelligenceOutcome(event, context) {
+  if (!event || event.direction !== 'inbound' || !event.conversationId || !event.messageId || !context.intelligenceLedger?.enabled) return;
+  const eventType = event.threadType === 'dm' && humanContactRequested(event.bodyText) ? 'human_requested' : 'visitor_continued';
+  try {
+    await context.intelligenceLedger.recordConversationOutcome({ conversationId: event.conversationId, eventType,
+      sourceType: `social_${event.platform || 'unknown'}`, sourceRef: event.messageId, trustClass: 'external_unverified',
+      attributionStatus: 'attributed', occurredAt: event.receivedAt || null });
+  } catch (error) {
+    log.warn('commsHub.intelligenceLedger.outcomeFailed', { error: safeErrorLog(error), platform: event.platform || null });
+  }
+}
+
+async function recordSocialDeliveryOutcome(event, context) {
+  if (event?.kind !== "message_status" || !context.intelligenceLedger?.enabled) return false;
+  const status = String(event.metadata?.deliveryStatus || "").toLowerCase();
+  const eventType = status === "delivered" ? "delivery_confirmed" : status === "failed" ? "delivery_failed" : null;
+  if (!eventType) return false;
+  try {
+    return await context.intelligenceLedger.recordProviderOutcome({ providerMessageId: event.providerMessageId,
+      eventType, sourceType: `social_${event.platform || "unknown"}_provider_status`, occurredAt: event.occurredAt });
+  } catch (error) {
+    log.warn("commsHub.intelligenceLedger.deliveryOutcomeFailed", { error: safeErrorLog(error), platform: event.platform || null });
+    return false;
+  }
+}
+
 export async function processZernioWebhook({ envelope, correlationId, context }) {
   const event = normaliseZernioEvent(envelope, { correlationId, source: "webhook" });
   if (event.kind === "test") return { test: true, duplicate: false, event };
   const persistence = await context.repository.persistZernioEvent(event);
+  await recordSocialDeliveryOutcome(persistence.outboundEcho ? { ...event, direction: "outbound" } : event, context);
   if (persistence.outboundEcho) return { test: false, ...persistence, event: { ...event, direction: "outbound" } };
+  if (!persistence.duplicate) await recordSocialIntelligenceOutcome(event, context);
   await scheduleAttachmentIngestion(event, context);
   await scheduleSocialDmHumanContact(event, context);
   await scheduleSocialConversationAutomation(event, context);
@@ -352,7 +380,9 @@ export async function persistPolledConversation({ family, platform, conversation
     });
     const event = normaliseZernioEvent(envelope, { correlationId: newCorrelationId(), source: "poll" });
     const result = await context.repository.persistZernioEvent(event);
+    await recordSocialDeliveryOutcome(result.outboundEcho ? { ...event, direction: "outbound" } : event, context);
     if (result.outboundEcho) continue;
+    if (!result.duplicate) await recordSocialIntelligenceOutcome(event, context);
     await scheduleAttachmentIngestion(event, context);
     await scheduleSocialDmHumanContact(event, context);
     await scheduleSocialConversationAutomation(event, context);

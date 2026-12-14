@@ -115,6 +115,13 @@ test("deleting a contact preserves linked conversations without broken contact r
   const conversationId = stableId("cnv", "linked-conversation");
   insertContact(d1, { id: contactId });
   insertConversation(d1, { id: conversationId, contactId });
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (id,decision_key,service,conversation_id,contact_id,channel,decision_kind,decision_version,intent,proposed_action,eligible,feature_snapshot_json,created_at)
+    VALUES ('ledger-delete','ledger-delete','comms_hub',?,?,'email','reply','smart-response/v3','general_enquiry','hold',0,'{}','2026-06-15T10:00:00.000Z')`,
+  [conversationId, contactId]);
+  d1.query(`INSERT INTO comms_hub_outcome_events
+    (id,decision_id,event_type,source_type,source_ref_sha256,trust_class,attribution_status,outcome_status,occurred_at,metadata_json)
+    VALUES ('ledger-event-delete','ledger-delete','held_for_review','system','hash','system_observed','direct','observed','2026-06-15T10:00:00.000Z','{}')`);
   const { context } = makeContext(d1);
 
   const result = await context.operationsService.deleteContact(contactId, adminRequest);
@@ -127,6 +134,8 @@ test("deleting a contact preserves linked conversations without broken contact r
   assert.equal(replacement.display_name, "Deleted contact");
   assert.equal(replacement.primary_email, null);
   assert.equal(replacement.phone, null);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE id = 'ledger-delete'`).results[0].count, 0);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_outcome_events WHERE id = 'ledger-event-delete'`).results[0].count, 0);
 });
 
 test("conversation deletion removes the conversation and its message history", async () => {

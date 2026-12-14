@@ -26,6 +26,8 @@ import { buildConversationalIntelligence, conversationalIntelligencePromptGuidan
 import { decideConversationJotform, formPromptGuidance } from "./formOrchestrationService.js";
 import { formProcessingForAi, formProcessingPromptGuidance, isSubmissionOnlyPodcastAssessment } from "./formProcessingService.js";
 import { primaryHoldReason } from "./domain/autonomyOutcome.js";
+import { log } from "../../logger.js";
+import { safeErrorLog } from "./domain/redaction.js";
 import {
   assessConversationConduct,
   conductPromptGuidance,
@@ -721,6 +723,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         security: { promptInjectionDetected: promptInjection.detected, evidencePromptInjectionDetected: evidenceInjectionDetected },
         policy: effectivePolicy, formRequests, config: this.context.config,
       });
+      const intelligenceDecisionId = stableId("ind", "comms_hub", conversation.id, run.id);
+      run.metadata.intelligenceDecisionId = intelligenceDecisionId;
       const responseGuidance = smartResponsePromptGuidance(responseIntelligence);
       const draftEvidence = brandGrounding.required ? officialWebsiteEvidence(evidence) : evidence;
       const brandGuidance = submissionOnlyAssessment
@@ -980,6 +984,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
             modelRoute: draftRoute,
             complexity,
             smartLayers: {
+              intelligenceDecisionId,
               conversationalIntelligence: {
                 version: conversationalIntelligence.version,
                 family: conversationalIntelligence.family,
@@ -1031,6 +1036,39 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
 
       const holdReason = spamSuppressed ? null : primaryHoldReason({ intelligence: responseIntelligence, approval: Boolean(approval),
         attachmentReview: Boolean(formProcessing?.digest?.attachmentReviewRequired), enabled: this.context.config.autonomousRepliesEnabled !== false });
+      if (this.context.intelligenceLedger?.enabled) {
+        try {
+          await this.context.intelligenceLedger.recordDecision({
+            decisionKey: intelligenceDecisionId,
+            service: "comms_hub",
+            conversationId: conversation.id,
+            contactId: conversation.contact_id,
+            channel: conversation.channel,
+            decisionKind: "reply",
+            decisionVersion: responseIntelligence.version,
+            policyVersion: effectivePolicy.key,
+            intent: intent.intent,
+            proposedAction: holdReason ? "hold" : responseIntelligence.clarificationRequired ? "clarify" : responseIntelligence.autonomousEligible ? "autonomous_reply" : "review",
+            confidence: responseIntelligence.confidence,
+            risk: moderation.reputationalRisk,
+            eligible: responseIntelligence.autonomousEligible,
+            holdReason,
+            featureSnapshot: {
+              evidencePresent: usedEvidence.length > 0,
+              evidenceRequired: Boolean(effectivePolicy.requiresEvidence),
+              clarificationRequired: responseIntelligence.clarificationRequired,
+              humanReviewRequired: responseIntelligence.humanReviewRequired,
+              promptInjectionDetected: securityReviewRequired,
+              attachmentReviewRequired: Boolean(formProcessing?.digest?.attachmentReviewRequired),
+              autonomousEligible: responseIntelligence.autonomousEligible,
+              policyMatched: Boolean(effectivePolicy.key),
+            },
+          });
+          if (holdReason) await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "held_for_review", sourceRef: run.id });
+        } catch (error) {
+          log.warn("commsHub.intelligenceLedger.captureFailed", { error: safeErrorLog(error) });
+        }
+      }
       if (holdReason) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: conversation.channel,
         outcome: 'held_for_review', reason: holdReason });
       return {

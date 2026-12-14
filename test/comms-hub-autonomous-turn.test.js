@@ -104,3 +104,21 @@ test("separate drafts for one turn share one provider idempotency key, but a sub
   assert.equal(calls.delivery.length, 2);
   assert.notEqual(calls.delivery[0].idempotencyKey, calls.delivery[1].idempotencyKey);
 });
+
+test("operator send is recorded against the linked intelligence decision", async () => {
+  const { context, calls } = fixture();
+  const outcomes = [];
+  context.intelligenceLedger = { enabled: true, async recordOutcome(event) { outcomes.push(event); } };
+  context.aiRepository.getDraft = async (id) => ({ id, conversation_id: "cnv-1", status: "draft", body_text: "Reviewed fixture",
+    metadata_json: JSON.stringify({ smartLayers: { intelligenceDecisionId: "ind_fixture" } }) });
+
+  await sendReplyDraft({ context, draftId: "draft-operator", reasonCategory: "tone" });
+
+  assert.equal(calls.delivery.length, 1);
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(outcomes.map(({ eventType }) => eventType), ["delivery_accepted", "human_override"]);
+  assert.ok(outcomes.every(({ decisionId }) => decisionId === "ind_fixture"));
+  assert.equal(outcomes[0].trustClass, "system_observed");
+  assert.equal(outcomes[1].trustClass, "operator_verified");
+  assert.deepEqual(outcomes[1].metadata, { reasonCategory: "tone" });
+});

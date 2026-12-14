@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { warn } from "../../../logger.js";
 import getSponsor from "../../script/utils/getSponsor.js";
 import { listKdpEbooks } from "../../kdp/catalogue.js";
 import { getObjectAsBuffer, getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
@@ -12,6 +13,7 @@ import { discoverEligibleContacts } from "./contactEligibility.js";
 import { createAndReviewPitch } from "./pitchWorkflow.js";
 import { scheduledLondonOccurrence, verifyBook } from "./core.js";
 import { controlledAssessmentAdmission } from "../services/controlledDispatchPolicy.js";
+import { stableId } from "../../comms-hub/domain/ids.js";
 
 const EXTRACTION_CONFIG_VERSION = "book-feature-pdf-v1";
 const MAX_PDF_BYTES = 30 * 1024 * 1024;
@@ -82,6 +84,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
   qualifyOrganizations = qualifyVerifiedOrganisations,
   discoverContacts = discoverEligibleContacts,
   draftAndReview = createAndReviewPitch,
+  intelligenceLedger = null,
   heartbeatIntervalMs = 5 * 60_000, singleInboxVersion = null } = {}) {
   const occurrence = scheduledLondonOccurrence(now);
   if (!occurrence) return { ok: false, status: "blocked", reason: "Outside Tuesday/Thursday 09:00–11:00 Europe/London assessment window." };
@@ -149,6 +152,42 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     const identityAnalysis = await verifyOrganizations(organizationResearch);
     stage = "qualification";
     const qualifications = qualifyOrganizations(entityAnalysis, identityAnalysis);
+    if (intelligenceLedger?.enabled) {
+      for (const qualification of qualifications) {
+        const qualificationPassed = qualification.identity?.status === "verified" && qualification.gates?.evidence === true &&
+          qualification.gates?.campaign === true && (qualification.score >= 70 ||
+            (qualification.score >= 55 && qualification.gates?.enhancedValidation === true));
+        const decisionKey = stableId("outdec", "book-feature-qualification", campaign.id, qualification.candidateId || "unknown-candidate");
+        try {
+          const decisionId = await intelligenceLedger.recordDecision({
+            decisionKey,
+            service: "outreach_book_feature",
+            channel: "email",
+            decisionKind: "qualification",
+            decisionVersion: "book-feature-qualification-v1",
+            policyVersion: "book-feature-qualification-v1",
+            intent: "book_feature",
+            proposedAction: qualificationPassed ? "qualify" : "hold",
+            confidence: Math.max(0, Math.min(1, Number(qualification.score || 0) / 100)),
+            eligible: qualificationPassed,
+            featureSnapshot: {
+              evidencePresent: qualification.gates?.evidence === true,
+              qualificationPassed,
+              recipientEligible: qualification.gates?.contact === true,
+              lawfulBasisApproved: qualification.gates?.lawfulBasis === true,
+            },
+            gatesEvaluated: Object.fromEntries(Object.entries(qualification.gates || {}).filter(([key, value]) =>
+              ["evidence", "identity", "contact", "lawfulBasis", "suppression", "duplicate", "qa", "campaign", "authorisation", "enhancedValidation"].includes(key) &&
+              typeof value === "boolean")),
+          });
+          if (decisionId) await intelligenceLedger.recordOutcome({ decisionId,
+            eventType: qualificationPassed ? "qualification_passed" : "qualification_rejected",
+            sourceType: "book_feature_qualification", sourceRef: decisionKey, trustClass: "system_observed" });
+        } catch (error) {
+          warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+        }
+      }
+    }
     await assertLease();
     stage = "evidence_persistence";
     const referenceEvidence = await repository.recordCandidateEvidence(campaign.id, analysis.sha256,

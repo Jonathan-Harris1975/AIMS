@@ -9,6 +9,7 @@ import {
   deterministicContentCompleteness,
 } from "../services/comms-hub/contentAutomationService.js";
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
+import { createContentAutomationQueue } from "../services/comms-hub/contentAutomationQueueCore.js";
 
 function contentConfig(overrides = {}) {
   return {
@@ -76,9 +77,15 @@ test("Contact forms and duplicate webhook deliveries never create public-content
 test("quality gate selects exactly one best-fit lane and persists an auditable score", async () => {
   const queued = [];
   const audits = [];
+  const decisions = [];
+  const outcomes = [];
   const service = new CommsHubContentAutomationService({
     context: {
       config: contentConfig(),
+      intelligenceLedger: { enabled: true,
+        async recordDecision(input) { decisions.push(input); return "form-route-decision"; },
+        async recordOutcome(input) { outcomes.push(input); return true; },
+      },
       operationsRepository: { async getFormProcessing() { return { form_key: "case_study", form_id: "262063136008044", submission_id: "sub-content-1", digest: { formKey:
          "case_study", facts: substantiveFacts } }; } },
       aiWorkflowService: { async assessContentSubmission() { return { coherence: .94, narrativeStrength: .86, brandFit: .96, factualRisk: .04, selectedLane: "blog", rationale:
@@ -97,6 +104,41 @@ test("quality gate selects exactly one best-fit lane and persists an auditable s
   assert.equal(queued[0].brief.controls.qualityGatePassed, true);
   assert.equal(audits.at(-1).action, "content_automation_queued");
   assert.equal(audits.at(-1).details.selectedLane, "blog");
+  assert.equal(decisions[0].proposedAction, "route");
+  assert.equal(decisions[0].decisionKind, "content_routing_blog");
+  assert.equal(outcomes[0].eventType, "routing_selected");
+  assert.equal(queued[0].brief.source.intelligenceDecisionId, "form-route-decision");
+});
+
+test("published form briefs record one replay-safe attribution through the existing claim and consume contract", async () => {
+  const objects = new Map();
+  const dispositions = [];
+  const storage = {
+    async list(prefix) { return [...objects.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key, lastModified: "2026-12-14T00:00:00.000Z" })); },
+    async get(key) { if (!objects.has(key)) throw Object.assign(new Error("not found"), { statusCode: 404 }); return objects.get(key); },
+    async put(key, value, { ifAbsent = false } = {}) {
+      if (ifAbsent && objects.has(key)) throw Object.assign(new Error("precondition failed"), { statusCode: 412 });
+      objects.set(key, value);
+    },
+    async delete(key) { objects.delete(key); },
+  };
+  const queue = createContentAutomationQueue({
+    storage,
+    env: { COMMS_HUB_CONTENT_AUTOMATION_ENABLED: "true" },
+    now: () => new Date("2026-12-14T00:00:00.000Z"),
+    onDisposition: async (entry, result) => dispositions.push({ id: entry.brief.source.intelligenceDecisionId, ...result }),
+  });
+  const brief = { id: "brief-1", schemaVersion: 2, source: { intelligenceDecisionId: "form-route-decision" }, createdAt: "2026-12-14T00:00:00.000Z" };
+  await queue.enqueueEditorialBrief({ lane: "blog", brief });
+  const claimed = await queue.claimPendingEditorialBriefs("blog", { consumerId: "blog-worker" });
+  assert.equal(claimed.length, 1);
+  const result = await queue.finaliseEditorialBriefsAfterPublication(claimed, { consumerId: "blog-worker", resultReference: "published-post" });
+  assert.equal(result.status, "consumed");
+  assert.equal(dispositions.length, 1);
+  assert.equal(dispositions[0].id, "form-route-decision");
+  assert.equal(dispositions[0].status, "consumed");
+  await queue.finaliseEditorialBriefsAfterPublication(claimed, { consumerId: "blog-worker", resultReference: "published-post" });
+  assert.equal(dispositions.length, 1);
 });
 
 test("weak or risky content is held for review instead of published", async () => {

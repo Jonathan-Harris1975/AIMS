@@ -4,6 +4,8 @@ import { OutreachRepository } from "../services/outreachRepository.js";
 import { checkCurrentContactAssessment } from "./contactEligibility.js";
 import { scheduledLondonOccurrence } from "./core.js";
 import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
+import { stableId } from "../../comms-hub/domain/ids.js";
+import { warn } from "../../../logger.js";
 
 function backoff(attempt, now) {
   const minutes = Math.min(60, Math.max(1, 2 ** Math.max(0, attempt - 1)));
@@ -35,6 +37,7 @@ export class BookFeatureDispatchWorker {
     if (!lease) return { processed: false, reason: "no_authorised_work" };
     let handoffStarted = false;
     let handoffRecorded = false;
+    let intelligenceDecisionId = null;
     try {
       const context = await this.repository.outboxDispatchContext(lease.id);
       const config = await this.repository.mode();
@@ -62,10 +65,12 @@ export class BookFeatureDispatchWorker {
           code: "PITCH_ARCHIVE_INVALID", failureClass: "permanent",
         });
       }
+      intelligenceDecisionId = stableId("outdec", lease.id, context.idempotency_key || lease.id);
       const conversation = await this.shared.createOutboundConversation({ email, displayName: email,
         domain: context.official_domain, keyword: "book feature", subject: context.subject,
         sourceUrl: `https://${context.official_domain}`, sourceTitle: context.canonical_name,
-        workflow: "outreach_book_feature", campaignType: "book_feature", opportunityId: context.opportunity_id });
+        workflow: "outreach_book_feature", campaignType: "book_feature", opportunityId: context.opportunity_id,
+        intelligenceDecisionId });
       // Final mode/suppression recheck occurs after storage and conversation work,
       // immediately before provider handoff.
       const finalConfig = await this.repository.mode();
@@ -92,6 +97,26 @@ export class BookFeatureDispatchWorker {
         await this.repository.finishOutboxLease(lease, { status: "cancelled", failureClass: "policy", errorCode: "atomic_admission_denied" });
         return { processed: true, status: "cancelled" };
       }
+      if (this.context.intelligenceLedger?.enabled) {
+        try {
+          await this.context.intelligenceLedger.recordDecision({
+            decisionKey: intelligenceDecisionId,
+            service: "outreach_book_feature",
+            conversationId: conversation.conversationId,
+            contactId: conversation.contactId || null,
+            channel: "email",
+            decisionKind: "qualification",
+            decisionVersion: "book-feature-outbox-v1",
+            policyVersion: String(singleInboxVersion),
+            intent: "book_feature",
+            proposedAction: "outreach_pitch",
+            eligible: true,
+            featureSnapshot: { evidencePresent: true, recipientEligible: true, lawfulBasisApproved: true, policyMatched: true },
+          });
+        } catch (error) {
+          warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+        }
+      }
       // Once provider handoff begins, an exception is not proof of non-delivery.
       handoffStarted = true;
       const sent = await this.context.emailService.send({ conversationId: conversation.conversationId,
@@ -109,11 +134,21 @@ export class BookFeatureDispatchWorker {
       const providerMessageId = sent?.providerMessageId || sent?.response?.messageId || sent?.messageId || null;
       if (!providerMessageId) {
         await this.repository.finishOutboxLease(lease, { status: "unknown", failureClass: "uncertain", errorCode: "provider_receipt_missing" });
+        if (intelligenceDecisionId && this.context.intelligenceLedger?.enabled) {
+          try { await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "delivery_unknown",
+            sourceType: "provider_handoff", sourceRef: lease.id }); }
+          catch (error) { warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) }); }
+        }
         return { processed: true, status: "unknown", reconciliationRequired: true };
       }
       const acceptedAt = this.now().toISOString();
       await this.repository.finishOutboxLease(lease, { status: "accepted", providerMessageId, acceptedAt });
       handoffRecorded = true;
+      if (intelligenceDecisionId && this.context.intelligenceLedger?.enabled) {
+        try { await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "delivery_accepted",
+          sourceType: "provider_handoff", sourceRef: providerMessageId, occurredAt: acceptedAt }); }
+        catch (error) { warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) }); }
+      }
       await this.repository.recordDeliveryEvent({ outboxId: lease.id,
         providerEventId: `submission:${lease.id}:${lease.attempt_count}`, eventType: "accepted", providerMessageId,
         occurredAt: acceptedAt, evidence: { duplicate: Boolean(sent?.duplicate) } });
@@ -126,6 +161,11 @@ export class BookFeatureDispatchWorker {
       if (handoffStarted || error?.deliveryUncertain || error?.failureClass === "uncertain") {
         await this.repository.finishOutboxLease(lease, { status: "unknown", failureClass: "uncertain",
           errorCode: String(error?.code || "provider_outcome_unknown").slice(0, 100) });
+        if (intelligenceDecisionId && this.context.intelligenceLedger?.enabled) {
+          try { await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "delivery_unknown",
+            sourceType: "provider_handoff", sourceRef: lease.id }); }
+          catch (ledgerError) { warn("outreach.intelligenceLedger.outcomeFailed", { code: String(ledgerError?.code || ledgerError?.name || "ledger_error").slice(0, 80) }); }
+        }
         return { processed: true, status: "unknown", reconciliationRequired: true };
       }
       const retryable = error?.retryable === true || error?.failureClass === "temporary";

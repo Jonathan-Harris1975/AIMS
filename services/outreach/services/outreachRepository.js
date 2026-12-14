@@ -8,6 +8,21 @@ function json(value) {
   return JSON.stringify(value ?? {});
 }
 
+export function suppressionPrivacyPurgeStatements(email = "", domain = "") {
+  const affectedContacts = `SELECT id FROM comms_hub_contacts
+    WHERE (? <> '' AND LOWER(primary_email) = LOWER(?))
+       OR (? <> '' AND LOWER(substr(primary_email, instr(primary_email, '@') + 1)) = LOWER(?))
+    UNION SELECT contact_id FROM comms_hub_contact_aliases
+    WHERE alias_type = 'email' AND ((? <> '' AND LOWER(alias_value) = LOWER(?))
+       OR (? <> '' AND LOWER(substr(alias_value, instr(alias_value, '@') + 1)) = LOWER(?)))`;
+  const values = [email, email, domain, domain, email, email, domain, domain];
+  return [
+    { sql: `DELETE FROM comms_hub_outcome_events WHERE decision_id IN
+        (SELECT id FROM comms_hub_decision_records WHERE contact_id IN (${affectedContacts}))`, params: values },
+    { sql: `DELETE FROM comms_hub_decision_records WHERE contact_id IN (${affectedContacts})`, params: values },
+  ];
+}
+
 export class OutreachRepository {
   constructor(d1) {
     this.d1 = d1;
@@ -26,14 +41,15 @@ export class OutreachRepository {
   async suppress({ email = "", domain = "", reason = "opt_out", source = "outreach", metadata = {} } = {}) {
     const at = new Date().toISOString();
     const id = stableId("osup", String(email).toLowerCase(), String(domain).toLowerCase());
-    await this.d1.query(
-      `INSERT INTO comms_hub_outreach_suppression
+    await this.d1.batch([
+      { sql: `INSERT INTO comms_hub_outreach_suppression
         (id, email, domain, reason, source, created_at, metadata_json)
        VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET reason = excluded.reason, source = excluded.source,
          metadata_json = excluded.metadata_json`,
-      [id, String(email || "").toLowerCase(), String(domain || "").toLowerCase(), reason, source, at, json(metadata)]
-    );
+        params: [id, String(email || "").toLowerCase(), String(domain || "").toLowerCase(), reason, source, at, json(metadata)] },
+      ...suppressionPrivacyPurgeStatements(email, domain),
+    ]);
     return { id, email, domain, reason, createdAt: at };
   }
 
@@ -123,7 +139,7 @@ export class OutreachRepository {
   }
 
   async createOutboundConversation({ email, displayName = "", domain, keyword, subject, sourceUrl = "", sourceTitle = "",
-    workflow = "outreach_guest_article", campaignType = "guest_article", opportunityId = null }) {
+    workflow = "outreach_guest_article", campaignType = "guest_article", opportunityId = null, intelligenceDecisionId = null }) {
     const now = new Date().toISOString();
     const contactId = stableId("con", "outreach", email.toLowerCase());
     const scope = opportunityId ? [campaignType, opportunityId] : [];
@@ -145,7 +161,8 @@ export class OutreachRepository {
               ON CONFLICT(id) DO UPDATE SET workflow=excluded.workflow, subject=excluded.subject,
                 source_reference=excluded.source_reference, updated_at=excluded.updated_at, metadata_json=excluded.metadata_json`,
         params: [conversationId, workflow, contactId, subject, sourceUrl || domain, now, now, now,
-          json({ outreach: true, campaignType, opportunityId, domain, keyword, sourceUrl, sourceTitle })],
+          json({ outreach: true, campaignType, opportunityId, domain, keyword, sourceUrl, sourceTitle,
+            ...(intelligenceDecisionId ? { intelligenceDecisionId } : {}) })],
       },
       {
         sql: `INSERT OR IGNORE INTO comms_hub_conversation_operations

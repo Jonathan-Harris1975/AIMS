@@ -46,10 +46,14 @@ test("dispatch cannot claim Book Feature work outside the Tuesday or Thursday te
 
 test("provider acceptance remains accepted pending delivery reconciliation and uncertain outcomes are never blindly retried", async () => {
   const accepted = [];
+  const intelligence = { decisions: [], outcomes: [] };
   const repository = { admitHandoff: async () => true, claimOutbox: async () => lease(), outboxDispatchContext: async () => dispatchContext(),
     mode: async () => ({ effective: "controlled_test", killSwitch: false, testRecipients: ["test@example.com"], perRunCap: 1, dailyCap: 1, approvalActor: "operator", version: 4 }),
     finishOutboxLease: async (_lease, outcome) => accepted.push(outcome), recordDeliveryEvent: async () => {} };
-  const context = { d1: {}, emailService: { send: async () => ({ providerMessageId: "provider-1" }) } };
+  const context = { d1: {}, intelligenceLedger: { enabled: true,
+    recordDecision: async (decision) => { intelligence.decisions.push(decision); return decision.decisionKey; },
+    recordOutcome: async (outcome) => { intelligence.outcomes.push(outcome); } },
+  emailService: { send: async () => ({ providerMessageId: "provider-1" }) } };
   const worker = new BookFeatureDispatchWorker({ repository, context,
     checkAssessment: async () => true, readPrivate: async () => JSON.stringify({ pitch: { subject: "A useful feature", body: "A complete safe body." } }),
     now: () => new Date("2026-11-26T09:00:00.000Z") });
@@ -57,12 +61,16 @@ test("provider acceptance remains accepted pending delivery reconciliation and u
   assert.equal((await worker.runOnce()).status, "accepted");
   assert.equal(accepted[0].status, "accepted");
   assert.equal(accepted[0].deliveredAt, undefined);
+  assert.equal(intelligence.decisions[0].service, "outreach_book_feature");
+  assert.equal(intelligence.decisions[0].proposedAction, "outreach_pitch");
+  assert.equal(intelligence.outcomes[0].eventType, "delivery_accepted");
 
   accepted.length = 0;
   context.emailService.send = async () => { throw Object.assign(new Error("timeout after DATA"), { deliveryUncertain: true, code: "smtp_timeout" }); };
   assert.equal((await worker.runOnce()).status, "unknown");
   assert.equal(accepted[0].status, "unknown");
   assert.equal(accepted[0].nextAttemptAt, undefined);
+  assert.equal(intelligence.outcomes.at(-1).eventType, "delivery_unknown");
 });
 
 test("inbound signatures reject replay windows and ambiguous content does not auto-reply", async () => {

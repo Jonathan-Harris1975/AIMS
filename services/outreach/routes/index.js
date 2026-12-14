@@ -12,6 +12,9 @@ import { handleBookFeatureInbound, verifyInboundSignature } from "../bookFeature
 import { runKeyword } from "../services/outreachService.js";
 import { runNextBatch, resetProgress } from "../services/batchService.js";
 import { getRequestIdempotencyKey, requestDedupe } from "../../shared/utils/requestDedupe.js";
+import { stableId } from "../../comms-hub/domain/ids.js";
+import { log } from "../../../logger.js";
+import { safeErrorLog } from "../../comms-hub/domain/redaction.js";
 import {
   validateBody,
   outreachKeywordBodySchema,
@@ -40,6 +43,38 @@ const bookFeatureRepository = async (res) => {
   }
   return new BookFeatureRepository(d1);
 };
+async function recordBookFeatureDeliveryOutcome(repository, { outboxId, outcome, eventRef, trustClass }) {
+  try {
+    const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+    const ledger = getCommsHubContext()?.intelligenceLedger;
+    if (!ledger?.enabled) return;
+    const outbox = (await repository.d1.query("SELECT idempotency_key FROM book_feature_outbox WHERE id=?", [outboxId]))?.results?.[0];
+    if (!outbox?.idempotency_key) return;
+    const decisionKey = stableId("outdec", outboxId, outbox.idempotency_key);
+    const decisionId = stableId("ind", decisionKey);
+    const eventType = outcome === "delivered" ? "delivery_confirmed"
+      : outcome === "bounced" ? "bounce" : outcome === "unknown" ? "delivery_unknown" : "delivery_failed";
+    await ledger.recordOutcome({ decisionId, eventType, sourceType: "book_feature_reconciliation",
+      sourceRef: eventRef || outboxId, trustClass });
+  } catch (error) {
+    log.warn("outreach.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+  }
+}
+
+export async function recordBookFeatureCampaignChange(previous, current, ledger) {
+  if (!ledger?.enabled || !current || current.version === previous?.version) return;
+  try {
+    await ledger.recordConfounding({
+      from: previous?.updatedAt,
+      to: current.updatedAt,
+      service: "outreach_book_feature",
+      confounderType: "campaign_change",
+      sourceRef: `book-feature-configuration:${current.version}`,
+    });
+  } catch (error) {
+    log.warn("outreach.intelligenceLedger.confounderCaptureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+  }
+}
 
 router.get("/book-feature/status", asyncRoute(async (_req, res) => {
   const repository = await bookFeatureRepository(res);
@@ -75,7 +110,10 @@ router.put("/book-feature/mode", asyncRoute(async (req, res) => {
   }
   const repository = await bookFeatureRepository(res);
   if (!repository) return;
+  const previous = await repository.mode();
   const mode = await repository.transitionMode(next, operatorActor(req), version, reason);
+  const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+  await recordBookFeatureCampaignChange(previous, mode, getCommsHubContext()?.intelligenceLedger);
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, mode });
 }));
@@ -89,10 +127,13 @@ router.put("/book-feature/controlled-test", asyncRoute(async (req, res) => {
   }
   const repository = await bookFeatureRepository(res);
   if (!repository) return;
+  const previous = await repository.mode();
   const mode = await repository.configureControlledTest({ recipients: req.body?.recipients,
     perRunCap: req.body?.perRunCap, dailyCap: req.body?.dailyCap,
     reason: req.body?.reason, expectedVersion: req.body?.expectedVersion,
     actor: operatorActor(req) });
+  const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+  await recordBookFeatureCampaignChange(previous, mode, getCommsHubContext()?.intelligenceLedger);
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, mode });
 }));
@@ -121,6 +162,8 @@ router.post("/book-feature/delivery/:outboxId/reconcile", asyncRoute(async (req,
   const result = await repository.reconcileOutbox({ outboxId: req.params.outboxId, outcome: req.body?.outcome,
     providerEventId: req.body?.providerEventId, providerMessageId: req.body?.providerMessageId || null,
     evidence: req.body?.evidence || {}, actor: operatorActor(req) });
+  await recordBookFeatureDeliveryOutcome(repository, { outboxId: req.params.outboxId, outcome: req.body?.outcome,
+    eventRef: req.body?.providerEventId, trustClass: "operator_verified" });
   res.set("Cache-Control", "no-store");
   res.json({ ok: true, ...result });
 }));
@@ -145,6 +188,8 @@ router.post("/book-feature/delivery/event", outreachWebhookRateLimit, asyncRoute
   const result = await repository.reconcileOutbox({ outboxId: event.outboxId, outcome: event.outcome,
     providerEventId: event.providerEventId, providerMessageId: event.providerMessageId,
     evidence: { authenticatedRelay: true }, actor: "authenticated_provider_relay", authenticatedProvider: true });
+  await recordBookFeatureDeliveryOutcome(repository, { outboxId: event.outboxId, outcome: event.outcome,
+    eventRef: event.providerEventId, trustClass: "system_observed" });
   res.status(202).json({ ok: true, ...result });
 }));
 
@@ -175,9 +220,12 @@ const assessScheduledBookFeature = asyncRoute(async (req, res) => {
       if (controlledTest) {
         const admission = await controlledAssessmentAdmission(repository, "book_feature");
         if (!admission.allowed) return { ok: true, skipped: true, reason: admission.reason, dispatched: 0 };
-        return runBookFeatureAssessment({ now, repository, singleInboxVersion: admission.version });
+        const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+        return runBookFeatureAssessment({ now, repository, intelligenceLedger: getCommsHubContext()?.intelligenceLedger,
+          singleInboxVersion: admission.version });
       }
-      return runBookFeatureAssessment({ now, repository });
+      const { getCommsHubContext } = await import("../../comms-hub/runtime.js");
+      return runBookFeatureAssessment({ now, repository, intelligenceLedger: getCommsHubContext()?.intelligenceLedger });
     } });
   res.status(202).json(job);
 });

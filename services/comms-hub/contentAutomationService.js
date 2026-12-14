@@ -1,5 +1,6 @@
 import { stableId } from "./domain/ids.js";
 import { sanitiseUntrustedText, scanPromptInjection } from "./domain/promptSecurity.js";
+import { log } from "../../logger.js";
 
 const FORM_LANES = Object.freeze({
   case_study: Object.freeze(["blog", "social", "podcast", "blotato_video", "zernio_mini_series"]),
@@ -72,6 +73,38 @@ export class CommsHubContentAutomationService {
     this.enqueueBrief = enqueueBrief;
   }
 
+  async recordLaneDecision({ conversationId, formKey, submissionId = "", lane = "", quality = {}, threshold = 0, reason = "", selected = false }) {
+    const ledger = this.context.intelligenceLedger;
+    if (!ledger?.enabled) return;
+    const decisionKey = stableId("ind", "form-lane", conversationId, formKey, submissionId || "no-submission-id");
+    try {
+      const decisionId = await ledger.recordDecision({
+        decisionKey,
+        service: "comms_hub",
+        conversationId,
+        channel: "form",
+        decisionKind: selected ? `content_routing_${lane}` : "content_routing_held",
+        decisionVersion: "content-routing-v1",
+        intent: "content_routing",
+        proposedAction: selected ? "route" : "hold",
+        confidence: quality?.score,
+        risk: quality?.ai?.factualRisk,
+        eligible: selected,
+        featureSnapshot: { evidencePresent: Number(quality?.completeness?.score || 0) > 0, autonomousEligible: selected,
+          humanReviewRequired: !selected, promptInjectionDetected: reason === "prompt_injection_detected" },
+        alternativeScores: {},
+        predictedOutcomes: {},
+        gatesEvaluated: { qualityThresholdPassed: selected, laneAvailable: selected },
+      });
+      if (decisionId) await ledger.recordOutcome({ decisionId, eventType: selected ? "routing_selected" : "routing_held",
+        sourceType: "form_lane_router", sourceRef: submissionId || conversationId, trustClass: "system_observed" });
+      return decisionId;
+    } catch (error) {
+      log.warn("commsHub.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      return null;
+    }
+  }
+
   async scheduleVerifiedSubmission({ intake, duplicate = false }) {
     // Acceptance submissions from the verified test mailbox are never editorial material.
     if (String(intake?.contact?.email || "").toLowerCase() === "johnbristol26@gmail.com" &&
@@ -99,7 +132,8 @@ export class CommsHubContentAutomationService {
     return { scheduled: true, candidateLanes: candidates, actionId: action?.id || null, dueAt: action?.due_at || dueAt };
   }
 
-  async holdForReview({ conversationId, formKey, quality, threshold, reason }) {
+  async holdForReview({ conversationId, formKey, submissionId = "", quality, threshold, reason }) {
+    await this.recordLaneDecision({ conversationId, formKey, submissionId, quality, threshold, reason });
     await this.context.operationsRepository.updateFormProcessing?.({ conversationId, status: "review_required", error: `content_quality:${reason}` }).catch(() => null);
     await this.context.auditService?.record?.({
       actor: "content-automation",
@@ -148,20 +182,33 @@ export class CommsHubContentAutomationService {
         conversationId,
         details: { reason: "prompt_injection_detected", riskLevel: security.riskLevel, fingerprint: security.fingerprint },
       }).catch?.(() => null);
-      return this.holdForReview({ conversationId, formKey, quality: { score: 0 }, threshold: this.context.config.contentAutomationQualityMinimumScore, reason: "prompt_injection_detected" });
+      return this.holdForReview({ conversationId, formKey, submissionId: payload.submissionId || state.submission_id || "",
+        quality: { score: 0 }, threshold: this.context.config.contentAutomationQualityMinimumScore, reason: "prompt_injection_detected" });
     }
 
     const signals = buildEditorialSignals(state.digest, this.context.config.contentAutomationMaxFacts);
-    if (!signals.length) return this.holdForReview({ conversationId, formKey, quality: { score: 0 }, threshold: this.context.config.contentAutomationQualityMinimumScore,
-       reason: "no_substantive_editorial_signals" });
+    if (!signals.length) return this.holdForReview({
+      conversationId,
+      formKey,
+      submissionId: payload.submissionId || state.submission_id || "",
+      quality: { score: 0 },
+      threshold: this.context.config.contentAutomationQualityMinimumScore,
+      reason: "no_substantive_editorial_signals",
+    });
 
     const completeness = deterministicContentCompleteness(signals);
     let aiQuality;
     try {
       aiQuality = await this.context.aiWorkflowService.assessContentSubmission({ conversationId, formKey, editorialSignals: signals, allowedLanes: candidates });
     } catch (error) {
-      return this.holdForReview({ conversationId, formKey, quality: { score: completeness.score, completeness, aiAssessmentUnavailable: true }, threshold:
-         this.context.config.contentAutomationQualityMinimumScore, reason: error?.code || "quality_assessment_failed" });
+      return this.holdForReview({
+        conversationId,
+        formKey,
+        submissionId: payload.submissionId || state.submission_id || "",
+        quality: { score: completeness.score, completeness, aiAssessmentUnavailable: true },
+        threshold: this.context.config.contentAutomationQualityMinimumScore,
+        reason: error?.code || "quality_assessment_failed",
+      });
     }
     const score = combineContentQuality({ completeness, ai: aiQuality });
     const threshold = Number(this.context.config.contentAutomationQualityMinimumScore ?? 0.78);
@@ -169,7 +216,7 @@ export class CommsHubContentAutomationService {
     const quality = Object.freeze({ score, completeness, ai: aiQuality, selectedLane });
     if (score < threshold || aiQuality.factualRisk >= 0.55 || aiQuality.brandFit < 0.55) {
       const reason = aiQuality.factualRisk >= 0.55 ? "factual_risk" : aiQuality.brandFit < 0.55 ? "brand_fit_below_floor" : "quality_below_threshold";
-      return this.holdForReview({ conversationId, formKey, quality, threshold, reason });
+      return this.holdForReview({ conversationId, formKey, submissionId: payload.submissionId || state.submission_id || "", quality, threshold, reason });
     }
 
     const createdAt = new Date().toISOString();
@@ -198,6 +245,9 @@ export class CommsHubContentAutomationService {
     };
 
     const enqueueBrief = this.enqueueBrief || (await import("./contentAutomationQueue.js")).enqueueEditorialBrief;
+    const routingDecisionId = await this.recordLaneDecision({ conversationId, formKey, submissionId: briefBase.source.submissionId || "", lane: selectedLane,
+      quality, threshold, selected: true });
+    briefBase.source.intelligenceDecisionId = routingDecisionId;
     const queued = await enqueueBrief({ lane: selectedLane, brief: { ...briefBase, id: `${briefBase.id}-${selectedLane}` } });
 
     await this.context.auditService?.record?.({

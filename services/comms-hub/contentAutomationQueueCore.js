@@ -127,7 +127,7 @@ export function editorialBriefPromptContext(entries = [], { maxChars } = {}) {
   return rendered.slice(0, maximum).trim();
 }
 
-export function createContentAutomationQueue({ storage, logger = {}, env = process.env, now = () => new Date() } = {}) {
+export function createContentAutomationQueue({ storage, logger = {}, env = process.env, now = () => new Date(), onDisposition = null } = {}) {
   if (!storage?.list || !storage?.get || !storage?.put || !storage?.delete) {
     throw new Error("Content automation queue requires list, get, put and delete storage functions.");
   }
@@ -425,6 +425,17 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
           }
         }
         results.push({ key: entry.key, archiveKey, ok: true, ...(cleanupWarning ? { cleanupWarning } : {}) });
+        if (typeof onDisposition === "function") {
+          try {
+            await onDisposition(entry, { status, resultReference, occurredAt: transitionedAt });
+          } catch (error) {
+            log.warn("commsHub.contentQueue.dispositionCaptureFailed", {
+              lane: selectedLane,
+              status,
+              code: String(error?.code || error?.name || "ledger_error").slice(0, 80),
+            });
+          }
+        }
       } catch (error) {
         log.warn(`commsHub.contentQueue.${status === "consumed" ? "consume" : "reconciliation"}Failed`, { key: entry.key, error: error?.message || String(error) });
         results.push({ key: entry.key, ok: false, error: error?.message || String(error) });

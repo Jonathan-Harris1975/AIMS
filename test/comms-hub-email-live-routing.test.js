@@ -72,6 +72,18 @@ test("info@ is the managed customer-facing Comms Hub mailbox", async () => {
   assert.equal(result.attachments[0].status, "stored");
 });
 
+test("inbound email records an opaque continuation outcome when ledger capture is enabled", async () => {
+  const c = context();
+  const outcomes = [];
+  c.intelligenceLedger = { enabled: true, recordConversationOutcome: async (event) => { outcomes.push(event); return true; } };
+  const result = await new CommsHubEmailService({ context: c }).persistFetched({ uid: 505, parsed: parsed(), mailbox: "INBOX" });
+  assert.equal(outcomes.length, 1);
+  assert.equal(outcomes[0].conversationId, result.conversationId);
+  assert.equal(outcomes[0].eventType, "visitor_continued");
+  assert.equal(outcomes[0].sourceRef, result.messageId);
+  assert.equal(Object.hasOwn(outcomes[0], "bodyText"), false);
+});
+
 test("quarantined attachment does not discard the parent info@ email", async () => {
   const c = context();
   c.attachmentService.ingest = async () => {

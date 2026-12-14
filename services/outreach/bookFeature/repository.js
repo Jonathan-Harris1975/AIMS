@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { effectiveMode, matchedPassage } from "./core.js";
 import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
+import { suppressionPrivacyPurgeStatements } from "../services/outreachRepository.js";
 
 const first = (response) => response?.results?.[0] || null;
 const changes = (response) => Number(response?.meta?.changes || 0);
@@ -487,6 +488,7 @@ export class BookFeatureRepository {
           SELECT ?,?,?,?,'book_feature_inbound',?,? WHERE ${pending}
           ON CONFLICT(id) DO UPDATE SET reason=excluded.reason,source=excluded.source,metadata_json=excluded.metadata_json`,
           params: [suppressionId,suppressionEmail,suppressionDomain,category,at,JSON.stringify({ providerEventId }),providerEventId] },
+        ...suppressionPrivacyPurgeStatements(suppressionEmail, suppressionDomain),
         { sql: `UPDATE book_feature_opportunities SET state=?,reason=?,updated_at=? WHERE id=? AND ${pending}`,
           params: [controlled ? "blocked" : category === "decline" ? "declined" : "suppressed",`${controlled ? "controlled_test_" : ""}inbound_${category}`,at,context.id,providerEventId] },
         { sql: `UPDATE book_feature_outbox SET status=CASE WHEN status='leased' THEN 'unknown' ELSE 'cancelled' END,
@@ -512,8 +514,8 @@ export class BookFeatureRepository {
       VALUES (?,?,?,?,?,?,1,?,?,?,?)`, params: [id,providerEventId,providerMessageId,context?.id || null,context?.contact_id || contactId,
       category,bodyEvidenceKey,occurredAt || at,at,JSON.stringify({ automaticReply: false, action })] });
     const result = await this.d1.batch(statements);
-    if (changes(result[result.length-1]) !== 1) return { duplicate: true, action: "none" };
-    return { duplicate: false, action, ...(nextState ? { state: nextState } : {}) };
+    if (changes(result[result.length-1]) !== 1) return { duplicate: true, action: "none", category };
+    return { duplicate: false, action, category, ...(nextState ? { state: nextState } : {}) };
   }
 
   async findOpportunityByProviderMessage(providerMessageId) {

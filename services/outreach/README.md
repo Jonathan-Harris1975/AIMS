@@ -77,11 +77,15 @@ Discovery itself uses no LLM. Outreach writing is intentionally a premium, low-v
 
 All Outreach AI routes use the `commsHub...` namespace, so the shared OpenRouter privacy router applies ZDR-only routing and `data_collection=deny`.
 
+### Intelligence outcome ledger (observe only)
+
+When `COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED=true`, the shared Comms Hub D1 ledger records Guest Article and Book Feature qualification decisions, selected pitch/reply/follow-up decisions, accepted or uncertain handoffs, configuration-version confounders and selected editor reply outcomes. The default is `false`; enabling capture does not alter qualification, recipient eligibility, suppression, campaign mode, timing, caps or delivery. Message text and addresses are not copied into the ledger, and suppression/deletion removes linked rows. Delivery reconciliation, some rejected/skipped paths and complete downstream outcomes remain uncovered; the ledger does not learn or promote behaviour. Roll back capture by setting the flag to `false` and redeploying; schema removal uses the approved D1 recovery procedure and a pre-migration backup. Watch Outreach decision/outcome counts by action and trust class, unknown-cost decisions, capture-failure warnings, retention/deletion counts and the partial-coverage label.
+
 ## Safety boundaries
 
 External website snippets and inbound editor replies are untrusted evidence. Prompt-injection detection runs before reply classification; model output is checked for credential/prompt leakage, remote exfiltration markup, blocked language and ungrounded URLs. No article is generated merely because an inbound message contains an instruction-looking string. Paid-placement offers are not accepted automatically. Article text must pass the independent review score and deterministic word-count gate before auto-send.
 
-Apply Comms Hub migrations through `0009_outreach_automation` before enabling the writer/reply path.
+The existing writer/reply path requires migrations through `0009_outreach_automation`. The intelligence ledger adds shared migration `0032_intelligence_decision_ledger`; use the existing Comms Hub migration tooling and verify backup/restore coverage before enabling its capture flag.
 
 ### Background dispatch for controlled acceptance
 

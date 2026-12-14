@@ -8,6 +8,7 @@ import { CommsHubRepository } from "../services/comms-hub/repositories/commsRepo
 import { normaliseZernioEvent } from "../services/comms-hub/domain/zernioWebhook.js";
 import { processZernioWebhook } from "../services/comms-hub/socialService.js";
 import { executeSocialAction } from "../services/comms-hub/socialActionsService.js";
+import { CommsHubIntelligenceLedger } from "../services/comms-hub/intelligence/ledger.js";
 
 const content = "Thanks for your question. Here is the verified explanation.";
 const accountId = "account-1";
@@ -99,6 +100,25 @@ test("an ambiguous success never invents a social receipt or replays the provide
   assert.equal(persisted.status, "reconciliation_required");
   await assert.rejects(() => reply());
   assert.equal(calls.length, 1);
+});
+
+test("outbound provider delivery status reconciles against the hashed operator reply receipt", async () => {
+  const { context, d1, initial, reply } = await setup({
+    platform: "instagram", type: "dm", receipt: { success: true, data: { messageId: replyId } },
+  });
+  context.intelligenceLedger = new CommsHubIntelligenceLedger({ d1, enabled: true });
+  await reply({ message: content, reasonCategory: "tone" });
+  const sent = d1.db.prepare(`SELECT decision_id FROM comms_hub_outcome_events WHERE event_type='operator_sent'`).get();
+  assert.ok(sent?.decision_id);
+  const envelope = makeEnvelope({ platform: "instagram", type: "dm", outbound: true, status: "message.delivered", mislabeled: true });
+  await processZernioWebhook({ envelope, correlationId: "delivery-status-fixture", context });
+  const delivered = d1.db.prepare(`SELECT decision_id,event_type FROM comms_hub_outcome_events
+    WHERE event_type='delivery_confirmed'`).get();
+  assert.equal(delivered?.decision_id, sent.decision_id);
+  assert.equal(delivered?.event_type, "delivery_confirmed");
+  await processZernioWebhook({ envelope, correlationId: "delivery-status-replay", context });
+  assert.equal(d1.db.prepare(`SELECT COUNT(*) AS count FROM comms_hub_outcome_events WHERE event_type='delivery_confirmed'`).get().count, 1);
+  assert.equal((await context.operationsRepository.getConversationOperations(initial.conversationId)).operational_status, "open");
 });
 
 test("a private reply to a comment is never copied into the public comment transcript", async () => {

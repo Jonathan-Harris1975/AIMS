@@ -91,6 +91,9 @@ export class CommsIdentityArchiveRepository {
       { sql: `DELETE FROM comms_hub_contact_aliases WHERE contact_id = ?`, params: [contactId] },
       { sql: `DELETE FROM comms_hub_channel_identities WHERE contact_id = ?`, params: [contactId] },
       { sql: `DELETE FROM comms_hub_identity_links WHERE source_contact_id = ? OR target_contact_id = ?`, params: [contactId, contactId] },
+      { sql: `DELETE FROM comms_hub_outcome_events WHERE decision_id IN
+          (SELECT id FROM comms_hub_decision_records WHERE contact_id = ?)`, params: [contactId] },
+      { sql: `DELETE FROM comms_hub_decision_records WHERE contact_id = ?`, params: [contactId] },
       { sql: `UPDATE comms_hub_conversations SET contact_id = ?, updated_at = ? WHERE contact_id = ?`, params: [replacementContactId, at, contactId] },
       { sql: `UPDATE comms_hub_form_requests SET source_contact_id = ? WHERE source_contact_id = ?`, params: [replacementContactId, contactId] },
       { sql: `UPDATE comms_hub_retention_jobs SET contact_id = ? WHERE contact_id = ?`, params: [replacementContactId, contactId] },

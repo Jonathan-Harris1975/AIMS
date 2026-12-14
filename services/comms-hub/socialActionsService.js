@@ -1,11 +1,14 @@
 import { CommsHubError, toCommsHubError } from "./errors.js";
 import { sha256Hex, stableId } from "./domain/ids.js";
-import { redactDiagnosticText } from "./domain/redaction.js";
+import { redactDiagnosticText, safeErrorLog } from "./domain/redaction.js";
 import { assertSupportedModerationAction } from "./domain/ai.js";
 import { requestApproval, requireApproval } from "./approvalService.js";
 import { SOCIAL_CHANNEL_CAPABILITIES } from "./config.js";
 import { scanOutboundLanguagePolicy } from "./conversationConductService.js";
 import { assertConversationReplyAllowed } from "./domain/replySafety.js";
+import { log } from "../../logger.js";
+import { INTELLIGENCE_OVERRIDE_REASON_CATEGORIES } from "./intelligence/ledger.js";
+import { captureOperatorUiReply } from "./intelligence/operatorReplyCapture.js";
 
 function text(value) {
   return value === undefined || value === null ? "" : String(value).trim();
@@ -218,7 +221,28 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
     });
   }
 
+  let intelligenceDecisionId = null;
+  if (isModerationAction(normalisedAction) && context.intelligenceLedger?.enabled) {
+    try {
+      intelligenceDecisionId = await context.intelligenceLedger.recordDecision({
+        decisionKey: stableId("ind", "social-action", key),
+        service: "comms_hub",
+        conversationId,
+        channel: thread.platform,
+        decisionKind: `social_action_${normalisedAction}`,
+        decisionVersion: "social-action-v1",
+        intent: "moderation",
+        proposedAction: normalisedAction === "escalate" ? "hold" : normalisedAction === "moderate" ? "moderate" : "suppress",
+        eligible: true,
+        featureSnapshot: { humanReviewRequired: true },
+      });
+    } catch (error) {
+      log.warn("commsHub.intelligenceLedger.captureFailed", { error: safeErrorLog(error), channel: thread.platform });
+    }
+  }
+
   let providerResponseReceived = false;
+  let sentProviderMessageId = "";
   try {
     let response;
     if (isModerationAction(normalisedAction)) {
@@ -434,18 +458,44 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
         });
       }
       const { credential_family: family, platform, account_id: accountId } = thread;
+      sentProviderMessageId = `zernio:${family}:${platform}:${accountId}:${replyId}`;
       await context.repository.recordConfirmedSocialReply({
         conversationId,
         id: stableId("msg", "zernio", family, platform, accountId, replyId),
-        providerMessageId: `zernio:${family}:${platform}:${accountId}:${replyId}`,
+        providerMessageId: sentProviderMessageId,
         subject: replySubject,
         bodyText: requireMessage(actionBody.message),
         at: completedAt,
       });
     }
     await context.repository.completeOutboundAction({ idempotencyKey: key, response, completedAt });
+    if (intelligenceDecisionId) {
+      try {
+        await context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId,
+          eventType: normalisedAction === "unhide" ? "moderation_reversed"
+            : normalisedAction === "moderate" ? "moderation_applied" : "social_response",
+          sourceType: "social_action", sourceRef: key, trustClass: "operator_verified", occurredAt: completedAt,
+          metadata: { reasonCategory: INTELLIGENCE_OVERRIDE_REASON_CATEGORIES.includes(actionBody.reasonCategory)
+            ? actionBody.reasonCategory : "unspecified" } });
+      } catch (error) {
+        log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error), channel: thread.platform });
+      }
+      if (normalisedAction === "reply" && sentProviderMessageId) {
+        try {
+          await context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "delivery_accepted",
+            sourceType: "social_provider_receipt", sourceRef: sentProviderMessageId, trustClass: "system_observed", occurredAt: completedAt });
+        } catch (error) {
+          log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error), channel: thread.platform });
+        }
+      }
+    }
     if (isModerationAction(normalisedAction)) {
       await context.aiRepository?.completeModerationAction?.({ idempotencyKey: key, response, completedAt: new Date().toISOString() });
+    }
+    if (normalisedAction === "reply" && Object.hasOwn(body, "reasonCategory")) {
+      await captureOperatorUiReply(context, { conversationId, channel: thread.platform, idempotencyKey: key,
+        sourceDraftId: body.sourceDraftId || "", bodyText: actionBody.message, reasonCategory: body.reasonCategory,
+        providerMessageId: sentProviderMessageId, occurredAt: completedAt });
     }
     return { duplicate: false, response };
   } catch (error) {
@@ -472,6 +522,15 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
         error: redactDiagnosticText(normalised.message),
         failedAt: new Date().toISOString(),
       });
+    }
+    if (intelligenceDecisionId) {
+      try {
+        await context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId,
+          eventType: reconciliationRequired ? "delivery_unknown" : "delivery_failed", sourceType: "social_action",
+          sourceRef: key, trustClass: "system_observed", occurredAt: new Date().toISOString() });
+      } catch (ledgerError) {
+        log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(ledgerError), channel: thread.platform });
+      }
     }
     throw normalised;
   }

@@ -1,7 +1,9 @@
 import { CommsHubError } from "./errors.js";
+import { log } from "../../logger.js";
 import { sendReplyDraft } from "./replyDraftService.js";
 import { sanitiseUntrustedText } from "./domain/promptSecurity.js";
 import { attachmentReviewState } from "./domain/attachmentReview.js";
+import { safeErrorLog } from "./domain/redaction.js";
 
 function clean(value, max = 4000) {
   return String(value ?? "").replace(/\u0000/g, "").trim().slice(0, max);
@@ -141,6 +143,15 @@ export class CommsHubFormProcessingService {
       digest,
       createdAt: intake.processedAt,
     });
+    if (match?.source_conversation_id && !duplicate && this.context.intelligenceLedger?.enabled) {
+      try {
+        await this.context.intelligenceLedger.recordConversationOutcome({ conversationId: match.source_conversation_id, eventType: "converted",
+          sourceType: "verified_form_submission", sourceRef: intake.submissionId, trustClass: "system_observed", attributionStatus: "direct",
+          occurredAt: intake.receivedAt || intake.processedAt });
+      } catch (error) {
+        log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+      }
+    }
     return { duplicate, recovered: duplicate, digest, match, processing };
   }
 

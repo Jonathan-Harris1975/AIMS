@@ -26,6 +26,21 @@ const queue = createContentAutomationQueue({
     delete: (key) => deleteObject(BUCKET, key),
   },
   logger: { info, warn },
+  onDisposition: async (entry, { status, occurredAt }) => {
+    const decisionId = String(entry?.brief?.source?.intelligenceDecisionId || "").trim();
+    if (!decisionId) return;
+    const { getCommsHubContext } = await import("./runtime.js");
+    const ledger = getCommsHubContext()?.intelligenceLedger;
+    if (!ledger?.enabled) return;
+    await ledger.recordOutcome({
+      decisionId,
+      eventType: status === "consumed" ? "content_published" : "content_reconciliation_required",
+      sourceType: "content_brief_consumer",
+      sourceRef: `${entry.brief.id}:${status}`,
+      trustClass: "system_observed",
+      occurredAt,
+    });
+  },
 });
 
 export const {

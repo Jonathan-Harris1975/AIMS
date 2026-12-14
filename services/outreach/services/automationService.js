@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { info, warn } from "../../../logger.js";
 import { resilientRequest, getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
@@ -67,6 +68,12 @@ function words(value) { return String(value || "").trim().split(/\s+/).filter(Bo
 function safeSubject(value, fallback = "Guest article idea") { return String(value || fallback).replace(/[\r\n]+/g, " ").trim().slice(0, 180) || fallback; }
 function slug(value) { return String(value || "article").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100) || "article"; }
 function unique(values) { return [...new Set(values.filter(Boolean))]; }
+export function outreachCampaignParameterSetVersion(config = {}) {
+  const governed = Object.fromEntries(["enabled", "sendEnabled", "followUpEnabled", "followUpDays", "maxFollowUps", "maxBatch", "maxDaily",
+    "allowCatchAll", "allowNamed", "paidPlacement", "articleAutoWrite", "articleAutoSend", "wordsMin", "wordsMax", "minScore", "maxRevisions"]
+    .map((key) => [key, config[key]]));
+  return `outreach-campaign-${createHash("sha256").update(JSON.stringify(governed)).digest("hex").slice(0, 24)}`;
+}
 
 function nextAuthorisedBusinessSession(from, policy) {
   if (policy.endHour <= 9 || policy.startHour >= 11) return null;
@@ -142,6 +149,10 @@ export class OutreachAutomationService {
       timeoutMs: int(env.OUTREACH_AI_TIMEOUT_MS, 240000, 30000, 900000),
       maxRetries: int(env.OUTREACH_AI_MAX_RETRIES, 2, 0, 5),
     };
+  }
+
+  campaignParameterSetVersion() {
+    return outreachCampaignParameterSetVersion(this.config());
   }
 
   recipientEligibility(lead) {
@@ -267,6 +278,36 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     const mode = await new BookFeatureRepository(this.context.d1).mode(this.env);
     if (mode.effective !== "pilot") throw Object.assign(new Error("Direct prospect sends are not authorised."), { code: "OUTREACH_DISPATCH_DISABLED" });
     const idempotencyKey = `outreach-initial:${lead.email.toLowerCase()}:${slug(keyword)}`;
+    const decisionKey = stableId("outdec", convo.conversationId, idempotencyKey);
+    let intelligenceDecisionId = null;
+    if (this.context.intelligenceLedger?.enabled) {
+      try {
+        intelligenceDecisionId = await this.context.intelligenceLedger.recordDecision({
+          decisionKey,
+          service: "outreach_guest_article",
+          conversationId: convo.conversationId,
+          contactId: convo.contactId,
+          channel: "email",
+          decisionKind: "qualification",
+          decisionVersion: "outreach-qualification-v1",
+          policyVersion: lead.qualification?.policyVersion || OUTREACH_QUALIFICATION_POLICY_VERSION,
+          parameterSetVersion: this.campaignParameterSetVersion(),
+          intent: "outreach_qualification",
+          proposedAction: "outreach_pitch",
+          confidence: Number(lead.qualification?.total || 0) / 100,
+          eligible: true,
+          featureSnapshot: {
+            evidencePresent: Boolean(lead.editorialEvidence),
+            policyMatched: true,
+            qualificationPassed: lead.qualification?.qualified === true,
+            recipientEligible: recipientType === "role" || recipientType === "named_business",
+            lawfulBasisApproved: true,
+          },
+        });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
     const sent = await this.context.emailService.send({
       conversationId: convo.conversationId,
       bodyText: pitch.body,
@@ -279,8 +320,17 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     const target = await this.repository.upsertTarget({
       email: lead.email, domain: lead.domain, keyword, recipientType, state: "contacted",
       conversationId: convo.conversationId, sourceUrl: lead.sourceUrl, sourceTitle: lead.sourceTitle,
-      lastSentAt: now, metadata: { proposedTitle: pitch.proposedTitle, pitchSubject: pitch.subject, validation: lead.validation || {} },
+      lastSentAt: now, metadata: { proposedTitle: pitch.proposedTitle, pitchSubject: pitch.subject, validation: lead.validation || {},
+        ...(intelligenceDecisionId ? { intelligenceDecisionId } : {}) },
     });
+    if (intelligenceDecisionId) {
+      try {
+        await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "delivery_accepted",
+          sourceType: "provider_handoff", sourceRef: sent?.providerMessageId || sent?.messageId || idempotencyKey });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
     if (this.config().followUpEnabled && this.config().maxFollowUps > 0) await this.scheduleFollowUp(target);
     info("outreach.automation.initial.sent", { domain: lead.domain, targetId: target.id, conversationId: convo.conversationId });
     return { target, sent, pitch };
@@ -375,14 +425,45 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     const result = await this.context.d1.query(`SELECT * FROM comms_hub_outreach_targets WHERE id = ?`, [targetId]);
     const target = result?.results?.[0];
     if (!target) return { skipped: true, reason: "target_missing" };
+    const recordFollowUpChoice = async (eventType, reason, eligible = false) => {
+      const ledger = this.context.intelligenceLedger;
+      if (!ledger?.enabled || !target.conversation_id) return;
+      const idempotencyKey = `outreach-followup-send:${target.id}:${Number(target.follow_up_count || 0) + 1}`;
+      const decisionKey = stableId("outdec", target.conversation_id, idempotencyKey, eventType, reason);
+      try {
+        const decisionId = await ledger.recordDecision({ decisionKey, service: "outreach_guest_article",
+          conversationId: target.conversation_id, contactId: target.contact_id || null, channel: "email",
+          decisionKind: "follow_up_eligibility", decisionVersion: "outreach-follow-up-v1",
+          parameterSetVersion: this.campaignParameterSetVersion(),
+          intent: "editor_reply", proposedAction: "outreach_follow_up", eligible,
+          featureSnapshot: { recipientEligible: true, lawfulBasisApproved: true },
+          gatesEvaluated: { followUpEnabled: this.config().followUpEnabled, sendEnabled: this.config().sendEnabled,
+            targetContacted: target.state === "contacted", noReplyRecorded: !target.last_reply_at,
+            suppressionClear: reason !== "suppressed" } });
+        if (decisionId) await ledger.recordOutcome({ decisionId, eventType, sourceType: "outreach_follow_up_gate",
+          sourceRef: reason, trustClass: "system_observed" });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    };
     const cfg = this.config();
-    if (!cfg.enabled || !cfg.sendEnabled || !cfg.followUpEnabled) return { skipped: true, reason: "dispatch_disabled" };
-    if (Number(target.follow_up_count || 0) >= cfg.maxFollowUps || target.state !== "contacted" || target.last_reply_at) return { skipped: true, reason: "follow_up_not_needed" };
+    if (!cfg.enabled || !cfg.sendEnabled || !cfg.followUpEnabled) {
+      await recordFollowUpChoice("follow_up_skipped", "dispatch_disabled");
+      return { skipped: true, reason: "dispatch_disabled" };
+    }
+    if (Number(target.follow_up_count || 0) >= cfg.maxFollowUps || target.state !== "contacted" || target.last_reply_at) {
+      await recordFollowUpChoice("follow_up_skipped", "follow_up_not_needed");
+      return { skipped: true, reason: "follow_up_not_needed" };
+    }
     const now = this.now();
     const policy = businessHoursPolicy(this.context.config);
     if (!isAuthorisedOutreachSession(now) || !isWithinBusinessHours(now, policy)) {
       const dueAt = nextAuthorisedBusinessSession(now, policy);
-      if (!dueAt) return { skipped: true, reason: "no_authorised_business_hours_overlap" };
+      if (!dueAt) {
+        await recordFollowUpChoice("follow_up_skipped", "no_authorised_business_hours_overlap");
+        return { skipped: true, reason: "no_authorised_business_hours_overlap" };
+      }
+      await recordFollowUpChoice("delivery_deferred", "outside_authorised_morning_session");
       return {
         deferred: true,
         reason: "outside_authorised_morning_session",
@@ -392,9 +473,13 @@ guidelines. Return JSON only: {"subject":"...","proposedTitle":"...","body":"...
     const sentAt = Date.parse(target.last_sent_at || "");
     const minimumDueAt = sentAt + cfg.followUpDays * 86_400_000;
     if (!Number.isFinite(sentAt) || now.getTime() < minimumDueAt) {
+      await recordFollowUpChoice("delivery_deferred", "follow_up_not_due");
       return { deferred: true, reason: "follow_up_not_due", dueAt: Number.isFinite(minimumDueAt) ? new Date(minimumDueAt).toISOString() : null };
     }
-    if (await this.repository.isSuppressed(target.email, target.domain)) return { skipped: true, reason: "suppressed" };
+    if (await this.repository.isSuppressed(target.email, target.domain)) {
+      await recordFollowUpChoice("follow_up_skipped", "suppressed");
+      return { skipped: true, reason: "suppressed" };
+    }
     const body = `Hi,\n\nJust following up on the guest article idea I sent over. If it isn't a fit for your editorial plans, no problem at all. If it is potentially useful, \
 I'm happy to send a short outline or work to your contributor guidelines.${this.signatureAndOptOut()}`;
     this.assertOutbound(body, { allowedUrls: [cfg.authorSite, cfg.privacyUrl] });
@@ -403,15 +488,23 @@ I'm happy to send a short outline or work to your contributor guidelines.${this.
     const latestResult = await this.context.d1.query(`SELECT * FROM comms_hub_outreach_targets WHERE id = ?`, [targetId]);
     const latest = latestResult?.results?.[0];
     const current = this.config();
-    if (!latest || !current.enabled || !current.sendEnabled || !current.followUpEnabled) return { skipped: true, reason: "dispatch_disabled_or_target_missing" };
+    if (!latest || !current.enabled || !current.sendEnabled || !current.followUpEnabled) {
+      await recordFollowUpChoice("follow_up_skipped", "dispatch_disabled_or_target_missing");
+      return { skipped: true, reason: "dispatch_disabled_or_target_missing" };
+    }
     if (latest.state !== "contacted" || latest.last_reply_at || Number(latest.follow_up_count || 0) >= current.maxFollowUps) {
+      await recordFollowUpChoice("follow_up_skipped", "follow_up_not_needed");
       return { skipped: true, reason: "follow_up_not_needed" };
     }
     const latestSentAt = Date.parse(latest.last_sent_at || "");
     if (!Number.isFinite(latestSentAt) || now.getTime() < latestSentAt + current.followUpDays * 86_400_000) {
+      await recordFollowUpChoice("delivery_deferred", "follow_up_not_due");
       return { deferred: true, reason: "follow_up_not_due" };
     }
-    if (await this.repository.isSuppressed(latest.email, latest.domain)) return { skipped: true, reason: "suppressed" };
+    if (await this.repository.isSuppressed(latest.email, latest.domain)) {
+      await recordFollowUpChoice("follow_up_skipped", "suppressed");
+      return { skipped: true, reason: "suppressed" };
+    }
     const next = Number(latest.follow_up_count || 0) + 1;
     const sent = await this.sendThreadReply(latest, body, { idempotencyKey: `outreach-followup-send:${latest.id}:${next}`,
       followUpCount: next - 1 });
@@ -468,6 +561,33 @@ I'm happy to send a short outline or work to your contributor guidelines.${this.
       throw Object.assign(new Error("Legacy Guest Article thread dispatch is not authorised."), { code: "OUTREACH_DISPATCH_DISABLED" });
     }
     this.assertOutbound(body, { allowedUrls: [cfg.authorSite, cfg.privacyUrl] });
+    const action = idempotencyKey?.startsWith("outreach-followup-send:") ? "outreach_follow_up"
+      : idempotencyKey?.startsWith("outreach-article-send:") ? "outreach_article" : "outreach_reply";
+    const decisionId = stableId("outdec", target.conversation_id, replyMessageId || idempotencyKey || action);
+    const captureDecision = async () => {
+      if (!this.context.intelligenceLedger?.enabled) return;
+      try {
+        await this.context.intelligenceLedger.recordDecision({
+          decisionKey: decisionId,
+          service: "outreach_guest_article",
+          conversationId: target.conversation_id,
+          contactId: target.contact_id || null,
+          channel: "email",
+          decisionKind: action,
+          decisionVersion: "outreach-thread-action-v1",
+          policyVersion: String(mode.version || "unknown"),
+          parameterSetVersion: this.campaignParameterSetVersion(),
+          intent: "editor_reply",
+          proposedAction: action,
+          confidence: null,
+          risk: null,
+          eligible: true,
+          featureSnapshot: { recipientEligible: true, lawfulBasisApproved: true },
+        });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    };
     const beforeProviderHandoff = async () => {
       const currentConfig = this.config();
       if (!currentConfig.enabled || !currentConfig.sendEnabled) return false;
@@ -479,21 +599,36 @@ I'm happy to send a short outline or work to your contributor guidelines.${this.
           String(current.contact?.primary_email || "").trim().toLowerCase() !== target.email.trim().toLowerCase()) return false;
       const messages = Array.isArray(current.messages) ? current.messages : [];
       const latest = messages.filter((item) => ["inbound", "outbound"].includes(item.direction)).at(-1);
-      if (replyMessageId) return latest?.id === replyMessageId && latest.direction === "inbound" &&
+      if (replyMessageId) {
+        const allowed = latest?.id === replyMessageId && latest.direction === "inbound" &&
         !current.attachments?.some((item) => item.message_id === replyMessageId && item.status !== "stored") &&
         String(latest.sender || "").trim().toLowerCase() === target.email.trim().toLowerCase();
+        if (allowed) await captureDecision();
+        return allowed;
+      }
       if (followUpCount === null || !currentConfig.followUpEnabled || latest?.direction !== "outbound" ||
           messages.some((item) => item.direction === "inbound")) return false;
       const at = this.now();
       if (!isAuthorisedOutreachSession(at) || !isWithinBusinessHours(at, businessHoursPolicy(this.context.config))) return false;
       const currentTarget = await this.repository.getTargetByConversation(target.conversation_id);
-      return currentTarget?.id === target.id && currentTarget.state === "contacted" && !currentTarget.last_reply_at &&
+      const allowed = currentTarget?.id === target.id && currentTarget.state === "contacted" && !currentTarget.last_reply_at &&
         Number(currentTarget.follow_up_count || 0) === followUpCount && followUpCount < currentConfig.maxFollowUps &&
         at.getTime() >= Date.parse(currentTarget.last_sent_at || "") + currentConfig.followUpDays * 86_400_000;
+      if (allowed) await captureDecision();
+      return allowed;
     };
-    return this.context.emailService.send({ conversationId: target.conversation_id, bodyText: body, subject, recipients: [target.email],
+    const sent = await this.context.emailService.send({ conversationId: target.conversation_id, bodyText: body, subject, recipients: [target.email],
       idempotencyKey: replyMessageId ? outreachExactTurnKey(target.conversation_id, replyMessageId) : idempotencyKey,
       scheduledDelivery: true, beforeProviderHandoff });
+    if (this.context.intelligenceLedger?.enabled) {
+      try {
+        await this.context.intelligenceLedger.recordOutcome({ decisionId, eventType: sent?.unknown ? "delivery_unknown" : "delivery_accepted",
+          sourceType: "provider_handoff", sourceRef: sent?.providerMessageId || sent?.messageId || idempotencyKey || decisionId });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
+    return sent;
   }
 
   async generateReply(target, conversation, message, category) {
@@ -629,6 +764,28 @@ copy, generic filler, repetition and hidden SEO tactics. Return JSON only: {"sco
     const priorVersion = Number(existingResult?.results?.[0]?.version || 0);
     if (priorVersion >= cfg.maxRevisions + 1) return { skipped: true, reason: "revision_limit" };
     const version = priorVersion + 1;
+    const intelligenceDecisionId = stableId("outdec", target.conversation_id, message.id);
+    if (this.context.intelligenceLedger?.enabled) {
+      try {
+        await this.context.intelligenceLedger.recordDecision({
+          decisionKey: intelligenceDecisionId,
+          service: "outreach_guest_article",
+          conversationId: target.conversation_id,
+          contactId: target.contact_id || null,
+          channel: "email",
+          decisionKind: "article_draft",
+          decisionVersion: "outreach-article-v1",
+          policyVersion: "outreach-article-quality-gate-v1",
+          parameterSetVersion: this.campaignParameterSetVersion(),
+          intent: "editor_reply",
+          proposedAction: "outreach_article",
+          eligible: true,
+          featureSnapshot: { evidenceRequired: true, humanReviewRequired: false, policyMatched: true },
+        });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
     let draft = await this.writeArticle(target, conversation, message, { revisionInstruction, version });
     let review = await this.reviewArticle(target, draft, message?.body_text || "");
     const enforceLength = (candidate, assessment) => {
@@ -642,6 +799,11 @@ copy, generic filler, repetition and hidden SEO tactics. Return JSON only: {"sco
     }
     if (!review.pass) {
       await this.repository.updateTarget(target.id, { state: "article_review_failed", metadata: { review } });
+      if (this.context.intelligenceLedger?.enabled) {
+        try { await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "quality_error",
+          sourceType: "independent_review", sourceRef: `${message.id}:${version}`, trustClass: "proxy" }); }
+        catch (error) { warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) }); }
+      }
       return { sent: false, reviewFailed: true, review };
     }
     const now = new Date().toISOString();
@@ -650,6 +812,11 @@ copy, generic filler, repetition and hidden SEO tactics. Return JSON only: {"sco
        target.keyword, version, draft, review });
     await this.repository.saveArticle({ targetId: target.id, conversationId: conversation.id, title: draft.title, version, wordCount: draft.wordCount, reviewScore:
        review.score, r2Key, metadata: { defects: review.defects, strengths: review.strengths } });
+    if (this.context.intelligenceLedger?.enabled) {
+      try { await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType: "draft_requested",
+        sourceType: "article_pipeline", sourceRef: `${message.id}:${version}`, trustClass: "proxy" }); }
+      catch (error) { warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) }); }
+    }
     if (!cfg.articleAutoSend) {
       await this.repository.updateTarget(target.id, { state: "article_approved" });
       return { sent: false, approved: true, review, r2Key };
@@ -686,6 +853,50 @@ changes for house style, length or emphasis, send them over and I'll revise it.\
     await this.repository.updateTarget(target.id, { lastReplyAt: this.now().toISOString() });
     const classification = await this.classifyReply(conversation, target, { ...message, body_text: text });
     const category = classification.category;
+    const targetMetadata = (() => { try { return JSON.parse(target.metadata_json || "{}") || {}; } catch { return {}; } })();
+    const intelligenceDecisionId = targetMetadata.intelligenceDecisionId;
+    const replyDecisionId = stableId("outdec", conversationId, `reply-classification:${message.id}`);
+    if (this.context.intelligenceLedger?.enabled) {
+      try {
+        await this.context.intelligenceLedger.recordDecision({
+          decisionKey: replyDecisionId,
+          service: "outreach_guest_article",
+          conversationId,
+          contactId: conversation.contact_id || null,
+          channel: "email",
+          decisionKind: "reply_classification",
+          decisionVersion: "outreach-reply-classifier-v1",
+          policyVersion: "outreach-hard-gates-v1",
+          parameterSetVersion: this.campaignParameterSetVersion(),
+          intent: "editor_reply",
+          proposedAction: category === "security_review" || classification.confidence < MINIMUM_REPLY_CONFIDENCE ? "review" : "outreach_reply",
+          confidence: Number(classification.confidence),
+          eligible: !["security_review", "other"].includes(category) && classification.confidence >= MINIMUM_REPLY_CONFIDENCE,
+          featureSnapshot: {
+            promptInjectionDetected: category === "security_review",
+            clarificationRequired: category === "question",
+            humanReviewRequired: category === "security_review" || category === "other" || classification.confidence < MINIMUM_REPLY_CONFIDENCE,
+            policyMatched: category !== "security_review",
+          },
+        });
+        await this.context.intelligenceLedger.recordOutcome({ decisionId: replyDecisionId, eventType: "reply_classified",
+          sourceType: "reply_classifier", sourceRef: message.id, trustClass: "proxy", attributionStatus: "direct" });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
+    if (intelligenceDecisionId && this.context.intelligenceLedger?.enabled) {
+      const eventType = category === "positive" ? "positive_reply"
+        : category === "decline" ? "decline"
+          : category === "opt_out" ? "opt_out"
+            : category === "bounce" ? "bounce" : "reply_received";
+      try {
+        await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType,
+          sourceType: "inbound_editor_reply", sourceRef: message.id, trustClass: "external_unverified", attributionStatus: "direct" });
+      } catch (error) {
+        warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+      }
+    }
     const existingMetadata = (() => { try { return JSON.parse(target.metadata_json || "{}") || {}; } catch { return {}; } })();
     if (category === "security_review") {
       await this.repository.updateTarget(target.id, { state: "security_review", metadata: { ...existingMetadata, classification } });

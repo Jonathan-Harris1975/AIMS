@@ -7,12 +7,14 @@ import { BookFeatureRepository } from "../services/outreach/bookFeature/reposito
 import { ControlledGuestOutbox } from "../services/outreach/services/controlledGuestOutbox.js";
 import { scheduledLondonOccurrence } from "../services/outreach/bookFeature/core.js";
 import { runBookFeatureAssessment, resolveWeeklyBook, analysePublishedBook } from "../services/outreach/bookFeature/run.js";
+import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
+import { recordBookFeatureCampaignChange } from "../services/outreach/routes/index.js";
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("../services/comms-hub/migrations/0028_book_feature_outreach.sql", import.meta.url), "utf8"));
-  db.exec(readFileSync(new URL("../services/comms-hub/migrations/0030_outreach_production_controls.sql", import.meta.url), "utf8"));
-  db.exec(readFileSync(new URL("../services/comms-hub/migrations/0031_guest_article_controlled_outbox.sql", import.meta.url), "utf8"));
+  for (const migration of COMMS_HUB_REQUIRED_MIGRATIONS) {
+    db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${migration}.sql`, import.meta.url), "utf8"));
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS comms_hub_outreach_suppression (
     id TEXT PRIMARY KEY,email TEXT NOT NULL DEFAULT '',domain TEXT NOT NULL DEFAULT '',reason TEXT NOT NULL,
     source TEXT NOT NULL,created_at TEXT NOT NULL,metadata_json TEXT NOT NULL DEFAULT '{}')`);
@@ -61,6 +63,23 @@ test("mode transitions are versioned and controlled testing requires explicit al
   assert.equal(overview.opportunities.total, 0);
   assert.equal(overview.actualCostUsd, null);
   assert.equal(overview.deliveryRate, null);
+});
+
+test("Book Feature configuration changes capture a campaign confounder without storing the recipient", async () => {
+  let captured;
+  const ledger = { enabled: true, async recordConfounding(input) { captured = input; } };
+  await recordBookFeatureCampaignChange({ version: 3, updatedAt: "2026-12-01T09:00:00.000Z" },
+    { version: 4, updatedAt: "2026-12-02T09:00:00.000Z", testRecipients: ["editor@example.org"] }, ledger);
+  assert.deepEqual(captured, {
+    from: "2026-12-01T09:00:00.000Z",
+    to: "2026-12-02T09:00:00.000Z",
+    service: "outreach_book_feature",
+    confounderType: "campaign_change",
+    sourceRef: "book-feature-configuration:4",
+  });
+  await recordBookFeatureCampaignChange({ version: 4 }, { version: 4 }, ledger);
+  assert.equal(captured.sourceRef, "book-feature-configuration:4");
+  assert.doesNotMatch(JSON.stringify(captured), /editor@example\.org/);
 });
 
 test("a selected campaign cannot silently change and occurrences cannot overlap", async (t) => {
@@ -127,18 +146,19 @@ test("renewed Book Feature leases prevent stale occurrence recovery and fence ol
 
 test("long Book Feature assessment renews its occurrence lease while PDF analysis runs", async (t) => {
   const { db, d1 } = fixture(); t.after(() => db.close());
-  const repository = new BookFeatureRepository(d1, { leaseMs: 30 });
+  // Leave enough wall-clock headroom for the full serial test suite on loaded CI workers.
+  const repository = new BookFeatureRepository(d1, { leaseMs: 500 });
   const now = new Date("2026-07-07T08:00:00.000Z");
   const occurrence = scheduledLondonOccurrence(now);
   let competingClaim;
   const result = await runBookFeatureAssessment({ repository, now,
     resolveBook: async () => ({ book, selection: {} }),
     analyse: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 75));
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
       const row = await repository.getOccurrence(occurrence.id);
       competingClaim = await repository.claimOccurrence(occurrence, row.campaign_id);
       return { sha256: "c".repeat(64), totalPages: 1, pagesAnalysed: 1, candidates: [], sourcePages: [], cacheKey: "private/cache" };
-    }, persist: async () => {}, heartbeatIntervalMs: 10 });
+    }, persist: async () => {}, heartbeatIntervalMs: 100 });
   assert.equal(result.status, "completed_zero");
   assert.equal(competingClaim, null);
 });
@@ -168,7 +188,14 @@ test("scheduled run holds the same weekly book and never dispatches", async (t) 
   const { db, d1 } = fixture(); t.after(() => db.close());
   const repository = new BookFeatureRepository(d1, { now: () => new Date("2026-07-07T08:00:00Z"), leaseId: () => "lease2" });
   const writes = [];
+  const intelligenceDecisions = [];
+  const intelligenceOutcomes = [];
+  const intelligenceLedger = { enabled: true,
+    async recordDecision(input) { intelligenceDecisions.push(input); return "book-feature-qualification-decision"; },
+    async recordOutcome(input) { intelligenceOutcomes.push(input); return true; },
+  };
   const base = { repository, now: new Date("2026-07-07T08:00:00Z"), resolveBook: async () => ({ book, selection: {} }),
+    intelligenceLedger,
     analyseEntities: async (items) => ({ entities: items.map((candidate) => ({
       name: candidate.name, validation: "candidate_unverified",
     })), classification: "context_classified_identity_unverified", batches: 1 }),
@@ -185,6 +212,10 @@ test("scheduled run holds the same weekly book and never dispatches", async (t) 
   assert.equal(first.dispatched, 0);
   assert.equal(first.candidateEvidenceRecorded, 1);
   assert.equal(first.contextClassifiedCandidates, 1);
+  assert.equal(intelligenceDecisions.length, 1);
+  assert.equal(intelligenceDecisions[0].service, "outreach_book_feature");
+  assert.equal(intelligenceDecisions[0].proposedAction, "hold");
+  assert.equal(intelligenceOutcomes[0].eventType, "qualification_rejected");
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_feature_evidence WHERE validation='candidate'").get().n, 1);
   assert.equal(Object.hasOwn(first, "privateReportKey"), false);
   assert.equal(writes.length, 1);
@@ -322,9 +353,18 @@ test("guest article controlled outbox enforces shared approval, provider boundar
   const queued = await guest.queue(request);
   assert.equal(queued.status, "queued");
   assert.equal(await guest.queue(request), null);
-  guest.shared.createOutboundConversation = async () => ({ conversationId: "test-thread" });
+  const learningDecisions = [];
+  const learningOutcomes = [];
+  const intelligenceLedger = { enabled: true,
+    async recordDecision(decision) { learningDecisions.push(decision); return "ind_guest_controlled"; },
+    async recordOutcome(outcome) { learningOutcomes.push(outcome); } };
+  let conversationMetadata;
+  guest.shared.createOutboundConversation = async (input) => {
+    conversationMetadata = input;
+    return { conversationId: "test-thread" };
+  };
   let sent = 0;
-  const result = await guest.runOnce({ emailService: { send: async ({ recipients,beforeProviderHandoff }) => {
+  const result = await guest.runOnce({ intelligenceLedger, emailService: { send: async ({ recipients,beforeProviderHandoff }) => {
     assert.deepEqual(recipients, ["test@example.com"]);
     assert.equal(await beforeProviderHandoff(), true);
     sent++;
@@ -332,6 +372,11 @@ test("guest article controlled outbox enforces shared approval, provider boundar
   } } });
   assert.equal(sent, 1);
   assert.equal(result.status, "accepted");
+  assert.equal(learningDecisions.length, 1);
+  assert.equal(learningDecisions[0].service, "outreach_guest_article");
+  assert.equal(learningDecisions[0].proposedAction, "outreach_pitch");
+  assert.equal(conversationMetadata.intelligenceDecisionId, "ind_guest_controlled");
+  assert.deepEqual(learningOutcomes.map(({ eventType }) => eventType), ["delivery_accepted"]);
   assert.equal(db.prepare("SELECT status FROM guest_article_controlled_outbox").get().status, "accepted");
   assert.equal(await guest.controls.reserveTarget({ opportunityId: "different", email: "editor@example.org", domain: "example.org" }).then(x=>x.acquired), false);
   assert.equal((await guest.inbound({ providerMessageId: "guest-message-1", eventId: "unmatched", sender: "other@example.com", text: "No thanks" })).matched, false);

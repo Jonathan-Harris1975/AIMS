@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **548**
-- Present in curated templates: **410**
+- Runtime variables referenced in production code: **547**
+- Present in curated templates: **409**
 - Not present in curated templates: **138**
 
 | Variable | Curated template | Production references |
@@ -193,7 +193,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BLOTATO_YOUTUBE_NOTIFY_SUBSCRIBERS` | Yes | services/blotato/utils/autoPublishService.js:1035 |
 | `BLOTATO_YOUTUBE_PRIVACY_STATUS` | Yes | services/blotato/utils/autoPublishService.js:1034 |
 | `BOOK_FEATURE_ALLOW_NAMED_CONTACTS` | Yes | services/outreach/bookFeature/contactEligibility.js:56 |
-| `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:131<br>services/outreach/routes/index.js:158 |
+| `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:174<br>services/outreach/routes/index.js:203 |
 | `BOOK_FEATURE_LAWFUL_BASIS_ASSESSMENT_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:55 |
 | `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:5 |
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:724 |
@@ -207,38 +207,38 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `CLOUDFLARE_PURGE_TIMEOUT_MS` | Yes | services/cloudflare-purge/utils/purgeCloudflareCache.js:4 |
 | `COGNIPAL_ACCEPTANCE_IDS` | No | scripts/cognipalLiveAcceptance.js:123 |
 | `COGNIPAL_LIVE_ACCEPTANCE` | No | scripts/cognipalLiveAcceptance.js:122 |
-| `COMMS_HUB_AI_ENABLED` | Yes | services/comms-hub/routes/index.js:91 |
-| `COMMS_HUB_APPROVALS_ENFORCED` | Yes | services/comms-hub/routes/index.js:124 |
-| `COMMS_HUB_ATTACHMENT_SCANNER_TOKEN` | Yes | services/comms-hub/routes/index.js:129 |
-| `COMMS_HUB_ATTACHMENT_SCANNER_URL` | Yes | services/comms-hub/routes/index.js:128 |
-| `COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED` | Yes | services/comms-hub/routes/index.js:145 |
-| `COMMS_HUB_BACKUP_ENABLED` | Yes | services/comms-hub/routes/index.js:125 |
-| `COMMS_HUB_CONTENT_AUTOMATION_BLOG_ENABLED` | Yes | services/comms-hub/routes/index.js:140 |
+| `COMMS_HUB_AI_ENABLED` | Yes | services/comms-hub/routes/index.js:92 |
+| `COMMS_HUB_APPROVALS_ENFORCED` | Yes | services/comms-hub/routes/index.js:125 |
+| `COMMS_HUB_ATTACHMENT_SCANNER_TOKEN` | Yes | services/comms-hub/routes/index.js:130 |
+| `COMMS_HUB_ATTACHMENT_SCANNER_URL` | Yes | services/comms-hub/routes/index.js:129 |
+| `COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED` | Yes | services/comms-hub/routes/index.js:146 |
+| `COMMS_HUB_BACKUP_ENABLED` | Yes | services/comms-hub/routes/index.js:126 |
+| `COMMS_HUB_CONTENT_AUTOMATION_BLOG_ENABLED` | Yes | services/comms-hub/routes/index.js:141 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BLOTATO_VIDEO_BRIEF_LIMIT` | Yes | services/blotato/utils/autoPublishService.js:2960 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LEASE_MS` | Yes | services/comms-hub/contentAutomationQueueCore.js:325 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LIMIT` | Yes | services/blog/social/buildDailySocialBlogPost.js:670<br>services/blog/weekly/buildWeeklyBlogPost.js:501<br>services/podcast/runPodcastPipeline.js:141 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_MAX_AGE_HOURS` | Yes | services/comms-hub/contentAutomationQueueCore.js:328 |
 | `COMMS_HUB_CONTENT_AUTOMATION_CONTEXT_MAX_CHARS` | Yes | services/comms-hub/contentAutomationQueueCore.js:126 |
-| `COMMS_HUB_CONTENT_AUTOMATION_ENABLED` | Yes | services/comms-hub/routes/index.js:138 |
-| `COMMS_HUB_CONTENT_AUTOMATION_PODCAST_ENABLED` | Yes | services/comms-hub/routes/index.js:142 |
-| `COMMS_HUB_CONTENT_AUTOMATION_SOCIAL_ENABLED` | Yes | services/comms-hub/routes/index.js:141 |
+| `COMMS_HUB_CONTENT_AUTOMATION_ENABLED` | Yes | services/comms-hub/routes/index.js:139 |
+| `COMMS_HUB_CONTENT_AUTOMATION_PODCAST_ENABLED` | Yes | services/comms-hub/routes/index.js:143 |
+| `COMMS_HUB_CONTENT_AUTOMATION_SOCIAL_ENABLED` | Yes | services/comms-hub/routes/index.js:142 |
 | `COMMS_HUB_CONTENT_AUTOMATION_ZERNIO_MINI_SERIES_BRIEF_LIMIT` | Yes | services/zernio/utils/socialScheduler.js:2493 |
-| `COMMS_HUB_CREDENTIAL_VAULT_ENABLED` | Yes | services/comms-hub/routes/index.js:150 |
-| `COMMS_HUB_DELAYED_ACTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:146 |
-| `COMMS_HUB_EMAIL_ENABLED` | Yes | services/comms-hub/routes/index.js:131 |
+| `COMMS_HUB_CREDENTIAL_VAULT_ENABLED` | Yes | services/comms-hub/routes/index.js:151 |
+| `COMMS_HUB_DELAYED_ACTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:147 |
+| `COMMS_HUB_EMAIL_ENABLED` | Yes | services/comms-hub/routes/index.js:132 |
 | `COMMS_HUB_EMAIL_NEWSLETTER_ADDRESS` | Yes | services/newsletter/delivery/aimsDelivery.js:144 |
 | `COMMS_HUB_ENABLED` | Yes | scripts/performanceGate.js:7 |
-| `COMMS_HUB_FORM_AUTO_SEND_ENABLED` | Yes | services/comms-hub/routes/index.js:144 |
-| `COMMS_HUB_FORM_ORCHESTRATION_ENABLED` | Yes | services/comms-hub/routes/index.js:136 |
-| `COMMS_HUB_FORM_SMART_PROCESSING_ENABLED` | Yes | services/comms-hub/routes/index.js:137 |
-| `COMMS_HUB_HOUSEKEEPING_ENABLED` | Yes | services/comms-hub/routes/index.js:148 |
+| `COMMS_HUB_FORM_AUTO_SEND_ENABLED` | Yes | services/comms-hub/routes/index.js:145 |
+| `COMMS_HUB_FORM_ORCHESTRATION_ENABLED` | Yes | services/comms-hub/routes/index.js:137 |
+| `COMMS_HUB_FORM_SMART_PROCESSING_ENABLED` | Yes | services/comms-hub/routes/index.js:138 |
+| `COMMS_HUB_HOUSEKEEPING_ENABLED` | Yes | services/comms-hub/routes/index.js:149 |
 | `COMMS_HUB_MAX_WEBHOOK_BYTES` | Yes | server.js:262<br>server.js:354 |
-| `COMMS_HUB_MONTH_END_ARCHIVE_ENABLED` | Yes | services/comms-hub/routes/index.js:149 |
+| `COMMS_HUB_MONTH_END_ARCHIVE_ENABLED` | Yes | services/comms-hub/routes/index.js:150 |
 | `COMMS_HUB_OPENROUTER_DATA_COLLECTION` | Yes | services/shared/utils/ai-service.js:216 |
 | `COMMS_HUB_OPENROUTER_ZDR_ONLY` | Yes | services/shared/utils/ai-service.js:223 |
 | `COMMS_HUB_PUBLIC_BASE_URL` | Yes | scripts/contentDeliveryDiagnostics.js:156<br>services/newsletter/delivery/aimsDelivery.js:32<br>services/newsletter/jotformIntake.js:108<br>services/newsletter/routes/subscriptions.js:53 |
-| `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:147 |
-| `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:135 |
+| `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:148 |
+| `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:136 |
 | `CORS_ORIGINS` | Yes | server.js:235 |
 | `D1_API_KEY` | Yes | services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
 | `DEBUG_ROUTES` | Yes | logger.js:114 |
@@ -293,7 +293,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `KDP_RESEARCH_PRICE_FLOOR_USD_MINOR` | No | services/kdp/optimisationProposal.js:131 |
 | `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:15 |
 | `KDP_USERNAME` | Yes | services/kdp/index.js:15 |
-| `KOYEB_GIT_SHA` | No | scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1395<br>services/ops/koyebMonitor.js:32<br>services/ops/koyebMonitor.js:104<br>services/shared/utils/operationalExcellence.js:139 |
+| `KOYEB_GIT_SHA` | No | scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1428<br>services/ops/koyebMonitor.js:32<br>services/ops/koyebMonitor.js:104<br>services/shared/utils/operationalExcellence.js:139 |
 | `KOYEB_MONITOR_INTERVAL_MS` | No | services/ops/koyebMonitor.js:234 |
 | `KOYEB_SERVICE` | No | services/ops/koyebMonitor.js:101 |
 | `KOYEB_SERVICE_ID` | No | services/ops/koyebMonitor.js:101 |
@@ -335,7 +335,6 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `OPENROUTER_SITE_URL` | Yes | ai-config.js:381<br>services/artwork/artwork.js:290<br>services/artwork/utils/artwork.js:383 |
 | `OPENROUTER_SORT_BY` | Yes | services/shared/utils/ai-service.js:191 |
 | `OPS_ALERT_TIMEOUT_MS` | Yes | services/shared/utils/operationalExcellence.js:6 |
-| `OUTREACH_AUTOMATION_ENABLED` | Yes | services/outreach/services/outreachService.js:90 |
 | `OUTREACH_BATCH_CYCLE` | Yes | services/outreach/services/batchService.js:155 |
 | `OUTREACH_BATCH_SIZE` | Yes | services/outreach/services/batchService.js:151<br>services/outreach/utils/r2ProgressStore.js:7 |
 | `OUTREACH_KEYWORDS_FILE` | No | services/outreach/utils/keywordLoader.js:27<br>services/outreach/utils/keywordLoader.js:32 |
@@ -384,7 +383,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_ACCESS_KEY_ID` | Yes | audits/utils/publishAuditArtifacts.js:64<br>scripts/startupCheck.js:77 |
 | `R2_BUCKET_ART` | Yes | services/artwork/utils/io.js:15 |
 | `R2_BUCKET_CHUNKS` | Yes | services/tts/utils/io.js:20 |
-| `R2_BUCKET_COMMS_HUB_PRIVATE` | Yes | services/comms-hub/routes/index.js:127 |
+| `R2_BUCKET_COMMS_HUB_PRIVATE` | Yes | services/comms-hub/routes/index.js:128 |
 | `R2_BUCKET_MERGED` | Yes | services/tts/utils/io.js:26 |
 | `R2_BUCKET_META` | Yes | services/artwork/utils/io.js:24<br>services/tts/utils/io.js:32 |
 | `R2_BUCKET_PODCAST` | Yes | services/tts/utils/io.js:38<br>services/tts/utils/orchestrator.js:23 |

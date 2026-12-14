@@ -7,11 +7,18 @@ import { assertConversationReplyAllowed, autonomousInboundTurn, inboundNoReplyRe
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
+import { log } from "../../logger.js";
+import { safeErrorLog } from "./domain/redaction.js";
+import { INTELLIGENCE_OVERRIDE_REASON_CATEGORIES } from "./intelligence/ledger.js";
 
 function parseArray(value) { try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; } }
 function parseObject(value) { try { const parsed = JSON.parse(value || "{}"); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
 
-export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false, inboundMessageId = "" }) {
+export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false, inboundMessageId = "",
+  reasonCategory = "unspecified" }) {
+  if (!autonomous && !INTELLIGENCE_OVERRIDE_REASON_CATEGORIES.includes(reasonCategory)) {
+    throw new CommsHubError(400, "operator_reason_category_invalid", "Operator reason category is invalid.");
+  }
   const draft = await context.aiRepository.getDraft(draftId);
   if (!draft) throw new CommsHubError(404, "reply_draft_not_found", "Reply draft was not found.");
   if (draft.status === "sent") {
@@ -108,24 +115,38 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   }
 
   let delivery;
+  const decisionId = draftMetadata?.smartLayers?.intelligenceDecisionId;
   // Re-read the current lifecycle at dispatch, including delayed dispatch. A
   // reviewed/approved manual draft still follows its scope-matched approval.
   if (Number(draft.requires_approval) !== 1) await assertFormAttachmentsSafe(context, conversation);
-  if (isSocialChannel(conversation.channel)) {
-    delivery = await executeSocialAction({
-      conversationId: conversation.id,
-      action: "reply",
-      body: { message: draft.body_text },
-      idempotencyKey: deliveryKey,
-      context,
-    });
-  } else if (context.replyDelivery?.send) {
-    delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: deliveryKey, scheduledDelivery });
-  } else {
-    throw new CommsHubError(501, "reply_delivery_adapter_unavailable", "No delivery adapter is configured for this conversation channel.", {
-      failureClass: "permanent",
-      publicMessage: "This reply is drafted but its channel delivery adapter is not configured.",
-    });
+  try {
+    if (isSocialChannel(conversation.channel)) {
+      delivery = await executeSocialAction({
+        conversationId: conversation.id,
+        action: "reply",
+        body: { message: draft.body_text },
+        idempotencyKey: deliveryKey,
+        context,
+      });
+    } else if (context.replyDelivery?.send) {
+      delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: deliveryKey, scheduledDelivery });
+    } else {
+      throw new CommsHubError(501, "reply_delivery_adapter_unavailable", "No delivery adapter is configured for this conversation channel.", {
+        failureClass: "permanent",
+        publicMessage: "This reply is drafted but its channel delivery adapter is not configured.",
+      });
+    }
+  } catch (error) {
+    if (decisionId && context.intelligenceLedger?.enabled) {
+      try {
+        const uncertain = error?.deliveryUncertain === true || error?.reconciliationRequired === true || error?.failureClass === "uncertain";
+        await context.intelligenceLedger.recordOutcome({ decisionId, eventType: uncertain ? "delivery_unknown" : "delivery_failed",
+          sourceType: "provider_handoff", sourceRef: inboundMessageId || draft.id, occurredAt: new Date().toISOString() });
+      } catch (ledgerError) {
+        log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(ledgerError) });
+      }
+    }
+    throw error;
   }
 
   const sentAt = new Date().toISOString();
@@ -134,7 +155,32 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     sentAt,
     metadata: { ...draftMetadata, delivery: delivery?.response || delivery || {}, evidenceIds, autonomous },
   });
-  if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt });
+  if (decisionId && context.intelligenceLedger?.enabled) {
+    try {
+      await context.intelligenceLedger.recordOutcome({ decisionId, eventType: "delivery_accepted", sourceType: "provider_acceptance",
+        sourceRef: inboundMessageId || draft.id, trustClass: "system_observed", occurredAt: sentAt });
+    } catch (error) {
+      log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+    }
+  }
+  if (autonomous) {
+    await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt });
+    if (decisionId && context.intelligenceLedger?.enabled) {
+      try {
+        await context.intelligenceLedger.recordOutcome({ decisionId, eventType: "auto_sent", sourceRef: inboundMessageId || draft.id, occurredAt: sentAt });
+      } catch (error) {
+        log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+      }
+    }
+  } else if (decisionId && context.intelligenceLedger?.enabled) {
+    try {
+      await context.intelligenceLedger.recordOutcome({ decisionId, eventType: "human_override", sourceType: "operator_send",
+        sourceRef: inboundMessageId || draft.id, trustClass: "operator_verified", occurredAt: sentAt,
+        metadata: { reasonCategory } });
+    } catch (error) {
+      log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+    }
+  }
   const formDecision = draftMetadata?.smartLayers?.formDecision || null;
   let formRequest = null;
   if (formDecision?.selected && !formDecision?.withholdUrl && conversation.channel !== "form" && context.operationsRepository?.upsertFormRequestSent) {
@@ -145,7 +191,18 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
       sentAt,
       expiryHours: context.config?.formRequestExpiryHours || 336,
     });
-    if (request) formRequest = await context.operationsRepository.upsertFormRequestSent(request);
+    if (request) {
+      formRequest = await context.operationsRepository.upsertFormRequestSent(request);
+      const decisionId = draftMetadata?.smartLayers?.intelligenceDecisionId;
+      if (decisionId && context.intelligenceLedger?.enabled) {
+        try {
+          await context.intelligenceLedger.recordOutcome({ decisionId, eventType: "form_offered", sourceType: "verified_form_request",
+            sourceRef: formRequest?.id || draft.id, occurredAt: sentAt });
+        } catch (error) {
+          log.warn("commsHub.intelligenceLedger.outcomeFailed", { error: safeErrorLog(error) });
+        }
+      }
+    }
   }
   if (conversation.channel === "form" && context.operationsRepository?.updateFormProcessing) {
     await context.operationsRepository.updateFormProcessing({ conversationId: conversation.id, status: "replied", replyDraftId: draft.id, replySentAt: sentAt }).catch(() => null);

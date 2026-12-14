@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { warn } from "../../../logger.js";
 import { booleanValue } from "../../comms-hub/config.js";
 import { roleAllows } from "../../comms-hub/domain/rbac.js";
 import { stableId } from "../../comms-hub/domain/ids.js";
@@ -155,11 +156,47 @@ export async function processAutomaticBookFeatureTurn({ context, conversationId,
     if (error?.statusCode === 409) return { sent: false, reason: error.code };
     throw error;
   }
+  const intelligenceDecisionId = stableId("outdec", conversationId, `book-feature-auto-reply:${messageId}`);
+  const beforeProviderHandoff = async () => {
+    const allowed = await admission.beforeProviderHandoff();
+    if (!allowed || !context.intelligenceLedger?.enabled) return allowed;
+    try {
+      await context.intelligenceLedger.recordDecision({
+        decisionKey: intelligenceDecisionId,
+        service: "outreach_book_feature",
+        conversationId,
+        contactId: conversation.contact_id || null,
+        channel: "email",
+        decisionKind: "automatic_reply",
+        decisionVersion: "book-feature-press-material-v1",
+        policyVersion: "exact-press-question-v1",
+        intent: "book_feature",
+        proposedAction: "outreach_reply",
+        confidence: 1,
+        eligible: true,
+        featureSnapshot: { clarificationRequired: false, recipientEligible: true, lawfulBasisApproved: true, policyMatched: true },
+      });
+    } catch (error) {
+      // Ledger capture is observational and must not change the established dispatch decision.
+      // Provider and message content are deliberately excluded from this diagnostic.
+      warn("outreach.intelligenceLedger.captureFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+    }
+    return allowed;
+  };
   const receipt = await context.emailService.send({
     conversationId, bodyText: "Thanks for asking. Which would be most useful for your feature: a cover image, a short synopsis or an author bio?",
     recipients: [admission.recipient], idempotencyKey: outreachExactTurnKey(conversationId, messageId),
-    scheduledDelivery: true, beforeProviderHandoff: admission.beforeProviderHandoff,
+    scheduledDelivery: true, beforeProviderHandoff,
   });
+  if (context.intelligenceLedger?.enabled) {
+    try {
+      await context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId,
+        eventType: receipt?.providerMessageId ? "auto_sent" : "delivery_unknown",
+        sourceType: "provider_handoff", sourceRef: receipt?.providerMessageId || messageId });
+    } catch (error) {
+      warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+    }
+  }
   if (receipt?.providerMessageId) {
     await context.d1.query(`UPDATE outreach_inbound_events SET action_json=json_patch(action_json, ?)
       WHERE provider_event_id=? AND authenticated=1 AND category='question'`,

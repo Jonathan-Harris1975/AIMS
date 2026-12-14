@@ -8,6 +8,8 @@ const REQUIRED_RESTORE_TABLES = Object.freeze([
   "comms_hub_ai_runs",
   "comms_hub_reply_drafts",
   "comms_hub_approvals",
+  "comms_hub_decision_records",
+  "comms_hub_outcome_events",
   "comms_hub_backup_runs",
 ]);
 

@@ -77,9 +77,11 @@ test("housekeeping migration provides a conservative active baseline retention p
   const d1 = new SqliteD1();
   t.after(() => d1.close());
   const housekeeping = new CommsHousekeepingRepository(d1);
-  assert.equal(await housekeeping.activeRetentionPolicyCount(), 1);
-  const policy = d1.db.prepare("SELECT policy_key, retain_days, action FROM comms_hub_retention_policies").get();
+  assert.equal(await housekeeping.activeRetentionPolicyCount(), 2);
+  const policy = d1.db.prepare("SELECT policy_key, retain_days, action FROM comms_hub_retention_policies WHERE policy_key='baseline_archive_365'").get();
   assert.deepEqual({ ...policy }, { policy_key: "baseline_archive_365", retain_days: 365, action: "archive" });
+  const ledgerPolicy = d1.db.prepare("SELECT channel, retain_days, action FROM comms_hub_retention_policies WHERE policy_key='intelligence-ledger-v1'").get();
+  assert.deepEqual({ ...ledgerPolicy }, { channel: "intelligence_ledger", retain_days: 365, action: "delete" });
 });
 
 test("retention health warns once without letting a dry run mutate notifications", async () => {

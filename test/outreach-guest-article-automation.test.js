@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { emailValidationScore as filterEmailScore } from '../services/outreach/utils/filters.js';
-import { OutreachAutomationService, classifyOutreachReplyText, emailValidationScore } from '../services/outreach/services/automationService.js';
+import { OutreachAutomationService, classifyOutreachReplyText, emailValidationScore, outreachCampaignParameterSetVersion } from '../services/outreach/services/automationService.js';
 import { outreachExactTurnKey } from "../services/outreach/services/operatorReply.js";
 import { aiConfig } from '../services/shared/utils/ai-config.js';
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from '../services/comms-hub/migrations/manifest.js';
@@ -14,6 +14,14 @@ function service(env = {}, options = {}) {
   };
   return new OutreachAutomationService({ context, env, aiRequest: async () => '{"body":"ok"}', ...options });
 }
+
+test('Guest Article campaign configuration changes produce a privacy-safe parameter version', () => {
+  const base = { enabled: true, sendEnabled: false, followUpEnabled: false, followUpDays: 7, maxFollowUps: 1, minScore: 9.1 };
+  const first = outreachCampaignParameterSetVersion(base);
+  assert.equal(outreachCampaignParameterSetVersion(base), first);
+  assert.notEqual(outreachCampaignParameterSetVersion({ ...base, minScore: 9.2 }), first);
+  assert.match(first, /^outreach-campaign-[a-f0-9]{24}$/);
+});
 
 test('ZeroBounce status is translated into a meaningful lead score', () => {
   assert.equal(emailValidationScore({ status: 'valid' }), 1);
@@ -91,12 +99,22 @@ test('follow-up is deferred until at least seven full days have elapsed', async 
     { now: () => new Date('2026-11-30T09:00:00.000Z') });
   s.context.d1.query = async () => ({ results: [{ id: 'target-1', email: 'editor@example.com', domain: 'example.com',
     conversation_id: 'conversation-1', state: 'contacted', follow_up_count: 0, last_sent_at: '2026-11-24T09:00:00.000Z' }] });
+  const decisions = [];
+  const outcomes = [];
+  s.context.intelligenceLedger = { enabled: true,
+    async recordDecision(decision) { decisions.push(decision); return 'ind-follow-up-deferred'; },
+    async recordOutcome(outcome) { outcomes.push(outcome); } };
   let providerCalls = 0;
   s.context.emailService = { send: async () => { providerCalls += 1; } };
   const result = await s.processFollowUp({ targetId: 'target-1' });
   assert.equal(result.deferred, true);
   assert.equal(result.reason, 'follow_up_not_due');
   assert.equal(providerCalls, 0);
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].proposedAction, 'outreach_follow_up');
+  assert.equal(decisions[0].eligible, false);
+  assert.equal(JSON.stringify(decisions[0]).includes('editor@example.com'), false);
+  assert.equal(outcomes[0].eventType, 'delivery_deferred');
 });
 
 test('follow-up rechecks replies immediately before provider hand-off', async () => {
@@ -210,7 +228,11 @@ function dialogue(body, { extra = [], sender = 'editor@example.com', workflow = 
   const writes = [];
   const suppressions = [];
   const sent = [];
+  const intelligence = { decisions: [], outcomes: [] };
   const s = service({ OUTREACH_SEND_ENABLED: 'true' }, { aiRequest: models });
+  s.context.intelligenceLedger = { enabled: true,
+    recordDecision: async (decision) => { intelligence.decisions.push(decision); return decision.decisionKey; },
+    recordOutcome: async (outcome) => { intelligence.outcomes.push(outcome); return true; } };
   s.context.repository = { getConversation: async () => conversation };
   s.context.emailService = { send: async (request) => {
     assert.equal(typeof request.beforeProviderHandoff, 'function');
@@ -223,7 +245,7 @@ function dialogue(body, { extra = [], sender = 'editor@example.com', workflow = 
   s.repository.suppress = async (item) => suppressions.push(item);
   s.repository.updateTarget = async (_id, patch) => writes.push(patch);
   s.controls.mode = mode || (async () => ({ effective: 'pilot', killSwitch: false, approvalActor: 'operator', version: 3 }));
-  return { s, target, conversation, writes, suppressions, sent };
+  return { s, target, conversation, writes, suppressions, sent, intelligence };
 }
 
 test('outreach uses the exact inbound sender and does not answer a newer or already answered turn', async () => {
@@ -257,7 +279,7 @@ test('controlled or assessment mode blocks legacy thread replies before transpor
 
 test('verified pilot thread answers an explicit question with reviewed dialogue context', async () => {
   const calls = [];
-  const { s, sent } = dialogue('Could I see the structure before the full draft?', { models: async (route, input) => {
+  const { s, sent, intelligence } = dialogue('Could I see the structure before the full draft?', { models: async (route, input) => {
     calls.push([route, JSON.parse(input.messages.at(-1).content)]);
     return calls.length === 1 ? { category: 'question', confidence: 0.95 }
       : calls.length === 2 ? { body: 'Yes, I can share a short outline first.' } : { passed: true };
@@ -268,6 +290,10 @@ test('verified pilot thread answers an explicit question with reviewed dialogue 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].idempotencyKey, outreachExactTurnKey('thread', 'inbound'));
   assert.deepEqual(sent[0].recipients, ['editor@example.com']);
+  assert.equal(intelligence.decisions.length, 2);
+  assert.ok(intelligence.decisions.some(({ proposedAction }) => proposedAction === 'outreach_reply'));
+  assert.ok(intelligence.outcomes.some(({ eventType }) => eventType === 'reply_classified'));
+  assert.ok(intelligence.outcomes.some(({ eventType }) => eventType === 'delivery_accepted'));
 });
 
 test('low confidence or failed independent answer QA never sends', async () => {

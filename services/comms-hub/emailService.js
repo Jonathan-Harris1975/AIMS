@@ -1,4 +1,5 @@
 import { CommsHubError } from './errors.js';
+import { warn } from '../../logger.js';
 import { emailThreadKey } from './domain/email.js';
 import { sha256Hex, stableId } from './domain/ids.js';
 import { scanOutboundLanguagePolicy } from './conversationConductService.js';
@@ -6,6 +7,7 @@ import { assertConversationReplyAllowed } from './domain/replySafety.js';
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from './domain/businessHours.js';
 import { scheduleInboundConversationAutomation } from "./inboundAutomationService.js";
 import { emailThreadIdentityReviewRequired, isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
+import { captureOperatorUiReply } from './intelligence/operatorReplyCapture.js';
 
 function address(value) { return String(value || '').trim().toLowerCase(); }
 function establishedConversationMetadata(conversation) {
@@ -183,6 +185,19 @@ export class CommsHubEmailService {
       attachments: attachmentRows,
       at: now,
     });
+    if (!persistence.duplicate && !outreachReply && this.context.intelligenceLedger?.enabled) {
+      const previousInbound = (existingConversation?.messages || []).filter((item) => item.direction === 'inbound').at(-1);
+      const normaliseBody = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const eventType = previousInbound && normaliseBody(parsed.text).includes('?') &&
+        normaliseBody(previousInbound.body_text) === normaliseBody(parsed.text)
+        ? 'visitor_repeated_question' : 'visitor_continued';
+      try {
+        await this.context.intelligenceLedger.recordConversationOutcome({ conversationId, eventType, sourceType: 'email_inbound',
+          sourceRef: messageId, trustClass: 'external_unverified', attributionStatus: 'attributed', occurredAt: now });
+      } catch (error) {
+        warn('commsHub.intelligenceLedger.outcomeFailed', { code: String(error?.code || error?.name || 'ledger_error').slice(0, 80) });
+      }
+    }
     await this.context.operationsRepository.ensureConversationOperations(conversationId, 'email-adapter', now);
     await this.context.operationsRepository.upsertEmailThread({ id: stableId('eth', account.key, mailbox, threadKey), conversationId, accountKey: account.key, mailbox,
        providerThreadKey: threadKey, internetMessageId: parsed.messageId,
@@ -249,6 +264,17 @@ export class CommsHubEmailService {
         outcome = await handleBookFeatureMailboxInbound({ providerMessageId: parsed.inReplyTo, eventId: parsed.messageId,
           sender, text: parsed.text, occurredAt: now, referenceMessageIds: parsed.references, establishedOpportunityId,
           knownOutboundProviderIds }, { repository });
+        const intelligenceDecisionId = establishedConversationMetadata(existingConversation).intelligenceDecisionId;
+        if (outcome?.matched && !outcome.duplicate && intelligenceDecisionId && this.context.intelligenceLedger?.enabled &&
+            !["opt_out", "decline", "bounce"].includes(outcome.category)) {
+          const eventType = outcome.category === "positive" ? "positive_reply" : "reply_received";
+          try {
+            await this.context.intelligenceLedger.recordOutcome({ decisionId: intelligenceDecisionId, eventType,
+              sourceType: "inbound_editor_reply", sourceRef: parsed.messageId, trustClass: "external_unverified", attributionStatus: "direct" });
+          } catch (error) {
+            warn("outreach.intelligenceLedger.outcomeFailed", { code: String(error?.code || error?.name || "ledger_error").slice(0, 80) });
+          }
+        }
         if (outcome?.matched && !outcome.duplicate && !attachmentReviewRequired && !account.manualOnly && evaluateWorkflow) {
           const { processAutomaticBookFeatureTurn } = await import('../outreach/services/operatorReply.js');
           try {
@@ -304,7 +330,8 @@ export class CommsHubEmailService {
   }
 
   async send({ conversationId, bodyText, bodyHtml = null, subject = '', recipients = [], cc = [], attachments = [], attachmentIds = [], idempotencyKey, scheduledDelivery =
-     false, manualReply = false, beforeProviderHandoff = null, outreachOperator = null }) {
+     false, manualReply = false, beforeProviderHandoff = null, outreachOperator = null, operatorAction = false,
+     sourceDraftId = '', reasonCategory = 'unspecified' }) {
     if (!this.context.config.emailEnabled) throw new CommsHubError(409, 'email_channel_disabled', 'Email channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const conversation = await this.context.repository.getConversation(conversationId);
@@ -314,6 +341,8 @@ export class CommsHubEmailService {
         failureClass: 'permanent', publicMessage: 'Confirm the contact before replying to this isolated email thread.',
       });
     }
+    let outreachDecisionId = null;
+    let outreachLinkedDecisionId = establishedConversationMetadata(conversation).intelligenceDecisionId || null;
     if (String(conversation.workflow || '').startsWith('outreach_') && typeof beforeProviderHandoff !== 'function') {
       if (!manualReply || !outreachOperator) {
         throw new CommsHubError(409, 'outreach_handoff_required', 'Outreach delivery requires authorised controlled dispatch.');
@@ -327,7 +356,37 @@ export class CommsHubEmailService {
       }
       recipients = [admission.recipient];
       idempotencyKey = outreachExactTurnKey(conversationId, outreachOperator.messageId);
-      beforeProviderHandoff = admission.beforeProviderHandoff;
+      outreachDecisionId = stableId('outdec', conversationId, idempotencyKey);
+      beforeProviderHandoff = async () => {
+        const allowed = await admission.beforeProviderHandoff();
+        if (!allowed || !this.context.intelligenceLedger?.enabled) return allowed;
+        try {
+          await this.context.intelligenceLedger.recordDecision({
+            decisionKey: outreachDecisionId,
+            service: conversation.workflow === 'outreach_book_feature' ? 'outreach_book_feature' : 'outreach_guest_article',
+            conversationId,
+            contactId: conversation.contact_id || null,
+            channel: 'email',
+            decisionKind: 'operator_reply',
+            decisionVersion: 'outreach-operator-reply-v1',
+            policyVersion: 'outreach-pilot-policy-v1',
+            intent: conversation.workflow === 'outreach_book_feature' ? 'book_feature' : 'editor_reply',
+            proposedAction: 'outreach_reply',
+            eligible: true,
+            featureSnapshot: { recipientEligible: true, lawfulBasisApproved: true, humanReviewRequired: false },
+          });
+          if (conversation.workflow === 'outreach_guest_article') {
+            const target = await this.context.outreachAutomationService?.repository?.getTargetByConversation?.(conversationId);
+            try { outreachLinkedDecisionId = JSON.parse(target?.metadata_json || '{}').intelligenceDecisionId || outreachLinkedDecisionId; } catch {}
+          }
+          if (outreachLinkedDecisionId) await this.context.intelligenceLedger.recordOutcome({ decisionId: outreachLinkedDecisionId,
+            eventType: 'human_override', sourceType: 'verified_operator', sourceRef: outreachOperator.messageId, trustClass: 'operator_verified',
+            metadata: { reasonCategory } });
+        } catch (error) {
+          warn('outreach.intelligenceLedger.captureFailed', { code: String(error?.code || error?.name || 'ledger_error').slice(0, 80) });
+        }
+        return allowed;
+      };
       scheduledDelivery = true; // Never move the explicitly confirmed turn to a generic delayed action.
     }
     validateReplyBody(this.context, bodyText, bodyHtml);
@@ -357,7 +416,8 @@ export class CommsHubEmailService {
         actionType: 'email_reply',
         idempotencyKey,
         seed: `${conversation.id}:initial-email-reply`,
-        payload: { conversationId, bodyText, bodyHtml, subject, recipients: to, cc: safeCc, attachmentIds, idempotencyKey, manualReply },
+        payload: { conversationId, bodyText, bodyHtml, subject, recipients: to, cc: safeCc, attachmentIds, idempotencyKey, manualReply,
+          operatorAction, sourceDraftId, reasonCategory },
       });
     }
     const storedAttachments = [];
@@ -387,12 +447,28 @@ export class CommsHubEmailService {
       providerAccepted = true;
       providerMessageId = sent?.messageId || null;
       const at = new Date().toISOString();
+      if (outreachDecisionId && this.context.intelligenceLedger?.enabled) {
+        try {
+          await this.context.intelligenceLedger.recordOutcome({ decisionId: outreachDecisionId,
+            eventType: providerMessageId ? 'delivery_accepted' : 'delivery_unknown', sourceType: 'provider_handoff',
+            sourceRef: providerMessageId || idempotencyKey, occurredAt: at });
+        } catch (error) {
+          warn('outreach.intelligenceLedger.outcomeFailed', { code: String(error?.code || error?.name || 'ledger_error').slice(0, 80) });
+        }
+      }
       await this.context.operationsRepository.recordOutboundMessage({ id: stableId('msg', 'email-out', sent.messageId), conversationId, sender: account.address, recipients: [
         ...to, ...safeCc], subject: request.subject, bodyText, bodyHtml, providerMessageId: sent.messageId, receivedAt: at, metadata: { inReplyTo: thread?.internet_message_id || null, references } });
       await this.context.operationsRepository.upsertEmailThread({ id: thread?.id || stableId('eth', conversationId), conversationId, accountKey: account.key, mailbox:
          account.mailbox, providerThreadKey: thread?.provider_thread_key || conversationId, internetMessageId: sent.messageId, references: [...references, sent.messageId],
             lastUid: thread?.last_uid || null, createdAt: thread?.created_at || at, metadata: {} });
       await this.context.operationsRepository.completeChannelOutboundAction({ idempotencyKey, providerMessageId: sent.messageId, response: sent, at });
+      if (outreachDecisionId && this.context.intelligenceLedger?.enabled) {
+        try { await this.context.intelligenceLedger.recordOutcome({ decisionId: outreachDecisionId, eventType: 'operator_sent',
+          sourceType: 'verified_operator', sourceRef: sent.messageId || idempotencyKey, trustClass: 'operator_verified', occurredAt: at,
+          metadata: { reasonCategory } }); }
+        catch (error) { warn('outreach.intelligenceLedger.outcomeFailed', { code: String(error?.code || error?.name || 'ledger_error').slice(0, 80) }); }
+      } else if (operatorAction) await captureOperatorUiReply(this.context, { conversationId, channel: 'email', idempotencyKey,
+        sourceDraftId, bodyText, reasonCategory, providerMessageId: sent.messageId || '', occurredAt: at });
       return { duplicate: false, providerMessageId: sent.messageId };
     } catch (error) {
       throw await persistOutboundFailure(this.context.operationsRepository, { error, idempotencyKey, providerAccepted, providerMessageId });
