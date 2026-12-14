@@ -1,4 +1,5 @@
 import { log } from "../../../logger.js";
+import { stableId } from "../../comms-hub/domain/ids.js";
 import { safeErrorLog } from "../../comms-hub/domain/redaction.js";
 import { scheduledLondonOccurrence } from "../bookFeature/core.js";
 import { BookFeatureDispatchWorker } from "../bookFeature/dispatchWorker.js";
@@ -69,6 +70,20 @@ export class ControlledOutreachDispatchWorker {
     const result = await (campaign === "guest_article"
       ? this.guest.runOnce(this.context, { singleInboxVersion: mode.version })
       : this.book.runOnce({ singleInboxVersion: mode.version }));
+    if (result.processed === true && this.context.config?.outreachIntelligenceLedgerEnabled === true) {
+      const outboxId = String(result.outboxId || "");
+      if (outboxId) {
+        try {
+          await this.context.operationsRepository?.recordIntelligenceDecision?.({
+            serviceKey: "outreach", sourceRef: stableId("src", "outreach-dispatch", campaign, outboxId), channel: "email",
+            intentCode: "outreach_pitch", actionClass: "outreach_send", decisionCode: result.status || "unknown",
+            at: this.now().toISOString(),
+          });
+        } catch (error) {
+          log.warn("outreach.intelligence_ledger_capture_failed", { code: String(error?.code || "capture_failed").slice(0,80) });
+        }
+      }
+    }
     return { ...result, campaign };
   }
 }

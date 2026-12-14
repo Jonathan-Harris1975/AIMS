@@ -91,6 +91,15 @@ export class CommsIdentityArchiveRepository {
       { sql: `DELETE FROM comms_hub_contact_aliases WHERE contact_id = ?`, params: [contactId] },
       { sql: `DELETE FROM comms_hub_channel_identities WHERE contact_id = ?`, params: [contactId] },
       { sql: `DELETE FROM comms_hub_identity_links WHERE source_contact_id = ? OR target_contact_id = ?`, params: [contactId, contactId] },
+      { sql: `DELETE FROM comms_hub_decision_subject_links
+        WHERE decision_id IN (
+          SELECT decision_id FROM comms_hub_decision_subject_links
+          WHERE (subject_type = 'comms_contact' AND subject_ref = ?)
+             OR (subject_type = 'comms_conversation' AND subject_ref IN (
+             SELECT id FROM comms_hub_conversations WHERE contact_id = ?
+             UNION SELECT conversation_id FROM comms_hub_conversation_archives WHERE contact_id = ?
+             ))
+        )`, params: [contactId, contactId, contactId] },
       { sql: `UPDATE comms_hub_conversations SET contact_id = ?, updated_at = ? WHERE contact_id = ?`, params: [replacementContactId, at, contactId] },
       { sql: `UPDATE comms_hub_form_requests SET source_contact_id = ? WHERE source_contact_id = ?`, params: [replacementContactId, contactId] },
       { sql: `UPDATE comms_hub_retention_jobs SET contact_id = ? WHERE contact_id = ?`, params: [replacementContactId, contactId] },
@@ -320,6 +329,8 @@ export class CommsIdentityArchiveRepository {
 
   async hardDeleteConversation({ conversationId }) {
     const statements = [
+      { sql: `DELETE FROM comms_hub_decision_subject_links WHERE decision_id IN
+        (SELECT decision_id FROM comms_hub_decision_subject_links WHERE subject_type = 'comms_conversation' AND subject_ref = ?)`, params: [conversationId] },
       { sql: `DELETE FROM comms_hub_attachment_objects WHERE attachment_id IN (SELECT a.id FROM comms_hub_attachments a JOIN comms_hub_messages m ON m.id = a.message_id WHERE \
 m.conversation_id = ?)`, params: [conversationId] },
       { sql: `DELETE FROM comms_hub_social_events WHERE conversation_id = ? OR message_id IN (SELECT id FROM comms_hub_messages WHERE conversation_id = ?)`, params: [conversationId, conversationId] },

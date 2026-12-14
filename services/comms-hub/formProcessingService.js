@@ -2,6 +2,7 @@ import { CommsHubError } from "./errors.js";
 import { sendReplyDraft } from "./replyDraftService.js";
 import { sanitiseUntrustedText } from "./domain/promptSecurity.js";
 import { attachmentReviewState } from "./domain/attachmentReview.js";
+import { stableId } from "./domain/ids.js";
 
 function clean(value, max = 4000) {
   return String(value ?? "").replace(/\u0000/g, "").trim().slice(0, max);
@@ -188,7 +189,9 @@ export class CommsHubFormProcessingService {
       const responseEligible = analysis?.responseIntelligence?.autonomousEligible === true;
       if (!autoSend || !draft.id || draft.requiresApproval || !responseEligible || state?.digest?.attachmentReviewRequired) {
         await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: 'form', outcome: 'held_for_review',
-          reason: !autoSend ? 'automation_disabled' : state?.digest?.attachmentReviewRequired ? 'attachment_review' : draft.requiresApproval ? 'approval_required' : 'low_confidence' });
+          reason: !autoSend ? 'automation_disabled' : state?.digest?.attachmentReviewRequired ? 'attachment_review' : draft.requiresApproval ? 'approval_required' : 'low_confidence',
+          ledgerEnabled: this.context.config.intelligenceLedgerEnabled === true,
+          sourceRef: stableId("src", "comms-form", conversationId, analysis?.runId || draft.id || status, status) });
         return { processed: true, sent: false, status, responseEligible, analysis };
       }
       const sent = await sendReplyDraft({ draftId: draft.id, context: this.context, autonomous: true });

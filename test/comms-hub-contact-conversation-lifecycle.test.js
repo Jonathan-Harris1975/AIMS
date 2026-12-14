@@ -115,6 +115,13 @@ test("deleting a contact preserves linked conversations without broken contact r
   const conversationId = stableId("cnv", "linked-conversation");
   insertContact(d1, { id: contactId });
   insertConversation(d1, { id: conversationId, contactId });
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (decision_id,service_key,channel,intent_code,action_class,decision_code,occurred_at)
+    VALUES ('dec-contact-delete','comms_hub','email','general_enquiry','held','held_for_review','2026-06-15T10:00:00.000Z')`);
+  d1.query(`INSERT INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+    VALUES ('dec-contact-delete','comms_contact',?,'2026-06-15T10:00:00.000Z'),
+           ('dec-contact-delete','comms_conversation',?,'2026-06-15T10:00:00.000Z'),
+           ('dec-contact-delete','source_action','action-1','2026-06-15T10:00:00.000Z')`, [contactId, conversationId]);
   const { context } = makeContext(d1);
 
   const result = await context.operationsService.deleteContact(contactId, adminRequest);
@@ -127,6 +134,8 @@ test("deleting a contact preserves linked conversations without broken contact r
   assert.equal(replacement.display_name, "Deleted contact");
   assert.equal(replacement.primary_email, null);
   assert.equal(replacement.phone, null);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE decision_id='dec-contact-delete'`).results[0].count, 0);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_id='dec-contact-delete'`).results[0].count, 1);
 });
 
 test("conversation deletion removes the conversation and its message history", async () => {
@@ -137,6 +146,11 @@ test("conversation deletion removes the conversation and its message history", a
   insertContact(d1, { id: contactId });
   insertConversation(d1, { id: conversationId, contactId });
   insertMessage(d1, { id: messageId, conversationId });
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (decision_id,service_key,channel,intent_code,action_class,decision_code,occurred_at)
+    VALUES ('dec-conversation-delete','comms_hub','email','general_enquiry','autonomous','auto_sent','2026-06-15T10:00:00.000Z')`);
+  d1.query(`INSERT INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+    VALUES ('dec-conversation-delete','comms_conversation',?,'2026-06-15T10:00:00.000Z')`, [conversationId]);
   const { context } = makeContext(d1);
 
   const result = await context.governanceService.deleteConversation({ conversationId, actor: "Jonathan" });
@@ -145,6 +159,48 @@ test("conversation deletion removes the conversation and its message history", a
   assert.equal(result.deleted, true);
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_conversations WHERE id = ?`, [conversationId]).results[0].count, 0);
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_messages WHERE conversation_id = ?`, [conversationId]).results[0].count, 0);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE decision_id='dec-conversation-delete'`).results[0].count, 0);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_id='dec-conversation-delete'`).results[0].count, 1);
+});
+
+test("outreach suppression irreversibly unlinks Comms Hub decision references", () => {
+  const d1 = new SqliteD1();
+  const contactId = stableId("ctc", "suppressed-contact");
+  const conversationId = stableId("cnv", "suppressed-conversation");
+  insertContact(d1, { id: contactId, email: "person@example.com" });
+  insertConversation(d1, { id: conversationId, contactId });
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (decision_id,service_key,channel,intent_code,action_class,decision_code,occurred_at)
+    VALUES ('dec-suppression','comms_hub','email','general_enquiry','held','held_for_review','2026-06-15T10:00:00.000Z')`);
+  d1.query(`INSERT INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
+    VALUES ('dec-suppression','comms_contact',?,'2026-06-15T10:00:00.000Z'),
+           ('dec-suppression','comms_conversation',?,'2026-06-15T10:00:00.000Z'),
+           ('dec-suppression','source_action','action-2','2026-06-15T10:00:00.000Z')`, [contactId, conversationId]);
+
+  d1.query(`INSERT INTO comms_hub_outreach_suppression(id,email,domain,reason,source,created_at,metadata_json)
+    VALUES ('suppression-1','person@example.com','','opt_out','outreach_reply','2026-06-15T11:00:00.000Z','{}')`);
+
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE decision_id='dec-suppression'`).results[0].count, 0);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_id='dec-suppression'`).results[0].count, 1);
+});
+
+test("intelligence facts are content-free and append-only", () => {
+  const d1 = new SqliteD1();
+  d1.query(`INSERT INTO comms_hub_decision_records
+    (decision_id,service_key,channel,intent_code,action_class,decision_code,occurred_at)
+    VALUES ('dec-immutable','comms_hub','email','general_enquiry','held','held_for_review','2026-06-15T10:00:00.000Z')`);
+  d1.query(`INSERT INTO comms_hub_outcome_events
+    (outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
+    VALUES ('outcome-immutable','dec-immutable','operator_override','operator','trusted','2026-06-15T11:00:00.000Z')`);
+  d1.query(`INSERT INTO comms_hub_operator_corrections
+    (correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at)
+    VALUES ('correction-immutable','dec-immutable','tone','edited','reviewer','2026-06-15T11:00:00.000Z')`);
+
+  assert.throws(() => d1.query(`UPDATE comms_hub_decision_records SET decision_code='changed' WHERE decision_id='dec-immutable'`), /append-only/);
+  assert.throws(() => d1.query(`DELETE FROM comms_hub_outcome_events WHERE outcome_event_id='outcome-immutable'`), /append-only/);
+  assert.throws(() => d1.query(`UPDATE comms_hub_operator_corrections SET correction_category='policy' WHERE correction_id='correction-immutable'`), /append-only/);
+  const columns = d1.db.prepare(`PRAGMA table_info(comms_hub_operator_corrections)`).all().map((column) => column.name);
+  assert.equal(columns.some((name) => /body|email|address|diff|message/i.test(name)), false);
 });
 
 test("monthly archive stores closed conversations and leaves open conversations active", async () => {

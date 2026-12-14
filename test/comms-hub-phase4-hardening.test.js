@@ -16,6 +16,12 @@ const REQUIRED_TABLES = [
   "comms_hub_reply_drafts",
   "comms_hub_approvals",
   "comms_hub_backup_runs",
+  "comms_hub_decision_records",
+  "comms_hub_outcome_events",
+  "comms_hub_attribution_status_events",
+  "comms_hub_attribution_projection",
+  "comms_hub_operator_corrections",
+  "comms_hub_decision_subject_links",
 ];
 
 class SqliteD1 {
@@ -113,7 +119,9 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
         return { result: { num_queries: 42 } };
       },
       async queryDatabase(databaseId, sql) {
-        if (/NOT GLOB/i.test(sql)) return databaseId === restoreDatabaseId ? restoreExistingTables.map((name) => ({ name })) : [];
+        if (/NOT GLOB/i.test(sql) && databaseId === restoreDatabaseId) {
+          return (imported.length ? REQUIRED_TABLES : restoreExistingTables).map((name) => ({ name }));
+        }
         if (/sqlite_schema/i.test(sql)) return REQUIRED_TABLES.map((name) => ({ name }));
         const match = sql.match(/FROM\s+"([^"]+)"/i);
         if (!match) throw new Error(`Unexpected query: ${sql}`);
@@ -281,6 +289,8 @@ test("D1 and private R2 backup archives independent copies with checksums and va
   const manifest = JSON.parse((await backupR2.getBuffer(backup.manifestKey)).toString("utf8"));
   assert.equal(manifest.backupRunId, backup.id);
   assert.equal(manifest.linkedObjects.length, 2);
+  assert.equal(manifest.recordCounts.comms_hub_decision_records, counts.comms_hub_decision_records);
+  assert.equal(manifest.recordCounts.comms_hub_decision_subject_links, counts.comms_hub_decision_subject_links);
   assert.ok(manifest.linkedObjects.every((object) => object.sourceKey && object.archiveKey && object.sha256));
 
   sourceR2.objects.delete("attachments/source.pdf");
