@@ -1869,7 +1869,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const correction = await this.recordOperatorCorrection({
       decisionId: decision.decision_id, correctionId, category, correctionType, actorRole, at,
     });
-    return correction ? { ...correction, decision_id: decision.decision_id } : null;
+    return correction ? { ...correction, decision_id: correction.decision_id || decision.decision_id } : null;
   }
 
   async recordOperatorCorrection({ decisionId, correctionId, category, correctionType, actorRole, at = nowIso() }) {
@@ -1884,7 +1884,11 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const result = await this.d1.query(`INSERT OR IGNORE INTO comms_hub_operator_corrections
       (correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at)
       VALUES (?,?,?,?,?,?) RETURNING correction_id`, [correctionId,decisionId,category,correctionType,actorRole,at]);
-    return rows(result)[0] || { correction_id: correctionId, duplicate: true };
+    const inserted = rows(result)[0];
+    if (inserted) return inserted;
+    const existing = rows(await this.d1.query(`SELECT correction_id,decision_id,correction_category,correction_type,actor_role,occurred_at
+      FROM comms_hub_operator_corrections WHERE correction_id=?`, [correctionId]))[0];
+    return existing ? { ...existing, duplicate: true } : null;
   }
 
   async recordIntelligenceDecision({ serviceKey, sourceRef, channel = "other", intentCode = "unknown", actionClass, decisionCode,

@@ -1423,21 +1423,26 @@ export function createCommsHubRouter({
       const conversationId = validConversationId(req.params?.conversationId);
       const category = String(req.body?.category || "");
       const correctionType = String(req.body?.correctionType || "");
+      const idempotencyKey = String(req.get("idempotency-key") || "").trim().slice(0, 200);
       const categories = new Set(["factual", "tone", "policy", "timing", "overreach", "underreach"]);
       const correctionTypes = new Set(["edited", "retracted", "overridden"]);
-      if (!conversationId || !categories.has(category) || !correctionTypes.has(correctionType)) {
+      if (!conversationId || !categories.has(category) || !correctionTypes.has(correctionType) || !idempotencyKey) {
         throw new CommsHubError(400, "intelligence_correction_invalid", "Conversation correction fields are invalid.");
       }
       const actorRole = String(req.commsIdentity?.role || "");
       if (!["admin", "reviewer", "operator"].includes(actorRole)) {
         throw new CommsHubError(403, "comms_hub_forbidden", "The current role cannot record an operator correction.");
       }
-      const correctionId = stableId("cor", newCorrelationId());
+      const correctionId = stableId("cor", conversationId, idempotencyKey);
       const correction = await context.operationsRepository.recordLatestIntelligenceCorrectionForConversation({
         conversationId, correctionId, category, correctionType, actorRole,
       });
       if (!correction) return res.status(404).json({ ok: false, error: "intelligence_decision_not_found", message: "Decision is unavailable for correction." });
-      return res.status(201).json({ ok: true, correction: { id: correction.correction_id, decisionId: correction.decision_id, category, correctionType } });
+      if (correction.duplicate && (correction.correction_category !== category || correction.correction_type !== correctionType)) {
+        return res.status(409).json({ ok: false, error: "idempotency_key_reused", message: "The idempotency key was already used for a different correction." });
+      }
+      return res.status(correction.duplicate ? 200 : 201).json({ ok: true, duplicate: Boolean(correction.duplicate),
+        correction: { id: correction.correction_id, decisionId: correction.decision_id, category, correctionType } });
     } catch (error) { next(error); }
   });
 
