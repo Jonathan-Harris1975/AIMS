@@ -8,6 +8,10 @@ const SPECIAL_USE_FLAGS = Object.freeze({
   spam: Object.freeze(["\\junk", "\\spam"]),
 });
 const PROTECTED_SPECIAL_USE_FLAGS = Object.freeze(["\\sent", "\\drafts", "\\archive", "\\all", "\\flagged"]);
+const ONECOM_CANONICAL_MAILBOXES = Object.freeze({
+  trash: Object.freeze(["trash", "inbox/trash"]),
+  spam: Object.freeze(["spam", "inbox/spam"]),
+});
 
 function folderFlags(folder) {
   return new Set((Array.isArray(folder?.flags) ? folder.flags : [])
@@ -26,10 +30,29 @@ function foldersForRole(folders, role) {
   });
 }
 
+function canonicalOneComFolders(folders, role) {
+  const expected = ONECOM_CANONICAL_MAILBOXES[role] || [];
+  return folders.filter((folder) => {
+    const name = String(folder?.name || "").trim().replace(/\\\\/g, "/").toLowerCase();
+    if (!folder?.selectable || !expected.includes(name)) return false;
+    const flags = folderFlags(folder);
+    return !PROTECTED_SPECIAL_USE_FLAGS.some((flag) => flags.has(flag));
+  });
+}
+
+function foldersForCleanupRole(folders, role) {
+  const specialUse = foldersForRole(folders, role);
+  // Multiple SPECIAL-USE candidates are ambiguous and must remain a hard
+  // failure. When the server advertises none, one.com's documented canonical
+  // names are a safe, provider-specific fallback. Arbitrary leaf matches are
+  // deliberately excluded.
+  return specialUse.length ? specialUse : canonicalOneComFolders(folders, role);
+}
+
 export function resolveCleanupMailboxes(folders) {
   const available = Array.isArray(folders) ? folders : [];
-  const trash = foldersForRole(available, "trash");
-  const spam = foldersForRole(available, "spam");
+  const trash = foldersForCleanupRole(available, "trash");
+  const spam = foldersForCleanupRole(available, "spam");
   if (trash.length !== 1 || spam.length !== 1) {
     throw new CommsHubError(
       503,
