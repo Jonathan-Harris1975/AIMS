@@ -123,6 +123,10 @@ test("conversation decision lookup exposes only redacted correction references a
     .set("idempotency-key", "operator-correction-001").send({ category: "policy", correctionType: "edited" })).status, 409);
   assert.equal((await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
     .set("idempotency-key", "operator-correction-002").send({ category: "free_text", correctionType: "edited" })).status, 400);
+  const oversizedKey = await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
+    .set("idempotency-key", "x".repeat(201)).send({ category: "tone", correctionType: "edited" });
+  assert.equal(oversizedKey.status, 400);
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_operator_corrections").results[0].count, 1);
   context.config.suiteRole = "read_only";
   assert.equal((await request(app).post(`/comms-hub/intelligence/conversations/${conversationId}/corrections`)
     .set("idempotency-key", "operator-correction-003").send({ category: "tone", correctionType: "edited" })).status, 403);
