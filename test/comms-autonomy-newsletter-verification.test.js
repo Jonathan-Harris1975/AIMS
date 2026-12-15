@@ -92,15 +92,17 @@ test('attachment status-read errors fail closed', async () => {
 
 function formContext() {
   let sends = 0;
+  const ledgerEvents = [];
   let row = safeAttachment;
   const state = { status: 'digest_ready', digest: { attachmentCount: 1, attachmentReviewRequired: true } };
   const draft = { id: 'draft', conversation_id: 'form', status: 'draft', requires_approval: 0, body_text: 'Response', evidence_ids_json: '[]' };
   const context = {
-    config: { aiEnabled: true, formSmartProcessingEnabled: true, formAutoSendEnabled: true },
+    config: { aiEnabled: true, formSmartProcessingEnabled: true, formAutoSendEnabled: true, intelligenceLedgerEnabled: true },
     operationsRepository: {
       async getFormProcessing() { return state; },
       async listAttachmentReviewStates() { return [row]; },
       async getConversationOperations() { return { operational_status: 'open' }; },
+      async recordAutonomyOutcome(event) { ledgerEvents.push(event); },
       async updateFormProcessing(input) { state.status = input.status; state.reply_draft_id = input.replyDraftId || state.reply_draft_id; },
       async updateFormAttachmentReview({ required }) { state.digest.attachmentReviewRequired = required; },
     },
@@ -109,7 +111,7 @@ function formContext() {
     aiWorkflowService: { async analyseConversation() { return { draft: { id: 'draft', requiresApproval: false }, responseIntelligence: { autonomousEligible: true } }; } },
     replyDelivery: { async send() { sends += 1; return { providerMessageId: 'test-receipt' }; } },
   };
-  return { context, state, draft, get sends() { return sends; }, set row(value) { row = value; } };
+  return { context, state, draft, ledgerEvents, get sends() { return sends; }, set row(value) { row = value; } };
 }
 
 test('clean Jotform attachment clears intake review and retry cannot send twice', async () => {
@@ -119,6 +121,9 @@ test('clean Jotform attachment clears intake review and retry cannot send twice'
   assert.equal(fixture.state.digest.attachmentReviewRequired, false);
   assert.equal((await service.processConversation('form')).duplicate, true);
   assert.equal(fixture.sends, 1);
+  assert.equal(fixture.ledgerEvents.length, 1);
+  assert.equal(fixture.ledgerEvents[0].outcome, 'auto_sent');
+  assert.match(fixture.ledgerEvents[0].sourceRef, /^src_[0-9a-hjkmnp-tv-z]{26}$/);
 });
 
 test('quarantine change during analysis blocks the final dispatch', async () => {
@@ -188,7 +193,8 @@ test('real durable scheduler waits until the retained due time and dispatches on
   const draft = { id: 'draft', conversation_id: 'c', status: 'draft', requires_approval: 0, body_text: 'Reply', evidence_ids_json: '[]' };
   const context = {
     config: { emailInitialReplyDelayEnabled: true, replyDelayMinDays: 2, replyDelayMaxDays: 3, businessTimeZone: 'Europe/London',
-      businessStartHour: 9, businessEndHour: 17, delayedActionBatchSize: 5, delayedActionLeaseMs: 60000 },
+      businessStartHour: 9, businessEndHour: 17, delayedActionBatchSize: 5, delayedActionLeaseMs: 60000,
+      intelligenceLedgerEnabled: true },
     repository: { async getConversation() { return conversation; } },
     operationsRepository: new CommsOperationsRepository(d1), auditService: { async record() {} },
     aiRepository: { async getDraft() { return draft; }, async markDraftSent({ metadata }) { draft.status = 'sent'; draft.metadata = metadata; return draft; } },
@@ -209,6 +215,10 @@ test('real durable scheduler waits until the retained due time and dispatches on
   const metrics = await context.operationsRepository.metrics({ from: at, to: '2026-11-01T00:00:00Z' });
   assert.equal(metrics.autonomyOutcomes[0].outcome, 'auto_sent');
   assert.equal(metrics.autonomyOutcomes[0].count, 1);
+  assert.equal(d1.db.prepare("SELECT COUNT(*) AS n FROM comms_hub_decision_records").get().n, 1);
+  assert.equal(d1.db.prepare("SELECT decision_code FROM comms_hub_decision_records").get().decision_code, 'auto_sent');
+  assert.equal(d1.db.prepare("SELECT COUNT(*) AS n FROM comms_hub_outcome_events").get().n, 1);
+  assert.equal(d1.db.prepare("SELECT COUNT(*) AS n FROM comms_hub_attribution_status_events WHERE status='pending'").get().n, 1);
   assert.equal(JSON.stringify(metrics).includes('contact'), false);
 });
 
