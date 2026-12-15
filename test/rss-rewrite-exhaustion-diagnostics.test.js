@@ -26,7 +26,7 @@ test("RSS rewrite exhaustion preserves bounded batch evidence without candidate 
 
 test("RSS rewrite exhaustion handles absent attempt evidence explicitly", () => {
   const failure = buildRssRewriteExhaustionError({ attemptSummaries: [] });
-  assert.match(failure.message, /Required 1 safe item\(s\); observed 0 batch\(es\): no batch results/);
+  assert.match(failure.message, /Required 1 safe item\(s\); observed 0 batch\(es\):\s+no batch results/);
 });
 
 test("RSS fallback selects a different article and skips a tracked duplicate", () => {
@@ -64,4 +64,24 @@ test("RSS article identity falls back to title and publication time", () => {
   assert.equal(second.repeated, 1);
   assert.equal(second.items.length, 1);
   assert.ok(rssArticleFingerprint(second.items[0]));
+});
+
+test("RSS fallback dedupes anonymous rows and malformed links without exposing their content", () => {
+  const attempted = new Set();
+  const anonymous = { summary: "Private source passage" };
+  const first = selectUnattemptedRssArticles([anonymous, {}], attempted);
+  const second = selectUnattemptedRssArticles([
+    { summary: "Private source passage" },
+    { title: "A named story", link: "https://[malformed", pubDate: "2026-12-14" },
+  ], attempted);
+
+  assert.equal(first.items.length, 1);
+  assert.equal(first.unidentified, 1);
+  assert.equal(second.repeated, 1);
+  assert.equal(second.items.length, 1);
+  const failure = buildRssRewriteExhaustionError({ attemptSummaries: [
+    { attempt: 1, sourceFingerprints: first.fingerprints, unidentifiedSourcesSkipped: first.unidentified },
+  ] });
+  assert.doesNotMatch(failure.message, /Private source passage/);
+  assert.match(failure.message, /unidentifiedSkipped=1/);
 });
