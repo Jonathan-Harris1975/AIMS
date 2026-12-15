@@ -129,6 +129,7 @@ export async function endToEndRewrite() {
           phase3Status: "REWRITE_BATCH_ERROR",
           sourceFingerprints: selected.fingerprints,
           repeatSourcesSkipped: selected.repeated,
+          unidentifiedSourcesSkipped: selected.unidentified,
           failureClass,
         });
         continue;
@@ -152,7 +153,7 @@ export async function endToEndRewrite() {
           attemptSummaries.push({
             attempt,
             totalItems: newFeedItems.length,
-            rewrittenItems: 0,
+            rewrittenItems: Array.isArray(rewrittenItems) ? rewrittenItems.length : 0,
             droppedItems: droppedItems.length,
             phase3Status: "QUARANTINE_BATCH_ERROR",
             sourceFingerprints: selected.fingerprints,

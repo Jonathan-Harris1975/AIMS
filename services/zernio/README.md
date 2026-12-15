@@ -40,7 +40,7 @@ Zernio owns AIMS static/social scheduling: seven daily editorial lanes, blog-RSS
 
 ## Special lanes
 
-- **Mini-series:** MAST invokes /zernio/mini-series/weekly independently each Monday at 14:30 Europe/London; planned weekly research can skip a weak week and every published part must remain evidence-backed and distinct. A failed series must never change the outcome of an otherwise successful Monday daily post.
+- **Mini-series:** MAST invokes /zernio/mini-series/weekly independently each Monday at 14:30 Europe/London; planned weekly research can skip a weak week and every published part must remain evidence-backed and distinct. A failed series must never change the outcome of an otherwise successful Monday daily post. Private editorial-brief content is not sent to web search; a separately labelled `Public search query` or `Public web search query` signal may be sent as the sole brief-derived query (maximum 240 characters) and uses the existing one-query research path. The required brief topic remains the research-panel constraint, so weak or unrelated evidence still produces a no-work result.
 - **Thursday podcast promotion:** MAST invokes /zernio/podcast/thursday-promo independently at 14:30 Europe/London. This is an image/static social promotion for Turing's Torch; audio remains owned by the podcast lane. A failed promotion must never change Thursday's daily-post result.
 - **eBooks:** scheduled Tuesday, Thursday and Saturday; the main post requires a valid HTTPS book URL and passes eBook conversion/content gates.
 - **Quiz:** schedules separate question and answer posts with distinct artwork.

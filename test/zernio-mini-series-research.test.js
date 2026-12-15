@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import express from "express";
 import request from "supertest";
 import { testCredential } from "./helpers/testCredentials.js";
-import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesPublicBriefCandidate, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from
   "../services/zernio/utils/miniSeriesResearch.js";
+import { editorialBriefPublicSearchQuery } from "../services/comms-hub/contentAutomationQueueCore.js";
 
 const week = "2026-12-07";
 const topic = "Workplace AI output evaluation";
@@ -181,7 +182,48 @@ test("private editorial brief and manual topic policy cannot leak into public re
   assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ effectiveTopicSeed: "private editorial brief" }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ suppliedSources: true }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, publicSearchQuery: "" }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, effectiveTopicSeed: "required brief topic", publicSearchQuery: "publicly approved query" }), true);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, effectiveTopicSeed: "", publicSearchQuery: "publicly approved query" }), false);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ suppliedSources: true, publicSearchQuery: "publicly approved query" }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({}), true);
+});
+
+test("only a separately labelled, bounded public query can search for a private required topic", async () => {
+  const entries = [{ brief: { editorialSignals: [
+    { label: "Topic", value: "Private audience direction" },
+    { label: "Public web search query", value: "NBER generative AI customer support productivity evidence" },
+  ] } }];
+  const publicQuery = editorialBriefPublicSearchQuery(entries);
+  const candidate = miniSeriesPublicBriefCandidate("Private audience direction", publicQuery);
+  assert.equal(candidate.topic, "Private audience direction");
+  assert.equal(candidate.query, "NBER generative AI customer support productivity evidence");
+  assert.equal(editorialBriefPublicSearchQuery([{ brief: { editorialSignals: [
+    { label: "Topic", value: "Private audience direction" },
+  ] } }]), "");
+  assert.equal(editorialBriefPublicSearchQuery([{ brief: { editorialSignals: [
+    { label: "Public search query", value: " Q ".repeat(200) },
+  ] } }]).length, 240);
+
+  const calls = [];
+  const evidenceForPublicQuery = await loadMiniSeriesWebEvidence(candidate, {
+    apiKey: "fixture",
+    rssItems: [{ title: "Cached evidence", summary: "A prior article may corroborate the required topic.", link: "https://oecd.org/customer-support-evaluation" }],
+    search: async (input) => {
+      calls.push(input);
+      return [
+        { title: "Study", snippet: "Evidence on the public question", url: "https://nber.org/paper" },
+        { title: "Official summary", snippet: "Independent evidence on the public question", url: "https://gov.uk/report" },
+      ];
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].query, "NBER generative AI customer support productivity evidence");
+  assert.equal(calls[0].freshness, true);
+  assert.equal(calls[0].includeDomains, undefined);
+  assert.equal(evidenceForPublicQuery.sourceItems.length, 3);
+  assert.ok(evidenceForPublicQuery.sourceItems.some(({ provenance }) => provenance === "rss"));
+  assert.equal(independentMiniSeriesPublishers(evidenceForPublicQuery.sourceItems), 3);
 });
 
 test("additional country-code registry categories do not confuse sibling subdomains", () => {

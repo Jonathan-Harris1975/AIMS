@@ -108,6 +108,22 @@ export function editorialBriefTopicSeed(entries = [], { maxChars = 2400 } = {}) 
   return parts.join("\n").slice(0, Math.max(200, Number(maxChars) || 2400)).trim();
 }
 
+// Only a separately labelled query is eligible for public web search. The
+// brief topic and other editorial signals remain private to AIMS by default.
+export function editorialBriefPublicSearchQuery(entries = [], { maxChars = 240 } = {}) {
+  const maximum = Math.max(1, Math.min(240, Number(maxChars) || 240));
+  for (const entry of entries || []) {
+    const signals = Array.isArray(entry?.brief?.editorialSignals) ? entry.brief.editorialSignals : [];
+    for (const signal of signals) {
+      const label = String(signal?.label || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (label !== "public search query" && label !== "public web search query") continue;
+      const value = String(signal?.value || "").replace(/[\u0000-\u001f\u007f]/gu, " ").replace(/\s+/g, " ").trim();
+      if (value) return value.slice(0, maximum);
+    }
+  }
+  return "";
+}
+
 export function editorialBriefPromptContext(entries = [], { maxChars } = {}) {
   const briefs = (entries || []).map((entry) => entry?.brief).filter(Boolean);
   if (!briefs.length) return "";

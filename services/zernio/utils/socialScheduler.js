@@ -9,7 +9,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
    buildAccountVariant } from "./prompts.js";
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
-import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesPublicBriefCandidate, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -33,6 +33,7 @@ import {
   editorialBriefFingerprint,
   editorialBriefIds,
   editorialBriefPromptContext,
+  editorialBriefPublicSearchQuery,
   editorialBriefTopicSeed,
   finaliseEditorialBriefsAfterPublication,
   markEditorialBriefsReconciliationRequired,
@@ -497,8 +498,7 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
       }),
       `Keep content below ${ZERNIO_POST_MAX_CHARACTERS} characters.`,
       "Return the complete repaired object now.",
-    ].filter(Boolean).join("\n"),
-  };
+    ].filter(Boolean).join("\n"),  };
 }
 
 function gateNeedsSemanticRepair(gate = {}) {
@@ -997,8 +997,7 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
     5 * 60_000,
     Number(process.env.ZERNIO_DUPLICATE_RECONCILIATION_TOLERANCE_MS || 60 * 60_000)
   );
-  const scheduleClose = expectedMs !== null
-    && remoteMs !== null
+  const scheduleClose = expectedMs !== null    && remoteMs !== null
     && Math.abs(remoteMs - expectedMs) <= toleranceMs;
 
   if (!lifecycleAccepted || !accountCoverage || !contentMatches || !mediaMatches || !scheduleClose) {
@@ -1497,8 +1496,7 @@ export function buildBoundedPodcastPromoCaption(episode, promotionLink, hashtags
   const boundaries = [...prefix.matchAll(/[.!?](?=\s|$)/g)];
   for (const boundary of boundaries.reverse()) {
     const candidate = render(prefix.slice(0, boundary.index + 1));
-    if (candidate.length <= maxCharacters) return candidate;
-  }
+    if (candidate.length <= maxCharacters) return candidate;  }
   return required;
 }
 
@@ -1997,8 +1995,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       ...(rssContext.warning ? [rssContext.warning] : []),
       ...(buildContextResolved.warnings || []),
       ...(audienceIntentWarning ? [audienceIntentWarning] : []),
-      ...(artworkWarning ? [artworkWarning] : []),
-      ...(scheduling.warnings || []),
+      ...(artworkWarning ? [artworkWarning] : []),      ...(scheduling.warnings || []),
     ];
 
     if (scheduling.scheduled) {
@@ -2379,6 +2376,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   let editorialContext = "";
   let effectiveTopicSeed = String(options.topicSeed || "").trim();
   let topicRequired = false;
+  let publicSearchQuery = "";
   let briefDispositionAttempted = false;
   let externalMiniSeriesPublications = [];
   const researchAttempts = [];
@@ -2500,6 +2498,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   effectiveTopicSeed = topicRequired
     ? editorialBriefTopicSeed(editorialBriefEntries)
     : effectiveTopicSeed;
+  publicSearchQuery = editorialBriefPublicSearchQuery(editorialBriefEntries);
   const suppliedSources = Array.isArray(options.sourceItems) && options.sourceItems.length > 0;
   const loaded = suppliedSources ? { items: options.sourceItems, warning: null }
     : await loadRecentRssContext({
@@ -2513,10 +2512,15 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
     pubDate: typeof item.pubDate === "number" ? item.pubDate : (Date.parse(item.pubDate || "") || null),
   })).filter((item) => item.title && item.summary && item.link);
 
-  // Explicit input and private briefs keep their existing evidence path. Only
-  // a title from the built-in RSS feed or a curated public topic may go to search.
-  const useWebSearch = shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired });
-  const candidates = useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
+  // Private brief content stays out of web search. A separately labelled public
+  // query is the only brief-derived value permitted to reach the provider.
+  const useWebSearch = shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired, publicSearchQuery });
+  const publicBriefCandidate = topicRequired && publicSearchQuery
+    ? miniSeriesPublicBriefCandidate(effectiveTopicSeed, publicSearchQuery)
+    : null;
+  const candidates = publicBriefCandidate
+    ? [publicBriefCandidate]
+    : useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
   let research = null;
   let researchSources = [];
   let researchApproved = false;
@@ -2531,7 +2535,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
 
   for (const candidate of candidates) {
     const evidence = useWebSearch ? await loadMiniSeriesWebEvidence(candidate, {
-      rssItems: candidate.kind === "topical" ? rssItems : [],
+      rssItems: candidate.kind === "topical" || candidate.kind === "public-brief" ? rssItems : [],
     }) : { status: "not-requested", sourceItems: rssItems };
     const { sourceItems } = evidence;
     const attempt = { kind: candidate.kind, searchStatus: evidence.status, sourceCount: sourceItems.length };
@@ -2997,8 +3001,7 @@ infrastructure grounded in this part's evidence.",
         const confirmedExisting = scheduling.providerAcceptedExisting === true && scheduling.scheduleVerification?.accepted === true;
         const complete = Boolean(scheduling.scheduled || confirmedExisting || scheduling.dryRun);
         if (!complete) {
-          await releaseScheduleSlot(slotClaim);
-          const failure = {
+          await releaseScheduleSlot(slotClaim);          const failure = {
             ...item.slot,
             index: item.index + 1,
             scheduledDateTime: effectiveScheduledDateTime,
@@ -3497,8 +3500,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         day: dayKey,
         scheduledDateTime,
         slotKey: slotClaim.key,
-        reason: slotClaim.reason,
-      });
+        reason: slotClaim.reason,      });
       continue;
     }
 
@@ -3997,8 +3999,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
               footer: "Did you get it right?",
             },
             fallbackUrl: QUIZ_CONFIG.answerImageUrl,
-            allowFallback: false,
-          });
+            allowFallback: false,          });
 
           if (!answerArtwork?.ok || !answerArtwork.publicUrl || answerArtwork.fallback) {
             const err = new Error(answerArtwork?.error || "Quiz answer themed artwork generation failed and no stored fallback image was available.");

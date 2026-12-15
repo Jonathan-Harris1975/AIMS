@@ -5,6 +5,7 @@ import {
   editorialBriefFingerprint,
   editorialBriefIds,
   editorialBriefPromptContext,
+  editorialBriefPublicSearchQuery,
   editorialBriefTopicSeed,
 } from "./contentAutomationQueueCore.js";
 
@@ -42,6 +43,7 @@ export {
   editorialBriefFingerprint,
   editorialBriefIds,
   editorialBriefPromptContext,
+  editorialBriefPublicSearchQuery,
   editorialBriefTopicSeed,
 };
 
@@ -56,5 +58,6 @@ export default {
   editorialBriefFingerprint,
   editorialBriefIds,
   editorialBriefPromptContext,
+  editorialBriefPublicSearchQuery,
   editorialBriefTopicSeed,
 };
