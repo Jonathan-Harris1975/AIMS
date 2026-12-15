@@ -17,7 +17,7 @@ import { rewriteRssFeedItemsWithQuality } from "./utils/models.js";
 import { generateFeed } from "./utils/feedGenerator.js";
 import { putJson } from "../shared/utils/r2-client.js";
 import { buildPhase3QuarantinePayload, phase3QuarantineKey } from "../content-quality/phase3Gates.js";
-import { buildRssRewriteExhaustionError } from "./utils/exhaustion-diagnostics.js";
+import { buildRssRewriteExhaustionError, selectUnattemptedRssArticles } from "./utils/exhaustion-diagnostics.js";
 
 function positiveIntEnv(name, fallback, max = Number.POSITIVE_INFINITY) {
   const parsed = Number(process.env[name]);
@@ -50,6 +50,7 @@ export async function endToEndRewrite() {
     );
     const minPublishableItems = positiveIntEnv("RSS_REWRITE_MIN_PUBLISHABLE_ITEMS", 1, 25);
     const accumulatedSafeItems = [];
+    const attemptedSourceArticles = new Set();
     const attemptSummaries = [];
     let lastQualitySummary = null;
     let lastQuarantineKey = null;
@@ -60,33 +61,104 @@ export async function endToEndRewrite() {
       // 1) Fetch source items. fetchAndParseFeeds already advances internally when
       // a selected feed rotation batch has no fresh items, so each outer attempt
       // naturally moves to the next available rotation state.
-      const feedItems = await fetchAndParseFeeds();
+      let feedItems;
+      try {
+        feedItems = await fetchAndParseFeeds();
+      } catch (err) {
+        const failureClass = String(err?.code || err?.name || "fetch-error").slice(0, 60);
+        warn("rss-feed-creator.pipeline.batch_attempt.fetch_failed", { attempt, failureClass });
+        attemptSummaries.push({
+          attempt,
+          totalItems: 0,
+          rewrittenItems: 0,
+          droppedItems: 0,
+          phase3Status: "FETCH_BATCH_ERROR",
+          failureClass,
+        });
+        continue;
+      }
       if (!Array.isArray(feedItems) || feedItems.length === 0) {
         debug("rss-feed-creator.pipeline.noItems", { attempt, reason: "no valid items" });
         attemptSummaries.push({ attempt, totalItems: 0, rewrittenItems: 0, droppedItems: 0, status: "NO_VALID_ITEMS" });
         continue;
       }
 
+      // A feed rotation can still return a syndicated/cached article already
+      // rejected in this run. Spend the bounded recovery budget on unseen
+      // source articles instead of paying to rewrite the same candidate again.
+      const selected = selectUnattemptedRssArticles(feedItems, attemptedSourceArticles);
+      const newFeedItems = selected.items;
+      if (!newFeedItems.length) {
+        attemptSummaries.push({
+          attempt,
+          totalItems: feedItems.length,
+          rewrittenItems: 0,
+          droppedItems: 0,
+          phase3Status: "NO_NEW_SOURCE_ARTICLES",
+          sourceFingerprints: [],
+          repeatSourcesSkipped: selected.repeated,
+        });
+        continue;
+      }
+
       debug("rss-feed-creator.pipeline.fetch.complete", {
         attempt,
-        items: feedItems.length,
-        sampleTitle: feedItems[0]?.title,
+        items: newFeedItems.length,
+        repeatedSourcesSkipped: selected.repeated,
+        sampleTitle: newFeedItems[0]?.title,
       });
 
       // 2) Rewrite + enrich. Phase 3 remains fail-closed for individual items:
       // dropped items are quarantined and never reach RSS. If a batch is too
       // noisy, move to the next batch automatically rather than failing the run.
-      const { rewrittenItems, droppedItems, qualitySummary } = await rewriteRssFeedItemsWithQuality(feedItems);
+      let rewriteResult;
+      try {
+        rewriteResult = await rewriteRssFeedItemsWithQuality(newFeedItems);
+      } catch (err) {
+        // A batch-level provider or parser failure advances to a different
+        // source batch. The selected articles stay marked as attempted, so a
+        // retry cannot spend the recovery budget on the same failing source.
+        const failureClass = String(err?.code || err?.name || "rewrite-error").slice(0, 60);
+        warn("rss-feed-creator.pipeline.batch_attempt.rewrite_failed", { attempt, sourceCount: newFeedItems.length, failureClass });
+        attemptSummaries.push({
+          attempt,
+          totalItems: newFeedItems.length,
+          rewrittenItems: 0,
+          droppedItems: 0,
+          phase3Status: "REWRITE_BATCH_ERROR",
+          sourceFingerprints: selected.fingerprints,
+          repeatSourcesSkipped: selected.repeated,
+          failureClass,
+        });
+        continue;
+      }
+      const { rewrittenItems, droppedItems, qualitySummary } = rewriteResult;
       lastQualitySummary = qualitySummary;
       let phase3QuarantineKey = null;
 
       if (droppedItems.length) {
-        phase3QuarantineKey = await safeQuarantinePhase3Drops({
-          droppedItems,
-          qualitySummary,
-          sourceCount: feedItems.length,
-          attempt,
-        });
+        try {
+          phase3QuarantineKey = await safeQuarantinePhase3Drops({
+            droppedItems,
+            qualitySummary,
+            sourceCount: newFeedItems.length,
+            attempt,
+          });
+        } catch (err) {
+          const failureClass = String(err?.code || err?.name || "quarantine-error").slice(0, 60);
+          warn("rss-feed-creator.pipeline.batch_attempt.quarantine_failed", { attempt, sourceCount: newFeedItems.length, failureClass });
+          attemptSummaries.push({
+            attempt,
+            totalItems: newFeedItems.length,
+            rewrittenItems: 0,
+            droppedItems: droppedItems.length,
+            phase3Status: "QUARANTINE_BATCH_ERROR",
+            sourceFingerprints: selected.fingerprints,
+            repeatSourcesSkipped: selected.repeated,
+            failureClass,
+          });
+          continue;
+        }
         lastQuarantineKey = phase3QuarantineKey;
       }
 
@@ -97,11 +169,13 @@ export async function endToEndRewrite() {
 
       attemptSummaries.push({
         attempt,
-        totalItems: feedItems.length,
+        totalItems: newFeedItems.length,
         rewrittenItems: rewrittenItems.length,
         droppedItems: droppedItems.length,
         phase3Status: qualitySummary.status,
         phase3QuarantineKey,
+        sourceFingerprints: selected.fingerprints,
+        repeatSourcesSkipped: selected.repeated,
         dropReasons: droppedItems.reduce((counts, item) => {
           const reason = String(item?.reason || "unknown").slice(0, 60);
           counts[reason] = (counts[reason] || 0) + 1;
@@ -112,7 +186,7 @@ export async function endToEndRewrite() {
 
       if (!tooManyQuarantined && enoughSafeItems) {
         const result = await publishRewrittenItems({
-          feedItemsCount: feedItems.length,
+          feedItemsCount: newFeedItems.length,
           rewrittenItems: safeItems,
           droppedItems,
           qualitySummary,
