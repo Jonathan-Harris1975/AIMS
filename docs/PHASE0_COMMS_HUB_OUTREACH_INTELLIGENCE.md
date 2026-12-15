@@ -67,7 +67,7 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 ### AIMS and AIMS-UI contract
 
 - AIMS is authoritative for RBAC and routes. Current backend has the authenticated decision lookup and correction endpoints, plus `GET /comms-hub/intelligence/digest` with `read_metrics` authorisation.
-- Correction request is fixed category/type plus idempotency key; response links `correction.decisionId`. UI sends no message text, raw before/after text, diff, policy, capability or authorization fields.
+- Correction request is fixed category/type plus idempotency key; response links `correction.decisionId`. UI sends no message text, raw before/after text, diff, policy, capability or authorisation fields.
 - Digest is a seven-day, read-only aggregate. It distinguishes capture disabled/unavailable from measured zero and exposes handled/outcome/correction totals and each attribution state; learning and cost remain explicit inactive/not-recorded states.
 - `COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED` and `OUTREACH_INTELLIGENCE_LEDGER_ENABLED` default to false in AIMS config. Effective Koyeb environment values were not available; do not claim the production flags are off until checked. All behaviour-change/learning/campaign flags remain off.
 
@@ -97,3 +97,24 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 - PR #293 must remain unmerged until its current exact-head `npm run validate`, exact-SHA artifact job, and Trusted Autonomy admission all pass. The observed Trusted gate failure says the required `Validate AIMS UI` workflow has no successful `pull_request` event for the exact head; its `pull_request_target` attempt ended in `startup_failure` without jobs. This is a merge blocker and is not to be bypassed.
 - The live primary/restore schema discrepancy and missing historical deletion overlay block a “Phase 1 complete” claim.
 - No 90-day operational result is claimed. The 90-day acceptance remains pending by definition.
+
+## Evidence references (AIMS `main` at `a197399cb874082683be5badf57c48d25c84ce3e`)
+
+- [Default-off intelligence flags](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/config.js#L684)
+- [Held/send ledger capture, append-only events, deadlines, and confounding](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/repositories/commsOperationsRepository.js#L1717)
+- [General decision capture and metrics aggregation](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/repositories/commsOperationsRepository.js#L1923)
+- [Authenticated decisions/correction/digest routes](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/routes/index.js#L1391)
+- [MAST-owned attribution expiry dispatch](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/housekeepingService.js#L278)
+- [D1 ledger schema, suppression unlink trigger and correction schema](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/migrations/0032_intelligence_decision_ledger.sql#L5)
+- [Attribution deadline migration](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/migrations/0033_intelligence_attribution_deadlines.sql)
+- [Live contact deletion and conversation hard-deletion paths](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/repositories/commsIdentityArchiveRepository.js#L55)
+- [Backup restore checksums, schema and record-count validation](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/services/comms-hub/backupService.js#L174)
+- [Ledger, attribution, correction, suppression and failure-path tests](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/test/comms-hub-intelligence-ledger.test.js#L71)
+- [Live deletion and suppression tests](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/test/comms-hub-contact-conversation-lifecycle.test.js#L112)
+- [Backup and restore validation tests](https://github.com/Jonathan-Harris1975/AIMS/blob/a197399cb874082683be5badf57c48d25c84ce3e/test/comms-hub-phase4-hardening.test.js#L260)
+
+## Implementation update on the Phase 1 closure branch
+
+The AIMS same-repository branch `codex/comms-intelligence-phase0-1-closure` adds migration `0034_intelligence_subject_deletion_tombstones`, registers it in the migration manifest, records deleted subject references before a decision link is removed, reapplies the current tombstone ledger to restored historical decision links, and adds a regression test using a pre-deletion backup fixture. Its exact-head tests and migration gates are pending. The previous statements about restore reintroduction describe the verified main baseline; they are not evidence that this candidate change has passed.
+
+This change prevents reintroduction of tombstoned intelligence links during a validated restore while the primary D1 tombstone ledger is available. It does not rewrite or physically remove those rows from immutable historical R2 SQL objects. Current R2 lifecycle configuration only aborts incomplete multipart uploads; no expiry policy was observed. Full deletion across stored backup bytes still requires an approved retention/deletion mechanism and is not claimed complete by this candidate.
