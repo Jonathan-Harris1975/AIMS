@@ -57,8 +57,18 @@ export function independentMiniSeriesPublishers(sources) {
 }
 
 // Only built-in public topics can leave AIMS; explicit and private briefs stay local.
-export function shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired } = {}) {
-  return !suppliedSources && !effectiveTopicSeed && !topicRequired;
+export function shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired, publicSearchQuery } = {}) {
+  if (suppliedSources) return false;
+  if (topicRequired || effectiveTopicSeed) {
+    return Boolean(String(effectiveTopicSeed || "").trim() && String(publicSearchQuery || "").trim());
+  }
+  return true;
+}
+
+export function miniSeriesPublicBriefCandidate(topicSeed, publicSearchQuery) {
+  const topic = cleanText(topicSeed, 2400);
+  const query = cleanText(publicSearchQuery, 240);
+  return topic && query ? { kind: "public-brief", topic, query } : null;
 }
 
 export function miniSeriesResearchCandidates(rssItems, weekStartDate) {
@@ -83,7 +93,7 @@ export async function loadMiniSeriesWebEvidence(candidate, {
   const publishers = candidate.kind === "evergreen" ? candidate.publishers || [] : [];
   const query = candidate.query || `${candidate.topic} AI practical guidance primary sources evidence`;
   const requestEvidence = (includeDomains) => search({
-    apiKey, country: "GB", query, freshness: candidate.kind === "topical",
+    apiKey, country: "GB", query, freshness: candidate.kind === "topical" || candidate.kind === "public-brief",
     ...(includeDomains.length ? { includeDomains } : {}),
   });
   let results;
