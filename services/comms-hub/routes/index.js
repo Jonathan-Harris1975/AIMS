@@ -90,10 +90,11 @@ async function readIntelligenceSelfModel(active, { from, to }) {
   for (const [channel, capability] of Object.entries(SOCIAL_CHANNEL_CAPABILITIES)) {
     if (active.config?.zernioFamilies?.[capability.family]?.enabled === true) configuredChannels.push(channel);
   }
-  if (active.config?.outreachIntelligenceLedgerEnabled === true) configuredChannels.push("outreach");
+  const providerCapabilities = Object.fromEntries(Object.entries(SOCIAL_CHANNEL_CAPABILITIES)
+    .map(([channel, capability]) => [channel, active.config?.zernioFamilies?.[capability.family] || {}]));
   const capabilities = buildCapabilityRegistry({
     enabledChannels: configuredChannels,
-    providerCapabilities: active.config?.zernioFamilies || {},
+    providerCapabilities,
   });
   let workerHealth = null;
   try { workerHealth = await active.workerHeartbeatService?.getHealth?.() || null; } catch { workerHealth = null; }
@@ -101,7 +102,10 @@ async function readIntelligenceSelfModel(active, { from, to }) {
     capabilities,
     competenceCells,
     workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
-    attribution: enabled ? { available: true, period: { from, to }, measuredRows: competence.total, truncated: competence.truncated } : { available: false, status: "disabled" },
+    attribution: enabled ? {
+      available: true, period: { from, to }, measuredRows: competence.rows.length,
+      decisionsInWindow: competence.total, truncated: competence.truncated,
+    } : { available: false, status: "disabled" },
     generatedAt: to,
   });
 }
