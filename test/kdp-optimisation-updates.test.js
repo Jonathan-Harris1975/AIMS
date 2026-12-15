@@ -123,6 +123,21 @@ test('keyword-only uncertain submissions cannot be confirmed from saved draft fi
   assert.equal(result.status, 'awaiting_submission_acknowledgement');
 });
 
+test('acknowledged keyword-only submission advances only after exact signed-in readback and public listing', async () => {
+  const value = { ...intent(), details: { keywords: ['new'] }, status: 'submitted',
+    submission: { published: true, errors: [] }, submissionStartedAt: date.toISOString() };
+  let catalogueWrites = 0;
+  const options = deps({ updateCatalogue: async () => { catalogueWrites++; return { status: 'updated' }; },
+    audit: async () => ({ listings: [{ publicListing: { status: 'captured', data: { asin: book.asin } } }] }),
+    purge: async () => {}, rebuild: async () => ({ ok: true }), verifyWebsite: async () => true });
+  assert.equal((await processOptimisation('key', value, { ...options,
+    sync: async () => ({ ...meta, keywords: ['different'] }) })).status, 'awaiting_keywords');
+  assert.equal(catalogueWrites, 0);
+  delete value.nextVerificationAt;
+  assert.equal((await processOptimisation('key', value, options)).status, 'complete');
+  assert.equal(catalogueWrites, 1);
+});
+
 test('description comparisons decode quotes, numeric entities and typographic characters', async () => {
   const { normaliseDescription, currentKdpPrice } = await import('../services/kdp/metadataValues.js');
   assert.equal(normaliseDescription('<p>A &quot;useful&quot; guide&#39;s scope&nbsp;— AI.</p>'), 'A "useful" guide\'s scope — AI.');
