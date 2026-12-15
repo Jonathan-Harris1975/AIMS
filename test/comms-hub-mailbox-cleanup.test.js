@@ -15,15 +15,32 @@ function advertisedFolders({ includeSpam = true } = {}) {
   ];
 }
 
-test("cleanup folders are selected exclusively from one.com special-use flags", () => {
+test("cleanup folders prefer one.com special-use flags", () => {
   assert.deepEqual(resolveCleanupMailboxes(advertisedFolders()), {
     trash: "Deleted Items",
     spam: "Unwanted",
   });
   assert.throws(
     () => resolveCleanupMailboxes([
-      { name: "Trash", selectable: true, flags: [] },
-      { name: "Spam", selectable: true, flags: [] },
+      { name: "Old Trash", selectable: true, flags: [] },
+      { name: "Probably Spam", selectable: true, flags: [] },
+    ]),
+    (error) => error?.code === "email_cleanup_special_use_folders_unresolved"
+  );
+});
+
+test("cleanup accepts only one.com's exact canonical Trash and Spam names when special-use flags are absent", () => {
+  assert.deepEqual(resolveCleanupMailboxes([
+    { name: "INBOX/Trash", delimiter: "/", selectable: true, flags: ["\\HasNoChildren"] },
+    { name: "INBOX/Spam", delimiter: "/", selectable: true, flags: ["\\HasNoChildren"] },
+  ]), {
+    trash: "INBOX/Trash",
+    spam: "INBOX/Spam",
+  });
+  assert.throws(
+    () => resolveCleanupMailboxes([
+      { name: "Customer/Trash", delimiter: "/", selectable: true, flags: [] },
+      { name: "Customer/Spam", delimiter: "/", selectable: true, flags: [] },
     ]),
     (error) => error?.code === "email_cleanup_special_use_folders_unresolved"
   );
