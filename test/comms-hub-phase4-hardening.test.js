@@ -81,7 +81,7 @@ class MemoryPrivateR2 {
   }
 }
 
-function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingTables = [], tombstones = [] } = {}) {
+function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingTables = [], tombstones = [], restoredLinks = [] } = {}) {
   const d1 = new SqliteD1();
   const sourceR2 = new MemoryPrivateR2(sourceObjects || {
     "attachments/source.pdf": "private attachment bytes",
@@ -91,6 +91,7 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
   const restoreR2 = new MemoryPrivateR2();
   const imported = [];
   const tombstoneDeletes = [];
+  const restoredSubjectLinks = [...restoredLinks];
   const counts = Object.fromEntries(REQUIRED_TABLES.map((name, index) => [name, index + 1]));
   const sourceDatabaseId = "11111111-1111-1111-1111-111111111111";
   const restoreDatabaseId = "22222222-2222-2222-2222-222222222222";
@@ -128,9 +129,20 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
         if (databaseId === sourceDatabaseId && /SELECT subject_type, subject_ref FROM comms_hub_intelligence_subject_tombstones/.test(sql)) return tombstones;
         if (databaseId === restoreDatabaseId && /^DELETE FROM comms_hub_decision_subject_links/.test(sql)) {
           tombstoneDeletes.push({ sql, params });
+          for (let i = 0; i < params.length; i += 2) {
+            const [subjectType, subjectRef] = params.slice(i, i + 2);
+            const index = restoredSubjectLinks.findIndex((link) => link.subject_type === subjectType && link.subject_ref === subjectRef);
+            if (index >= 0) restoredSubjectLinks.splice(index, 1);
+          }
           return [];
         }
-        if (databaseId === restoreDatabaseId && /SELECT COUNT\(\*\) AS count FROM comms_hub_decision_subject_links WHERE/.test(sql)) return [{ count: 0 }];
+        if (databaseId === restoreDatabaseId && /SELECT COUNT\(\*\) AS count FROM comms_hub_decision_subject_links WHERE/.test(sql)) {
+          let count = 0;
+          for (let i = 0; i < params.length; i += 2) {
+            if (restoredSubjectLinks.some((link) => link.subject_type === params[i] && link.subject_ref === params[i + 1])) count += 1;
+          }
+          return [{ count }];
+        }
         const match = sql.match(/FROM\s+"([^"]+)"/i);
         if (!match) throw new Error(`Unexpected query: ${sql}`);
         const delta = databaseId === restoreDatabaseId && match[1] === REQUIRED_TABLES[0] ? restoredCountDelta : 0;
@@ -138,7 +150,7 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
       },
     },
   };
-  return { d1, sourceR2, backupR2, restoreR2, imported, tombstoneDeletes, counts, context };
+  return { d1, sourceR2, backupR2, restoreR2, imported, tombstoneDeletes, restoredSubjectLinks, counts, context };
 }
 
 test("Phase 4 backup readiness is opt-in and requires private R2 storage", () => {
@@ -320,14 +332,23 @@ test("Restore validation reapplies privacy tombstones to historical intelligence
     { subject_type: "comms_conversation", subject_ref: "deleted-conversation" },
     { subject_type: "source_action", subject_ref: "deleted-action" },
   ];
-  const { context, tombstoneDeletes } = backupContext({ tombstones });
+  const { context, tombstoneDeletes, restoredSubjectLinks } = backupContext({
+    tombstones,
+    restoredLinks: [
+      { subject_type: "comms_conversation", subject_ref: "deleted-conversation" },
+      { subject_type: "source_action", subject_ref: "deleted-action" },
+      { subject_type: "comms_contact", subject_ref: "retained-contact" },
+    ],
+  });
   const service = new CommsHubBackupService({ context });
   const backup = await service.runBackup();
   const restored = await service.validateRestore(backup.id);
   assert.equal(restored.status, "validated");
   assert.equal(restored.details.privacyTombstonesConsidered, 2);
   assert.equal(tombstoneDeletes.length, 1);
+  assert.match(tombstoneDeletes[0].sql, /WHERE \(subject_type = \? AND subject_ref = \?\)/);
   assert.deepEqual(tombstoneDeletes[0].params, ["comms_conversation", "deleted-conversation", "source_action", "deleted-action"]);
+  assert.deepEqual(restoredSubjectLinks, [{ subject_type: "comms_contact", subject_ref: "retained-contact" }]);
 });
 
 test("Restore validation refuses a non-empty target before importing any data", async () => {
