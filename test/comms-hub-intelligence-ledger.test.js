@@ -344,6 +344,7 @@ test("weekly intelligence digest distinguishes disabled capture from measured ze
 test("intelligence digest route requires read metrics access and returns the digest contract", async () => {
   const context = {
     config: { suiteRole: "operator", intelligenceLedgerEnabled: false },
+    auditService: { async record() {} },
     metricsService: new CommsHubMetricsService({ context: {
       config: { intelligenceLedgerEnabled: false },
       operationsRepository: { async intelligenceMetrics() { throw new Error("disabled capture must not query storage"); } },
