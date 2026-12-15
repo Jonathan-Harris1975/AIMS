@@ -37,8 +37,9 @@ function failure(error) {
 function reflectionWeekWindow(at) {
   const date = new Date(at);
   const weekday = date.getUTCDay() || 7;
-  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - weekday + 1));
-  const end = new Date(start.getTime() + 7 * 86400000);
+  const currentWeekStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - weekday + 1));
+  const start = new Date(currentWeekStart.getTime() - 7 * 86400000);
+  const end = currentWeekStart;
   const thursday = new Date(start.getTime() + 3 * 86400000);
   const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
   const week = Math.ceil(((thursday - yearStart) / 86400000 + 1) / 7);
@@ -307,11 +308,11 @@ export class CommsHubHousekeepingService {
     const previous = await this.context.operationsRepository.latestIntelligenceReflection();
     if (previous?.week_key === window.key) return { generated: false, reused: true, weekKey: window.key };
     const ninetyDaysAgo = new Date(at.getTime() - 90 * 86400000).toISOString();
-    const [rows, corrections] = await Promise.all([
+    const [competence, corrections] = await Promise.all([
       this.context.operationsRepository.intelligenceCompetenceRows({ from: ninetyDaysAgo, to: at.toISOString() }),
       this.context.operationsRepository.intelligenceCorrectionCount({ from: window.start, to: window.end }),
     ]);
-    const competenceCells = calculateCompetenceCells(rows);
+    const competenceCells = calculateCompetenceCells(competence.rows);
     const scorecard = runCommsHubSafetyReplay();
     const report = buildReflectionReport({
       periodStart: window.start,
@@ -319,6 +320,7 @@ export class CommsHubHousekeepingService {
       scorecard,
       competenceCells,
       overrides: corrections,
+      dataTruncated: competence.truncated,
       generatedAt: at.toISOString(),
     });
     const stored = await this.context.operationsRepository.saveIntelligenceReflection({
