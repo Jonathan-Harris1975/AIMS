@@ -292,3 +292,69 @@ test("ledger storage failure never changes the existing autonomy outcome write",
   assert.deepEqual(result, { recorded: false });
   assert.equal(originalQuery("SELECT outcome FROM comms_hub_autonomy_outcomes").results[0].outcome, "held_for_review");
 });
+
+test("a later autonomous reply confounds an earlier pending attribution", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const first = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "first"),
+  });
+  const second = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:20:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "second"),
+  });
+  const states = d1.query(`SELECT decision_id,status FROM comms_hub_attribution_projection ORDER BY updated_at,decision_id`).results;
+  assert.equal(states.find((row) => row.decision_id === first.decisionId).status, "confounded");
+  assert.equal(states.find((row) => row.decision_id === second.decisionId).status, "pending");
+  assert.equal(d1.query(`SELECT reason_code FROM comms_hub_attribution_status_events
+    WHERE decision_id=? AND status='confounded'`, [first.decisionId]).results[0].reason_code, "subsequent_autonomous_reply");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='confounded'").results[0].count, 1);
+});
+
+test("weekly intelligence digest distinguishes disabled capture from measured zero", async () => {
+  const context = { config: { intelligenceLedgerEnabled: false }, operationsRepository: {
+    async intelligenceMetrics() {
+      return { period: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" },
+        queryComplete: true, decisions: [], outcomes: [], attribution: { pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 0 }, corrections: [] };
+    },
+  } };
+  const service = new CommsHubMetricsService({ context });
+  const range = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" };
+  const disabled = await service.getIntelligenceDigest(range);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.collection, "disabled");
+  assert.equal(disabled.handled, null);
+  assert.equal(disabled.attribution, null);
+  assert.equal(disabled.cost.state, "not_recorded");
+
+  context.config.intelligenceLedgerEnabled = true;
+  const measured = await service.getIntelligenceDigest(range);
+  assert.equal(measured.enabled, true);
+  assert.deepEqual(measured.handled, { total: 0, byAction: { held: 0, reviewed: 0, autonomous: 0, outreach_send: 0, outreach_reply: 0 } });
+  assert.deepEqual(measured.attribution, { pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 0 });
+  assert.deepEqual(measured.corrections, { total: 0, byCategory: [] });
+  assert.equal(measured.learnedChanges.state, "not_active");
+  assert.equal(measured.cost.state, "not_recorded");
+});
+
+test("intelligence digest route requires read metrics access and returns the digest contract", async () => {
+  const context = {
+    config: { suiteRole: "operator", intelligenceLedgerEnabled: false },
+    metricsService: new CommsHubMetricsService({ context: {
+      config: { intelligenceLedgerEnabled: false },
+      operationsRepository: { async intelligenceMetrics() { throw new Error("disabled capture must not query storage"); } },
+    } }),
+  };
+  const app = express();
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const result = await request(app).get("/comms-hub/intelligence/digest");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.digest.enabled, false);
+  assert.equal(result.body.digest.collection, "disabled");
+  assert.equal(result.body.digest.cost.state, "not_recorded");
+  assert.equal(result.headers["cache-control"], "no-store");
+});
