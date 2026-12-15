@@ -277,7 +277,10 @@ episode.", authority: "challenge" },
       { seat: 1, role: "AI Edge Editorial Chair", remit: "Chair the meeting, reconcile source, voice, structure, audience and promotion findings, and make the final send-or-\
 quarantine decision. Distinguish material factual/source defects from advisory polish and downstream delivery readiness.", authority: "final-decision" },
       { seat: 2, role: "Source Integrity and Fact-Checking Reviewer", remit:
-         "Check source IDs, title/link pairings and material factual claims against supplied evidence. Block only a specific mismatch, materially unsupported assertion or unsafe claim. Clearly attributed reporting, vendor claims, previews and stated uncertainty do not require independent corroboration to be included; flag limits as advice.", authority: "hard-gate" },
+        "Check source IDs, title/link pairings and material factual claims against supplied evidence. " +
+        "Block only a specific mismatch, materially unsupported assertion or unsafe claim. Clearly " +
+        "attributed reporting, vendor claims, previews and stated uncertainty do not require independent " +
+        "corroboration to be included; flag limits as advice.", authority: "hard-gate" },
       { seat: 3, role: "Jonathan Harris Voice Editor", remit: "Protect Jonathan's sceptical, practical editorial judgement and clearly distinguish reporting from opinion.", authority: "hard-gate" },
       { seat: 4, role: "Newsletter Structure and Scanability Editor", remit:
          "Keep the issue navigable in roughly five minutes with clear hierarchy, concise sections and useful visual rhythm.", authority: "hard-gate" },
@@ -294,7 +297,10 @@ straw man.", authority: "hard-gate" },
       { seat: 11, role: "Cross-Channel Duplication Reviewer", remit: "Detect copy-paste repetition from blog, podcast and social channels while allowing purposeful thematic \
 reinforcement.", authority: "advisory" },
       { seat: 12, role: "British English Language Expert", remit: "Enforce polished British English across all generated editorial copy.", authority: "hard-gate" },
-      { seat: 13, role: "Publishing Readiness Reviewer", remit: "Advise on issue-level completeness, source pairing and promotion fit using only supplied evidence. Do not infer link availability, image fetchability, sender/audience readiness or delivery readiness; those are checked by separate deterministic and provider gates.", authority: "advisory" },
+      { seat: 13, role: "Publishing Readiness Reviewer", remit:
+        "Advise on issue-level completeness, source pairing and promotion fit using only supplied evidence. " +
+        "Do not infer link availability, image fetchability, sender/audience readiness or delivery readiness; " +
+        "separate deterministic and provider gates check those.", authority: "advisory" },
       { seat: 14, role: "Independent Newsletter Red-Team", remit: "Challenge story selection, unsupported rhetoric, source mismatches and groupthink before the chair approves \
 the issue.", authority: "challenge" },
     ],

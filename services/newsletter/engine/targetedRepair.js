@@ -103,7 +103,8 @@ export async function repairNewsletterDraft({ newsletter, lead, stories, profile
         " For unsupported statistics, study details, journal names, quotes and causal links: DELETE or qualify the unsupported detail. Never replace it with another guess. " +
         " Only the RSS preview and verified original article evidence in each source are admissible for claims. " +
         "Return JSON edits using only allowed paths; source IDs, canonical source titles, links and story selection are immutable. " +
-        "A displayTitle is a separate reader-facing headline, not a replacement source title. Use it to remove an unsupported comparison or qualify a sensational source headline while retaining the exact source ID and link. " +
+        "A displayTitle is a reader-facing headline, separate from the source title. " +
+        "Use it to remove unsupported comparisons or qualify sensational wording while keeping the exact source ID and link. " +
         "Reality Check alone may change realityCheck.sourceId to a supplied sourceId; its canonical title/link will be reattached by code. " +
         "When changing that source, align the claim and assessment with its evidence. " +
         "When a claim lacks support, remove the unsupported numbers, names, comparisons or causal language instead of refusing to edit. " +
