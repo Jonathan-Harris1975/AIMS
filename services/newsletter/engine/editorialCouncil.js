@@ -153,7 +153,10 @@ async function runMember(member, context, sessionId) {
         content:
           `You are seat ${member.seat}, the ${member.role}, on the AI Edge editorial council. Your remit: ${member.remit} ` +
           `Your authority is ${member.authority}. Score 0-100; ${THRESHOLDS.newsletter.qaPassThreshold} is a repair/escalation target, not a standalone send blocker. ` +
-          "Set blocking=true only for an unresolved defect serious enough to make publication unsafe or materially misleading. Minor polish must not be marked blocking. " +
+          "Where a story has displayTitle, that is its reader-facing headline; title remains the canonical source title. Assess the displayed wording while preserving source identity. " +
+          "Set blocking=true only for a specific, unresolved defect serious enough to make publication materially misleading or unsafe. Cite the exact affected story/source ID and unsupported wording. " +
+          "A claim already attributed as a report, vendor claim, preview or unverified detail is not blocking solely because independent corroboration is unavailable, unless that wording materially overstates the source or could mislead readers; flag lesser overstatement as advice. " +
+          "Subjective polish and image/render/send readiness are non-blocking here; rendering, asset, sender, audience and delivery readiness are checked after editorial approval. " +
           'Keep each issue/fix under 180 characters (at most five); strengths under 120 characters (at most three). Finish one complete JSON object. ' +
           'Return JSON only: {"score":number,"verdict":"pass"|"revise","blocking":boolean,"issues":[string],"strengths":[string]}.',
       },
@@ -237,7 +240,8 @@ export async function runNewsletterEditorialCouncil({ profile, newsletter, lead,
           content:
             `You are seat 1, the ${chairMember.role}. Your remit: ${chairMember.remit} Review every specialist report before deciding. ` +
             `A score of ${THRESHOLDS.newsletter.qaPassThreshold} is the repair target, not a standalone send blocker. Source/factual blockers remain hard gates. ` +
-            "Set blocking=true only for an unresolved publication blocker; minor monthly-audit-level polish is non-blocking. " +
+            "Set blocking=true only for a specific, unresolved source mismatch, materially unsupported factual claim, materially misleading or unsafe wording, or missing required editorial content. Cite the affected source ID and exact wording. " +
+            "Do not block claims already clearly attributed as reporting, vendor claims, previews or unverified details solely because independent corroboration is unavailable, unless the attribution still materially overstates the source or could mislead readers. Do not block subjective polish or downstream image, rendering, sender, audience or delivery readiness; those have separate gates after editorial approval. " +
             'Keep each issue/fix under 180 characters (at most five); strengths under 120 characters (at most three). Finish one complete JSON object. ' +
           'Return JSON only: {"score":number,"verdict":"pass"|"revise","blocking":boolean,"issues":[string],"priorityFixes":[string]}.',
         },
@@ -264,9 +268,10 @@ export async function runNewsletterEditorialCouncil({ profile, newsletter, lead,
     const attendedRoles = new Set([chair.role, ...reports.map((review) => review.role)]);
     const attendanceComplete = definition.members.every((member) => attendedRoles.has(member.role));
     const allReviews = [chair, ...reports];
-    // Advisory seats inform the chair; they cannot acquire a veto by returning
-    // blocking=true. The chair and declared hard-gate seats retain their veto.
-    const noBlockers = allReviews.every((review) => review.authority === "advisory" || !review.blocking);
+    // Only the chair and declared hard-gate seats can veto. Advisory and
+    // challenge seats inform the chair without acquiring a formal veto.
+    const noBlockers = allReviews.every((review) =>
+      !["final-decision", "hard-gate"].includes(review.authority) || !review.blocking);
     // The chair owns the final quality score. Specialist scores guide the chair;
     // only an explicit publication blocker can veto from a specialist seat.
     // This keeps advisory feedback from silently becoming a unanimous score gate.
