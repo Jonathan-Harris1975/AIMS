@@ -5,7 +5,7 @@ function normaliseSourceUrl(value) {
     const url = new URL(String(value || "").trim());
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return "";
     url.hash = "";
-    for (const key of url.searchParams.keys()) {
+    for (const key of [...url.searchParams.keys()]) {
       if (/^(?:utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
     }
     if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "");
