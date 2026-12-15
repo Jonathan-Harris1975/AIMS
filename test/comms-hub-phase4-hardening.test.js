@@ -22,6 +22,7 @@ const REQUIRED_TABLES = [
   "comms_hub_attribution_projection",
   "comms_hub_operator_corrections",
   "comms_hub_decision_subject_links",
+  "comms_hub_intelligence_subject_tombstones",
 ];
 
 class SqliteD1 {
@@ -80,7 +81,7 @@ class MemoryPrivateR2 {
   }
 }
 
-function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingTables = [] } = {}) {
+function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingTables = [], tombstones = [] } = {}) {
   const d1 = new SqliteD1();
   const sourceR2 = new MemoryPrivateR2(sourceObjects || {
     "attachments/source.pdf": "private attachment bytes",
@@ -89,6 +90,7 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
   const backupR2 = new MemoryPrivateR2();
   const restoreR2 = new MemoryPrivateR2();
   const imported = [];
+  const tombstoneDeletes = [];
   const counts = Object.fromEntries(REQUIRED_TABLES.map((name, index) => [name, index + 1]));
   const sourceDatabaseId = "11111111-1111-1111-1111-111111111111";
   const restoreDatabaseId = "22222222-2222-2222-2222-222222222222";
@@ -118,11 +120,17 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
         imported.push({ sql: Buffer.from(sql), target });
         return { result: { num_queries: 42 } };
       },
-      async queryDatabase(databaseId, sql) {
+      async queryDatabase(databaseId, sql, params = []) {
         if (/NOT GLOB/i.test(sql) && databaseId === restoreDatabaseId) {
           return (imported.length ? REQUIRED_TABLES : restoreExistingTables).map((name) => ({ name }));
         }
         if (/sqlite_schema/i.test(sql)) return REQUIRED_TABLES.map((name) => ({ name }));
+        if (databaseId === sourceDatabaseId && /SELECT subject_type, subject_ref FROM comms_hub_intelligence_subject_tombstones/.test(sql)) return tombstones;
+        if (databaseId === restoreDatabaseId && /^DELETE FROM comms_hub_decision_subject_links/.test(sql)) {
+          tombstoneDeletes.push({ sql, params });
+          return [];
+        }
+        if (databaseId === restoreDatabaseId && /SELECT COUNT\(\*\) AS count FROM comms_hub_decision_subject_links WHERE/.test(sql)) return [{ count: 0 }];
         const match = sql.match(/FROM\s+"([^"]+)"/i);
         if (!match) throw new Error(`Unexpected query: ${sql}`);
         const delta = databaseId === restoreDatabaseId && match[1] === REQUIRED_TABLES[0] ? restoredCountDelta : 0;
@@ -130,7 +138,7 @@ function backupContext({ restoredCountDelta = 0, sourceObjects, restoreExistingT
       },
     },
   };
-  return { d1, sourceR2, backupR2, restoreR2, imported, counts, context };
+  return { d1, sourceR2, backupR2, restoreR2, imported, tombstoneDeletes, counts, context };
 }
 
 test("Phase 4 backup readiness is opt-in and requires private R2 storage", () => {
@@ -305,6 +313,21 @@ test("D1 and private R2 backup archives independent copies with checksums and va
   assert.equal(imported[0].target, context.config.restoreDatabaseId);
   const verifiedObjects = d1.db.prepare("SELECT status FROM comms_hub_backup_objects WHERE backup_run_id = ? ORDER BY object_key").all(backup.id);
   assert.deepEqual(verifiedObjects.map((row) => row.status), ["verified", "verified"]);
+});
+
+test("Restore validation reapplies privacy tombstones to historical intelligence links", async () => {
+  const tombstones = [
+    { subject_type: "comms_conversation", subject_ref: "deleted-conversation" },
+    { subject_type: "source_action", subject_ref: "deleted-action" },
+  ];
+  const { context, tombstoneDeletes } = backupContext({ tombstones });
+  const service = new CommsHubBackupService({ context });
+  const backup = await service.runBackup();
+  const restored = await service.validateRestore(backup.id);
+  assert.equal(restored.status, "validated");
+  assert.equal(restored.details.privacyTombstonesConsidered, 2);
+  assert.equal(tombstoneDeletes.length, 1);
+  assert.deepEqual(tombstoneDeletes[0].params, ["comms_conversation", "deleted-conversation", "source_action", "deleted-action"]);
 });
 
 test("Restore validation refuses a non-empty target before importing any data", async () => {
