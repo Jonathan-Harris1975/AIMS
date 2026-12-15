@@ -1,0 +1,99 @@
+# Comms Hub and Outreach Intelligence — Phase 0 evidence gate and Phase 1 closure
+
+**Evidence cut:** 15 December 2026, 01:45 UTC  
+**Technical requirements:** `Comms_Hub_Outreach_Intelligence_Technical_Implementation_Prompt.md` (execution contract supplied 14 December 2026)  
+**Scope:** Phases 0 and 1 only. This record is not evidence for Phases 2–8 or the rolling 90-day outcomes.
+
+## Repository and live-state snapshot
+
+| Service | Repository / ref | SHA or live evidence | Class |
+|---|---|---|---|
+| AIMS policy and data plane | `Jonathan-Harris1975/AIMS`, `main` | `a197399cb874082683be5badf57c48d25c84ce3e` | Source, merged |
+| AIMS-UI operator console and gateway | `Jonathan-Harris1975/AIMS-UI`, `main` | `f88df442cb8e33da6d3ac286245dadf8f0806a2d` | Source, merged |
+| AIMS-UI correction/digest work | same repository, PR #293, `codex/comms-intelligence-correction-flow-v1` | current head must be read from the PR before merge | In flight; not deployed |
+| AIMS open PRs | AIMS | none at this evidence cut | GitHub API |
+| AIMS-UI open PRs | AIMS-UI | #293 only at this evidence cut | GitHub API |
+| AIMS Worker | Cloudflare `aims-comms-hub-data-plane` | 100% deployment annotation names AIMS SHA `a197399cb874082683be5badf57c48d25c84ce3e`; binding `COMMS_HUB_DB` → D1 `database-comms-hub` (`1c926f7c-4c5d-4fac-b26d-839db5e6c66e`) | Deployed |
+| AIMS-UI gateway | Cloudflare `aims-ui-gateway` | latest deployment at 100%; enabled production Worker domain `chat.jonathan-harris.online`; AIMS base URL is configured to host `zeroth-kara-jonathanharris-3296ed37.koyeb.app`; D1 binding `DB` points to the same primary D1 | Deployed config; integration not live-probed here |
+| Primary D1 | `database-comms-hub` | 103 user tables; schema migrations `0033_intelligence_attribution_deadlines`, `0032_intelligence_decision_ledger`, `0031_guest_article_controlled_outbox` | Deployed D1 read |
+| Restore D1 | `COMMS_HUB_RESTORE_DATABASE` (`2daeac6b-2c4e-4e74-b710-2c72bf7f94ff`) | 97 user tables; latest migration `0031_guest_article_controlled_outbox`; no intelligence ledger tables | Deployed D1 read |
+| R2 | `comms-hub`, `comms-hub-private`, `comms-hub-restore` | all exist; observed lifecycle rules abort incomplete multipart uploads after 7 days; no object-retention or deletion overlay observed | Deployed config |
+| Koyeb | AIMS release target | `koyeb:min-instances:check` and live release metadata not run from this environment; no Koyeb connector/credentials were available | Pending |
+
+The API key, session secrets, and D1 proxy token were checked for binding presence only; their values were not read or recorded. The zone route listing for `jonathan-harris.online` returned no Worker routes; the gateway is configured through a Worker custom domain. No AIMS Worker custom domain was returned by the Worker domains listing. Do not infer end-to-end availability from bindings alone.
+
+## Section 3 ground-truth verification
+
+| Prompt claim | Current evidence and correction |
+|---|---|
+| Unified channel model, explicit DM/comment type, adapters do not own policy | Confirmed in AIMS Comms Hub channel/domain code and the current operator console. Policy remains in AIMS. Evidence class: source. |
+| Intake → analysis → strategy/context/intelligence → draft → governance → delivery/audit | The code contains these distinct Comms Hub services and delivery checks. The path is distributed across services rather than one linear call; follow actual request/worker paths when adding capture. Evidence class: source. |
+| Grounding, provider health, durable jobs, quarantine, backups and form routing already exist | Confirmed in the AIMS service tree, runtime config and backup/housekeeping services. They are reuse points, not authorization to create new sinks or schedulers. Evidence class: source. |
+| Smart Response and governance use fixed thresholds | Static policy/score constants remain source-defined; no outcome-calibration or learning path is part of this release. Do not treat the proposal's example numbers as current values without checking the exact call path. Evidence class: source. |
+| `comms_hub_autonomy_outcomes` is the append-only longitudinal record | Incorrect. It is a current per-conversation projection. Migrations `0032`/ `0033` add append-only decision, outcome and attribution-state events plus a projection. Current send/hold capture still needs a complete action-path inventory. Evidence class: source/test. |
+| No correction capture exists | Incorrect. AIMS has authenticated, fixed-category correction capture associated with a decision; raw message text/diffs are not stored. AIMS-UI PR #293 completes the operator correction surface and digest presentation. Evidence class: source/test/in-flight. |
+| No outcome after an autonomous reply exists | Partially corrected. AIMS captures held/autonomous outcomes and can expire or confound attribution. It does not yet establish a complete taxonomy for repeat questions, confusion, complaints, human requests, conversion, form starts, or silence across all paths. Silence stays ambiguous absent an explicit signal/deadline. Evidence class: source/test. |
+| Memory, content-gap loop, self-model, replay harness, experiments and post-send quality review are absent | Confirmed as future work; these belong to later phases and remain disabled/out of scope here. Evidence class: source review. |
+| Outreach has deterministic qualification, hard gates, outbox, suppression and controlled mode | Confirmed. Outreach is a separate service; it is not routed through Comms Hub auto-replies. Existing rubric and reply classification remain fixed and are not trained by the new ledger. Evidence class: source/test. |
+| The repositories share a need for D1/R2, MAST, routing, audit and RBAC | Confirmed. AIMS owns policy, authorisation, persistence and worker logic; AIMS-UI is a client/presentation surface. No independent UI learning store is permitted. Evidence class: source. |
+
+## Immutable safety and privacy invariant map
+
+Evidence links below point to the current AIMS `main` SHA above. A test filename names the checked suite; source inspection alone is not treated as a test result.
+
+| Invariant | Enforcing surface | Named regression evidence / remaining gap |
+|---|---|---|
+| Fail closed for safety, legal, privacy, money, repeated conduct, attachments and human review | AIMS reply-safety, conduct, moderation, governance and delivery checks | `test/comms-autonomy-newsletter-verification.test.js` includes takeover, attachment, delay and durable-dispatch cases. Capture additions must not change these outcomes. |
+| Prompt injection and all inbound/retrieved text stay untrusted | AIMS prompt-security and reply-safety domains; central model router | `test/openrouter-service-routing.test.js`; preserve existing prompt-security/reply-safety suites when changing a call path. |
+| Comms Hub email is reply-only; Outreach remains separate | Separate AIMS service paths, campaign/outbox dispatch and Comms Hub reply draft delivery | `test/outreach-controlled-background-dispatch.test.js` and `test/comms-autonomy-newsletter-verification.test.js`. No shared auto-reply dispatch. |
+| Outreach hard gates, suppression, opt-out, decline, bounce, caps, idempotency, leases, one follow-up, no paid-placement acceptance | Outreach qualification, suppression, atomic outbox and controlled dispatch | `test/outreach-controlled-background-dispatch.test.js`; `test/book-feature-campaign.test.js`; existing campaign hard-gate suites. |
+| London business hours and reply delay remain hard bounds | Existing delayed-action/MAST delivery path | `test/comms-autonomy-newsletter-verification.test.js` cases “retained calendar-day reply delay rolls DST weekends to Monday business hours” and “real durable scheduler waits until the retained due time and dispatches once across DST”. |
+| ZDR-only, `data_collection=deny`, no provider or data sink added | Existing central OpenRouter route and configuration | `test/openrouter-service-routing.test.js`; Outreach uses the same central privacy router. |
+| MAST is the only scheduled-job owner | Existing governed housekeeping/worker loops | `services/comms-hub/housekeepingService.js` dispatches `intelligence_attribution_expiry`; no new scheduler introduced. |
+| Ledger facts append-only, idempotent and content-free; current projection may advance | `recordAutonomyOutcome`, `recordIntelligenceDecision`, event and projection tables | `test/comms-hub-intelligence-ledger.test.js`: bounded idempotent decisions, append-only expiry, confounding, missing vs zero, suppression, disabled capture and storage failure. |
+| Correction payload is fixed and content-free | AIMS authenticated correction endpoint and repository validation | `test/comms-hub-intelligence-ledger.test.js`: approved correction categories, linked decision, no message/body/address fields. UI contract is tested in PR #293. |
+| Subject deletion/suppression removes identity links | AIMS identity archive repository and suppression trigger | `test/comms-hub-contact-conversation-lifecycle.test.js`: live deletion and suppression unlinking. **Gap:** historical R2 SQL backups are immutable and restoration has no deletion-tombstone overlay; old backups can reintroduce links. Must fix before Phase 1 is closed. |
+| Backup/restore validates checksums, manifests and counts | `services/comms-hub/backupService.js` | `test/comms-hub-phase4-hardening.test.js`: checksum/count/empty-target failure paths. Restore D1 currently trails production schema by two migrations. |
+
+## Phase 1 design and current implementation status
+
+### Signal and attribution contract
+
+- A decision represents one idempotent action keyed by an opaque source reference; service key is `comms_hub` or `outreach`. It stores bounded channel/intent/action/decision/risk/confidence/policy-version fields, not message text, addresses, recipient details or raw content.
+- System outcome facts are immutable events. Attribution changes are immutable status events with a derived projection. Existing states are `pending`, `observed`, `expired_no_signal`, `confounded`; absence of a projection is `missing`. A measured zero is a count value only when collection is enabled and a query succeeded. Disabled, unavailable, error and zero are distinct.
+- Current deadlines: chat 1 hour; held action 7 days; other actions 14 days. A later autonomous reply during an earlier pending window marks the earlier attribution `confounded`. Housekeeping runs expiry through the existing worker path.
+- Do not infer “resolved” or positive outcome from silence. No learning/calibration/self-model/campaign progression is active in Phase 1.
+
+### AIMS and AIMS-UI contract
+
+- AIMS is authoritative for RBAC and routes. Current backend has the authenticated decision lookup and correction endpoints, plus `GET /comms-hub/intelligence/digest` with `read_metrics` authorisation.
+- Correction request is fixed category/type plus idempotency key; response links `correction.decisionId`. UI sends no message text, raw before/after text, diff, policy, capability or authorization fields.
+- Digest is a seven-day, read-only aggregate. It distinguishes capture disabled/unavailable from measured zero and exposes handled/outcome/correction totals and each attribution state; learning and cost remain explicit inactive/not-recorded states.
+- `COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED` and `OUTREACH_INTELLIGENCE_LEDGER_ENABLED` default to false in AIMS config. Effective Koyeb environment values were not available; do not claim the production flags are off until checked. All behaviour-change/learning/campaign flags remain off.
+
+### Phase 1 coverage and closure criteria
+
+| Requirement | Current status |
+|---|---|
+| Additive schema and manifest entries | Implemented through migrations `0032` and `0033`; both are present on primary D1. |
+| Idempotent Comms Hub held/send and Outreach dispatch capture | Implemented for the current call sites; `recordAutonomyOutcome` and Outreach dispatch tests exist. A complete autonomous-action call-site inventory plus one-record-per-action coverage test is still required. |
+| Correction capture and digest metrics | AIMS backend implemented and tested. UI is in PR #293; exact-head validation and Trusted Autonomy admission must pass before merge. |
+| Attribution expiry, confounding and missing/zero distinction | Implemented and tested in AIMS. |
+| Live contact/suppression deletion | Implemented for live D1 identity links and tested. |
+| Historical backup and restore deletion safety | **Not implemented.** No append-only, privacy-minimised deletion overlay is applied to archived SQL during restore. This is a Phase 1 blocker, not an acceptable residual risk. |
+| Backup/restore schema parity | Primary D1 is at `0033`; restore D1 is at `0031`. Fresh restore import uses the archived schema and validates current optional tables; test and run the migration/restore path before claiming operational readiness. |
+| Koyeb min instances, effective flags, live gateway-to-AIMS API probe | Pending: deployment metadata/credentials were not available from the current environment. |
+
+## Repository gates, rollout and rollback
+
+- Current AIMS gates are the pinned Node/npm workflow plus `npm run verify`, `npm run verify:release`, `npm run secret:scan`, `npm audit --omit=dev --audit-level=high`, `npm run comms:migrate:status`, migration/reliability/import-graph/outbound-timeout suites, and `npm run koyeb:min-instances:check` where the environment is available. Run on exact PR HEADs; never reinterpret a missing check as passed.
+- AIMS-UI uses `npm run validate`, exact-SHA artifact verification and deployed integration only when release metadata/credentials exist. Do not run AIMS `npm run verify` in AIMS-UI.
+- Keep both capture flags default-off and behaviour-change flags off. Roll back Phase 1 by reverting the AIMS code commit and additive migration consumers; do not delete/rewrite shipped migrations. The AIMS-UI PR can be reverted independently. No flags are enabled as part of merge.
+- Observe only: capture-failure count, decisions by service/action/status, attribution state counts, corrections by fixed category/type, backup/restore validation and deletion-overlay mismatch count. Never treat missing/disabled/error as zero.
+- Before Phase 1 completion, add and pass restore/deletion tests using a backup created before deletion and verify the restored target contains no deleted subject links; enumerate every autonomous send/hold/dispatch path and assert one decision plus an outcome status; verify primary and restore migration state; update the exact-head PR bodies with actual results.
+
+## Review state and blockers at this evidence cut
+
+- PR #293 must remain unmerged until its current exact-head `npm run validate`, exact-SHA artifact job, and Trusted Autonomy admission all pass. The observed Trusted gate failure says the required `Validate AIMS UI` workflow has no successful `pull_request` event for the exact head; its `pull_request_target` attempt ended in `startup_failure` without jobs. This is a merge blocker and is not to be bypassed.
+- The live primary/restore schema discrepancy and missing historical deletion overlay block a “Phase 1 complete” claim.
+- No 90-day operational result is claimed. The 90-day acceptance remains pending by definition.
