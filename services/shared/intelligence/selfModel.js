@@ -44,7 +44,10 @@ export function calculateCompetenceCells(rows, { minimumSamples = 100, maximumCo
     const status = cell.observed < minimumSamples ? "insufficient_data"
       : (harmRate > maximumHarmRate || correctionRate > maximumCorrectionRate) ? "degraded"
         : successRate >= 0.95 ? "proven" : "probationary";
-    return Object.freeze({ ...cell, successRate, harmRate, correctionRate, status, tier: status === "proven" ? "T3" : "T1" });
+    return Object.freeze({
+      ...cell, successRate, harmRate, correctionRate, status,
+      tier: status === "proven" ? "T3" : "T1",
+    });
   }).sort((a, b) => `${a.service}/${a.channel}/${a.intent}/${a.riskBand}`.localeCompare(`${b.service}/${b.channel}/${b.intent}/${b.riskBand}`)));
 }
 
