@@ -1828,16 +1828,16 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
     const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
     const expired = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_attribution_projection
-      WHERE status='pending' AND due_at IS NOT NULL AND due_at <= ? ORDER BY due_at LIMIT ?`, [now, safeLimit]));
+      WHERE status='pending' AND due_at IS NOT NULL AND julianday(due_at) <= julianday(?) ORDER BY due_at LIMIT ?`, [now, safeLimit]));
     if (!expired.length) return { expired: 0 };
     const statements = [];
     for (const { decision_id: decisionId } of expired) {
       const eventId = stableId('ats', decisionId, 'expired_no_signal');
       statements.push({ sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
         SELECT ?,?,'expired_no_signal',? WHERE EXISTS (SELECT 1 FROM comms_hub_attribution_projection
-        WHERE decision_id=? AND status='pending' AND due_at <= ?)`, params: [eventId,decisionId,now,decisionId,now] });
+        WHERE decision_id=? AND status='pending' AND julianday(due_at) <= julianday(?))`, params: [eventId,decisionId,now,decisionId,now] });
       statements.push({ sql: `UPDATE comms_hub_attribution_projection SET status='expired_no_signal',updated_at=?
-        WHERE decision_id=? AND status='pending' AND due_at <= ?`, params: [now,decisionId,now] });
+        WHERE decision_id=? AND status='pending' AND julianday(due_at) <= julianday(?)`, params: [now,decisionId,now] });
     }
     await this.d1.batch(statements);
     return { expired: expired.length };
