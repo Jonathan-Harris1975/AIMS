@@ -37,7 +37,7 @@ test("RSS fallback selects a different article and skips a tracked duplicate", (
 
   assert.equal(firstBatch.items.length, 1);
   assert.equal(firstBatch.fingerprints.length, 1);
-  assert.match(firstBatch.fingerprints[0], /^[a-f0-9]{12}$/);
+  assert.match(firstBatch.fingerprints[0], /^[a-f0-9]{16}$/);
   assert.notEqual(firstBatch.fingerprints[0], "Rejected story");
 
   const recoveryBatch = selectUnattemptedRssArticles([
@@ -77,6 +77,7 @@ test("RSS fallback dedupes anonymous rows and malformed links without exposing t
 
   assert.equal(first.items.length, 1);
   assert.equal(first.unidentified, 1);
+  assert.ok([...attempted].every((identity) => !identity.includes("Private source passage")));
   assert.equal(second.repeated, 1);
   assert.equal(second.items.length, 1);
   const failure = buildRssRewriteExhaustionError({ attemptSummaries: [

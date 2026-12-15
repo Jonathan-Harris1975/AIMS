@@ -21,8 +21,13 @@ export function rssArticleIdentity(item = {}) {
   if (url) return `url:${url}`;
   const title = String(item?.shortTitle || item?.title || "").toLowerCase().replace(/\s+/g, " ").trim();
   if (!title) {
-    const serialised = JSON.stringify(item);
-    return serialised && serialised !== "{}" ? `item:${serialised}` : "";
+    try {
+      const serialised = JSON.stringify(item);
+      if (!serialised || serialised === "{}") return "";
+      return `item:${createHash("sha256").update(serialised).digest("hex")}`;
+    } catch {
+      return "";
+    }
   }
   const published = String(item?.pubDate || item?.publishedAt || "").trim();
   return `title:${title}|published:${published}`;
@@ -30,7 +35,7 @@ export function rssArticleIdentity(item = {}) {
 
 export function rssArticleFingerprint(item = {}) {
   const identity = rssArticleIdentity(item);
-  return identity ? createHash("sha256").update(identity).digest("hex").slice(0, 12) : null;
+  return identity ? createHash("sha256").update(identity).digest("hex").slice(0, 16) : null;
 }
 
 export function selectUnattemptedRssArticles(items = [], attempted = new Set()) {
@@ -66,7 +71,7 @@ export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPubli
       .map(([reason, count]) => `${reason}:${Number(count)}`)
       .join(",") || "none";
     const fingerprints = Array.isArray(attempt?.sourceFingerprints)
-      ? attempt.sourceFingerprints.slice(0, 8).filter((value) => /^[a-f0-9]{12}$/.test(value)).join(",")
+      ? attempt.sourceFingerprints.slice(0, 8).filter((value) => /^[a-f0-9]{16}$/.test(value)).join(",")
       : "";
     const sourceEvidence = fingerprints ? ` fingerprints=${fingerprints}` : "";
     const repeated = Number(attempt?.repeatSourcesSkipped) || 0;
