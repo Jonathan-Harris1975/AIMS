@@ -87,6 +87,7 @@ async function readIntelligenceSelfModel(active, { from, to }) {
   if (active.config?.chatEnabled === true) configuredChannels.push("chat");
   if (active.config?.emailEnabled === true) configuredChannels.push("email");
   if (active.config?.formOrchestrationEnabled === true) configuredChannels.push("form");
+  if (active.config?.outreachEnabled === true) configuredChannels.push("outreach");
   for (const [channel, capability] of Object.entries(SOCIAL_CHANNEL_CAPABILITIES)) {
     if (active.config?.zernioFamilies?.[capability.family]?.enabled === true) configuredChannels.push(channel);
   }
