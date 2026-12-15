@@ -77,6 +77,25 @@ function requireReady(runtimeReadinessProvider) {
   return runtime;
 }
 
+async function readIntelligenceSelfModel(active, { from, to }) {
+  const enabled = active.config?.intelligenceLedgerEnabled === true;
+  const rows = enabled ? await active.operationsRepository.intelligenceCompetenceRows({ from, to }) : [];
+  const competenceCells = calculateCompetenceCells(rows);
+  const capabilities = buildCapabilityRegistry({
+    enabledChannels: ["chat", "email", "form", "facebook", "instagram", "youtube", "outreach"],
+    providerCapabilities: active.config?.providerCapabilities || {},
+  });
+  let workerHealth = null;
+  try { workerHealth = await active.workerHeartbeatService?.getHealth?.() || null; } catch { workerHealth = null; }
+  return buildIntelligenceState({
+    capabilities,
+    competenceCells,
+    workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
+    attribution: enabled ? { available: true, period: { from, to }, measuredRows: rows.length } : { available: false, status: "disabled" },
+    generatedAt: to,
+  });
+}
+
 export function createCommsHubRouter({
   contextProvider = getCommsHubContext,
   kickArchive = kickCommsHubArchiveDrain,
@@ -1394,9 +1413,13 @@ export function createCommsHubRouter({
       const to = req.query.to || new Date().toISOString();
       const parsedTo = Date.parse(to);
       const from = req.query.from || (Number.isFinite(parsedTo) ? new Date(parsedTo - 7 * 86400000).toISOString() : to);
-      const digest = await contextProvider().metricsService.getIntelligenceDigest({ from, to });
+      const active = contextProvider();
+      const digest = await active.metricsService.getIntelligenceDigest({ from, to });
+      const modelFrom = new Date(Date.parse(to) - 90 * 86400000).toISOString();
+      const selfModel = await readIntelligenceSelfModel(active, { from: modelFrom, to });
+      const reflection = await active.operationsRepository.latestIntelligenceReflection();
       res.set("Cache-Control", "no-store");
-      return res.json({ ok: true, digest });
+      return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null });
     } catch (error) { next(error); }
   });
 
@@ -1413,21 +1436,7 @@ export function createCommsHubRouter({
       const active = contextProvider();
       const to = new Date().toISOString();
       const from = new Date(Date.now() - 90 * 86400000).toISOString();
-      const enabled = active.config?.intelligenceLedgerEnabled === true;
-      const rows = enabled ? await active.operationsRepository.intelligenceCompetenceRows({ from, to }) : [];
-      const competenceCells = calculateCompetenceCells(rows);
-      const capabilities = buildCapabilityRegistry({
-        enabledChannels: ["chat", "email", "form", "facebook", "instagram", "youtube", "outreach"],
-        providerCapabilities: active.config?.providerCapabilities || {},
-      });
-      const workerHealth = await active.workerHeartbeatService.getHealth().catch(() => null);
-      const state = buildIntelligenceState({
-        capabilities,
-        competenceCells,
-        workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
-        attribution: enabled ? { available: true, period: { from, to }, measuredRows: rows.length } : { available: false, status: "disabled" },
-        generatedAt: to,
-      });
+      const state = await readIntelligenceSelfModel(active, { from, to });
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, state });
     } catch (error) { next(error); }
