@@ -17,6 +17,7 @@ const OPTIONAL_RESTORE_TABLES = Object.freeze([
   "comms_hub_attribution_projection",
   "comms_hub_operator_corrections",
   "comms_hub_decision_subject_links",
+  "comms_hub_intelligence_subject_tombstones",
 ]);
 
 function dayPrefix(date) {
@@ -228,6 +229,30 @@ export class CommsHubBackupService {
         throw new CommsHubError(409, "restore_record_count_mismatch", `${countMismatches.length} restored table counts do not match the backup manifest.`);
       }
 
+      // A backup can predate a later deletion. Re-apply the live D1 tombstone
+      // ledger to every restored intelligence link before the target is accepted.
+      const deletedSubjects = await this.context.backupClient.queryDatabase(
+        this.context.config.d1DatabaseId,
+        "SELECT subject_type, subject_ref FROM comms_hub_intelligence_subject_tombstones ORDER BY deleted_at, subject_type, subject_ref"
+      );
+      let privacyTombstonesConsidered = 0;
+      if (tableNames.has("comms_hub_decision_subject_links") && deletedSubjects.length) {
+        const batchSize = 40;
+        for (let offset = 0; offset < deletedSubjects.length; offset += batchSize) {
+          const batch = deletedSubjects.slice(offset, offset + batchSize);
+          const predicate = batch.map(() => "(subject_type = ? AND subject_ref = ?)").join(" OR ");
+          const params = batch.flatMap(({ subject_type, subject_ref }) => [subject_type, subject_ref]);
+          await this.context.backupClient.queryDatabase(target,
+            `DELETE FROM comms_hub_decision_subject_links WHERE ${predicate}`, params);
+          const remaining = await this.context.backupClient.queryDatabase(target,
+            `SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE ${predicate}`, params);
+          const count = Number(remaining[0]?.count ?? remaining[0]?.["COUNT(*)"] ?? 0);
+          if (count !== 0) throw new CommsHubError(409, "restore_privacy_tombstone_failed",
+            "Restored intelligence links remain for deleted subjects.");
+          privacyTombstonesConsidered += batch.length;
+        }
+      }
+
       const recordedObjects = await this.context.aiRepository.getBackupObjects(run.id);
       const manifestObjects = new Map((manifest.linkedObjects || []).map((object) => [object.sourceKey, object]));
       if (manifestObjects.size !== recordedObjects.length) {
@@ -278,6 +303,7 @@ export class CommsHubBackupService {
         recordCounts: restoredCounts,
         importedQueries: importResult?.result?.num_queries || importResult?.num_queries || null,
         linkedObjectsVerified: objectChecks.length,
+        privacyTombstonesConsidered,
         restoreBucket: this.context.config.r2RestoreBucketName,
       };
       await this.context.aiRepository.updateBackupRun(run.id, {
