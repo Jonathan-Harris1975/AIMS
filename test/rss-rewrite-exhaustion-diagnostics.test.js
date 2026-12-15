@@ -32,7 +32,7 @@ test("RSS rewrite exhaustion handles absent attempt evidence explicitly", () => 
 test("RSS fallback selects a different article and skips a tracked duplicate", () => {
   const attempted = new Set();
   const firstBatch = selectUnattemptedRssArticles([
-    { title: "Rejected story", link: "https://news.example/story/?utm_source=feed" },
+    { title: "Rejected story", link: "https://news.example/story/?utm_source=feed&utm_medium=email" },
   ], attempted);
 
   assert.equal(firstBatch.items.length, 1);
