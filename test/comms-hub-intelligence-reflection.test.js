@@ -77,6 +77,6 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   assert.equal(repeated.duplicate, true);
   assert.deepEqual(repeated.report.changesMade, []);
   assert.equal((await repository.latestIntelligenceReflection()).week_key, "2026-W51");
-  assert.equal(database.prepare(`SELECT retain_days FROM comms_hub_retention_policies WHERE policy_key='intelligence_reflection_365'`).get().retain_days, 365);
+  assert.equal(database.prepare(`SELECT retain_days FROM comms_hub_retention_policies WHERE policy_key=?`).get("intelligence_reflection_365").retain_days, 365);
   database.close();
 });

@@ -13,7 +13,8 @@
 0c15eae17ebac0da2ad3ead44a3310f69b5378e5:scripts/secret_scan.py:aws-access-token:110
 1bbb00a9d734e6acdb7bfcdfb39d645825759f74:test/comms-hub-prompt-security.test.js:generic-api-key:90
 
-# Confirmed false positives (6)
+# Confirmed false positives (7)
+afc09e596ebd72d4d9f2a25a6c7903da8f7d083a:test/comms-hub-intelligence-reflection.test.js:generic-api-key:83
 b28c2df8dc4f097dc32d8543b03257714b98e01b:config/.env.example:generic-api-key:141
 dd24d3e0ad6f9b13ceff549740497f70d2523953:.env.example:generic-api-key:100
 60087bb07c7e25474e2a2092e6cf2b78bea834f8:BUILD-REPORT.md:generic-api-key:53
