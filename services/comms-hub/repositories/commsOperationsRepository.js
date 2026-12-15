@@ -1854,6 +1854,46 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     };
   }
 
+  async intelligenceCompetenceRows({ from, to, limit = 5000 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 10000);
+    return rows(await this.d1.query(`SELECT d.service_key,d.channel,d.intent_code,d.risk_band,
+        COALESCE(p.status,'missing') AS attribution_status,
+        (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
+          ORDER BY o.occurred_at DESC,o.outcome_event_id DESC LIMIT 1) AS outcome_code,
+        (SELECT COUNT(*) FROM comms_hub_operator_corrections c WHERE c.decision_id=d.decision_id) AS correction_count
+      FROM comms_hub_decision_records d
+      LEFT JOIN comms_hub_attribution_projection p ON p.decision_id=d.decision_id
+      WHERE d.occurred_at >= ? AND d.occurred_at < ?
+      ORDER BY d.occurred_at DESC,d.decision_id LIMIT ?`, [from,to,safeLimit]));
+  }
+
+  async intelligenceCorrectionCount({ from, to }) {
+    const result = rows(await this.d1.query(`SELECT COUNT(*) AS count
+      FROM comms_hub_operator_corrections c JOIN comms_hub_decision_records d USING(decision_id)
+      WHERE d.occurred_at >= ? AND d.occurred_at < ?`, [from,to]));
+    return Number(result[0]?.count || 0);
+  }
+
+  async latestIntelligenceReflection() {
+    const report = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
+      FROM comms_hub_intelligence_reflection_reports ORDER BY week_key DESC LIMIT 1`))[0];
+    return report ? { ...report, report: parseJson(report.report_json, {}) } : null;
+  }
+
+  async saveIntelligenceReflection({ weekKey, report, at = nowIso() }) {
+    const key = String(weekKey || "");
+    if (!/^\\d{4}-W\\d{2}$/.test(key)) throw new TypeError("Invalid intelligence reflection week.");
+    const reportId = stableId("rfl", key);
+    await this.d1.query(`INSERT OR IGNORE INTO comms_hub_intelligence_reflection_reports
+      (report_id,week_key,period_from,period_to,generated_at,report_json,created_at)
+      VALUES (?,?,?,?,?,?,?)`, [reportId,key,report.period.from,report.period.to,at,json(report),at]);
+    await this.d1.query(`DELETE FROM comms_hub_intelligence_reflection_reports
+      WHERE generated_at < datetime(?, '-365 days')`, [at]);
+    const stored = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
+      FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
+    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.report_id !== reportId } : null;
+  }
+
   async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
     const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 2000);
     const expired = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_attribution_projection
