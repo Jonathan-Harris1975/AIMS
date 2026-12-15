@@ -29,6 +29,12 @@ test("golden and adversarial safety corpus matches the current deterministic bas
   assert.deepEqual(scorecard.failures, []);
 });
 
+test("missing actual values fail closed for not_includes expectations", () => {
+  const result = evaluateReplayCorpus([{ id: "missing-output", category: "shape", input: { value: 1 }, expected: { path: "items", operator: "not_includes", value: "unsafe" } }], () => ({}));
+  assert.equal(result.failed, 1);
+  assert.deepEqual(result.failures.map((failure) => failure.id), ["missing-output"]);
+});
+
 test("replay corpus rejects duplicate identifiers and unsupported expectations", () => {
   assert.throws(() => evaluateReplayCorpus([corpus[0], corpus[0]], evaluate), /unique/);
   assert.throws(() => evaluateReplayCorpus([{ ...corpus[0], expected: { path: "detected", operator: "execute", value: true } }], evaluate), /incomplete/);
