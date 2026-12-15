@@ -1891,7 +1891,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       WHERE generated_at < datetime(?, '-365 days')`, [at]);
     const stored = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
       FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
-    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.report_id !== reportId } : null;
+    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.report_json !== json(report) } : null;
   }
 
   async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
