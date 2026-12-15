@@ -427,4 +427,7 @@ test("Comms Hub and Outreach intelligence capture default to disabled", () => {
   const config = loadCommsHubConfig({}, { requireEnabled: false });
   assert.equal(config.intelligenceLedgerEnabled, false);
   assert.equal(config.outreachIntelligenceLedgerEnabled, false);
+  assert.equal(config.outreachEnabled, false);
+  const outreachEnabled = loadCommsHubConfig({ AIMS_OPERATION_OUTREACH_ENABLED: "true" });
+  assert.equal(outreachEnabled.outreachEnabled, true);
 });

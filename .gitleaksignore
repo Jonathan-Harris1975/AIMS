@@ -13,7 +13,8 @@
 0c15eae17ebac0da2ad3ead44a3310f69b5378e5:scripts/secret_scan.py:aws-access-token:110
 1bbb00a9d734e6acdb7bfcdfb39d645825759f74:test/comms-hub-prompt-security.test.js:generic-api-key:90
 
-# Confirmed false positives (6)
+# Confirmed false positives (7)
+afc09e596ebd72d4d9f2a25a6c7903da8f7d083a:test/comms-hub-intelligence-reflection.test.js:generic-api-key:83
 b28c2df8dc4f097dc32d8543b03257714b98e01b:config/.env.example:generic-api-key:141
 dd24d3e0ad6f9b13ceff549740497f70d2523953:.env.example:generic-api-key:100
 60087bb07c7e25474e2a2092e6cf2b78bea834f8:BUILD-REPORT.md:generic-api-key:53
@@ -21,8 +22,9 @@ dd24d3e0ad6f9b13ceff549740497f70d2523953:.env.example:generic-api-key:100
 633e664ab85a4f14f69dd0c073de7b3bebe4d82f:services/rss-feed-creator/rewrite-pipeline.js:generic-api-key:89
 8946d2541c9f1f1929477790e5c1b9b920ac21e0:services/shared/utils/r2-client.js:generic-api-key:97
 
-# SQL policy identifier reviewed 2026-12-15 (1)
+# SQL policy identifiers reviewed 2026-12-15 (2); both are non-secret retention keys
 afc09e596ebd72d4d9f2a25a6c7903da8f7d083a:test/comms-hub-intelligence-reflection.test.js:generic-api-key:83
+e4640b666e3f085a263a9a69c32a6b5170dca76b:test/comms-hub-housekeeping.test.js:generic-api-key:86
 
 # Documentation placeholders (22)
 2b5697879364e3822fd62d08e177aee05aeb87da:README.md:curl-auth-header:206

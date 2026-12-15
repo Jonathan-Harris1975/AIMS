@@ -1,5 +1,6 @@
 import express from "express";
 import { log } from "../../../logger.js";
+import { buildCapabilityRegistry, buildIntelligenceState, calculateCompetenceCells } from "../../shared/intelligence/selfModel.js";
 import { recordProviderOutcome } from "../../shared/utils/operationalExcellence.js";
 import { getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { booleanValue, effectiveChatEnabled, getCommsHubReadiness, loadCommsHubConfig, SOCIAL_CHANNEL_CAPABILITIES } from "../config.js";
@@ -74,6 +75,40 @@ function requireReady(runtimeReadinessProvider) {
     });
   }
   return runtime;
+}
+
+async function readIntelligenceSelfModel(active, { from, to }) {
+  const enabled = active.config?.intelligenceLedgerEnabled === true;
+  const competence = enabled
+    ? await active.operationsRepository.intelligenceCompetenceRows({ from, to })
+    : { rows: [], total: 0, truncated: false };
+  const competenceCells = calculateCompetenceCells(competence.rows);
+  const configuredChannels = [];
+  if (active.config?.chatEnabled === true) configuredChannels.push("chat");
+  if (active.config?.emailEnabled === true) configuredChannels.push("email");
+  if (active.config?.formOrchestrationEnabled === true) configuredChannels.push("form");
+  if (active.config?.outreachEnabled === true) configuredChannels.push("outreach");
+  for (const [channel, capability] of Object.entries(SOCIAL_CHANNEL_CAPABILITIES)) {
+    if (active.config?.zernioFamilies?.[capability.family]?.enabled === true) configuredChannels.push(channel);
+  }
+  const providerCapabilities = Object.fromEntries(Object.entries(SOCIAL_CHANNEL_CAPABILITIES)
+    .map(([channel, capability]) => [channel, { family: capability.family }]));
+  const capabilities = buildCapabilityRegistry({
+    enabledChannels: configuredChannels,
+    providerCapabilities,
+  });
+  let workerHealth = null;
+  try { workerHealth = await active.workerHeartbeatService?.getHealth?.() || null; } catch { workerHealth = null; }
+  return buildIntelligenceState({
+    capabilities,
+    competenceCells,
+    workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
+    attribution: enabled ? {
+      available: true, period: { from, to }, measuredRows: competence.rows.length,
+      decisionsInWindow: competence.total, truncated: competence.truncated,
+    } : { available: false, status: "disabled" },
+    generatedAt: to,
+  });
 }
 
 export function createCommsHubRouter({
@@ -1316,8 +1351,10 @@ export function createCommsHubRouter({
 
   router.post("/maintenance/run", permit("manage_retention"), async (req, res, next) => {
     try {
+      const runType = String(req.body?.runType || "monthly");
+      if (!["daily", "monthly"].includes(runType)) throw new CommsHubError(400, "housekeeping_run_type_invalid", "Housekeeping run type is invalid.");
       const result = await contextProvider().housekeepingService.run({
-        runType: "monthly",
+        runType,
         actor: authenticatedActor(req),
         dryRun: req.body?.dryRun === true,
         confirmation: String(req.body?.confirmation || ""),
@@ -1393,9 +1430,14 @@ export function createCommsHubRouter({
       const to = req.query.to || new Date().toISOString();
       const parsedTo = Date.parse(to);
       const from = req.query.from || (Number.isFinite(parsedTo) ? new Date(parsedTo - 7 * 86400000).toISOString() : to);
-      const digest = await contextProvider().metricsService.getIntelligenceDigest({ from, to });
+      const active = contextProvider();
+      const digest = await active.metricsService.getIntelligenceDigest({ from, to });
+      const modelFrom = Number.isFinite(parsedTo) ? new Date(parsedTo - 90 * 86400000).toISOString() : to;
+      const selfModel = await readIntelligenceSelfModel(active, { from: modelFrom, to });
+      let reflection = null;
+      try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
       res.set("Cache-Control", "no-store");
-      return res.json({ ok: true, digest });
+      return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null });
     } catch (error) { next(error); }
   });
 
@@ -1404,6 +1446,26 @@ export function createCommsHubRouter({
       const to = req.query.to || new Date().toISOString();
       const from = req.query.from || new Date(Date.parse(to) - 30 * 86400000).toISOString();
       return res.json({ ok: true, metrics: await contextProvider().metricsService.getIntelligence({ from, to }) });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/self-model", permit("read_metrics"), async (_req, res, next) => {
+    try {
+      const active = contextProvider();
+      const to = new Date().toISOString();
+      const from = new Date(Date.now() - 90 * 86400000).toISOString();
+      const state = await readIntelligenceSelfModel(active, { from, to });
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, state });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/self-audit/latest", permit("read_metrics"), async (_req, res, next) => {
+    try {
+      const active = contextProvider();
+      const report = await active.operationsRepository.latestIntelligenceReflection();
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, available: Boolean(report), report: report?.report || null });
     } catch (error) { next(error); }
   });
 
