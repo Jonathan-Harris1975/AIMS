@@ -183,7 +183,7 @@ test("private editorial brief and manual topic policy cannot leak into public re
   assert.equal(shouldSearchMiniSeriesPublicTopic({ effectiveTopicSeed: "private editorial brief" }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ suppliedSources: true }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, publicSearchQuery: "" }), false);
-  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, publicSearchQuery: "publicly approved query" }), true);
+  assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, effectiveTopicSeed: "required brief topic", publicSearchQuery: "publicly approved query" }), true);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ topicRequired: true, effectiveTopicSeed: "", publicSearchQuery: "publicly approved query" }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({ suppliedSources: true, publicSearchQuery: "publicly approved query" }), false);
   assert.equal(shouldSearchMiniSeriesPublicTopic({}), true);
