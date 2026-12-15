@@ -136,6 +136,7 @@ test("deleting a contact preserves linked conversations without broken contact r
   assert.equal(replacement.phone, null);
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE decision_id='dec-contact-delete'`).results[0].count, 0);
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_id='dec-contact-delete'`).results[0].count, 1);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_intelligence_subject_tombstones`).results[0].count, 3);
 });
 
 test("conversation deletion removes the conversation and its message history", async () => {
@@ -182,6 +183,7 @@ test("outreach suppression irreversibly unlinks Comms Hub decision references", 
 
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE decision_id='dec-suppression'`).results[0].count, 0);
   assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_id='dec-suppression'`).results[0].count, 1);
+  assert.equal(d1.query(`SELECT COUNT(*) AS count FROM comms_hub_intelligence_subject_tombstones`).results[0].count, 3);
 });
 
 test("intelligence facts are content-free and append-only", () => {
