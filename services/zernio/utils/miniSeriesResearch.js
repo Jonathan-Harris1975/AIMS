@@ -59,7 +59,9 @@ export function independentMiniSeriesPublishers(sources) {
 // Only built-in public topics can leave AIMS; explicit and private briefs stay local.
 export function shouldSearchMiniSeriesPublicTopic({ suppliedSources, effectiveTopicSeed, topicRequired, publicSearchQuery } = {}) {
   if (suppliedSources) return false;
-  if (topicRequired || effectiveTopicSeed) return Boolean(String(publicSearchQuery || "").trim());
+  if (topicRequired || effectiveTopicSeed) {
+    return Boolean(String(effectiveTopicSeed || "").trim() && String(publicSearchQuery || "").trim());
+  }
   return true;
 }
 
