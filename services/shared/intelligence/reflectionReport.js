@@ -12,7 +12,12 @@ export function buildReflectionReport({ periodStart, periodEnd, scorecard, compe
       baselineId: scorecard.baselineId, total: scorecard.total, passed: scorecard.passed,
       failed: scorecard.failed, score: scorecard.score,
     }),
-    competence: Object.freeze({ cellCount: competenceCells.length, degraded, insufficientData: competenceCells.filter((cell) => cell.status === "insufficient_data").length, truncated: dataTruncated === true }),
+    competence: Object.freeze({
+      cellCount: competenceCells.length,
+      degraded,
+      insufficientData: competenceCells.filter((cell) => cell.status === "insufficient_data").length,
+      truncated: dataTruncated === true,
+    }),
     operatorCorrections: Math.max(0, Number(overrides) || 0),
     changesMade: [],
     alerts: Object.freeze(degraded.map((cell) => ({ type: "competence_degraded", ...cell }))),
