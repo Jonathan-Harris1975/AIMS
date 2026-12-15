@@ -315,12 +315,21 @@ test("a later autonomous reply confounds an earlier pending attribution", async 
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='confounded'").results[0].count, 1);
 });
 
-test("weekly intelligence digest distinguishes disabled capture from measured zero", async () => {
+test("weekly intelligence digest distinguishes disabled capture, measured zero and observed counts", async () => {
+  const metrics = {
+    period: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" },
+    queryComplete: true,
+    decisions: [
+      { action_class: "held", count: 2 },
+      { action_class: "autonomous", count: 3 },
+      { action_class: "outreach_send", count: 1 },
+    ],
+    outcomes: [{ outcome_code: "visitor_resolved", count: 4 }],
+    attribution: { pending: 1, observed: 4, expired_no_signal: 0, confounded: 1, missing: 0 },
+    corrections: [{ correction_category: "tone", count: 2 }],
+  };
   const context = { config: { intelligenceLedgerEnabled: false }, operationsRepository: {
-    async intelligenceMetrics() {
-      return { period: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" },
-        queryComplete: true, decisions: [], outcomes: [], attribution: { pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 0 }, corrections: [] };
-    },
+    async intelligenceMetrics() { return metrics; },
   } };
   const service = new CommsHubMetricsService({ context });
   const range = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" };
@@ -334,11 +343,35 @@ test("weekly intelligence digest distinguishes disabled capture from measured ze
   context.config.intelligenceLedgerEnabled = true;
   const measured = await service.getIntelligenceDigest(range);
   assert.equal(measured.enabled, true);
-  assert.deepEqual(measured.handled, { total: 0, byAction: { held: 0, reviewed: 0, autonomous: 0, outreach_send: 0, outreach_reply: 0 } });
-  assert.deepEqual(measured.attribution, { pending: 0, observed: 0, expired_no_signal: 0, confounded: 0, missing: 0 });
-  assert.deepEqual(measured.corrections, { total: 0, byCategory: [] });
+  assert.deepEqual(measured.handled, {
+    total: 6,
+    byAction: { held: 2, reviewed: 0, autonomous: 3, outreach_send: 1, outreach_reply: 0 },
+  });
+  assert.deepEqual(measured.outcomes, { total: 4 });
+  assert.deepEqual(measured.attribution, metrics.attribution);
+  assert.deepEqual(measured.corrections, { total: 2, byCategory: metrics.corrections });
   assert.equal(measured.learnedChanges.state, "not_active");
+  assert.equal(measured.learnedChanges.count, 0);
   assert.equal(measured.cost.state, "not_recorded");
+});
+
+test("a later reply after a chat attribution deadline does not confound the earlier decision", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const first = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "deadline-first"),
+  });
+  await repository.expireIntelligenceAttributions({ now: "2026-12-01T11:00:00.000Z" });
+  await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T11:20:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "deadline-second"),
+  });
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [first.decisionId]).results[0].status, "expired_no_signal");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE decision_id=? AND status='confounded'", [first.decisionId]).results[0].count, 0);
 });
 
 test("intelligence digest route requires read metrics access and returns the digest contract", async () => {
