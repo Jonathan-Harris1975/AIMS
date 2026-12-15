@@ -7,9 +7,4 @@ CREATE TABLE IF NOT EXISTS comms_hub_intelligence_subject_tombstones (
   PRIMARY KEY(subject_type, subject_ref)
 );
 
-CREATE TRIGGER IF NOT EXISTS trg_comms_hub_intelligence_tombstone_unlinked_subject
-BEFORE DELETE ON comms_hub_decision_subject_links
-BEGIN
-  INSERT OR IGNORE INTO comms_hub_intelligence_subject_tombstones(subject_type,subject_ref,deleted_at)
-  VALUES (OLD.subject_type, OLD.subject_ref, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
-END;
+CREATE TRIGGER IF NOT EXISTS trg_comms_hub_intelligence_tombstone_unlinked_subject BEFORE DELETE ON comms_hub_decision_subject_links BEGIN INSERT OR IGNORE INTO comms_hub_intelligence_subject_tombstones(subject_type,subject_ref,deleted_at) VALUES (OLD.subject_type, OLD.subject_ref, strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;
