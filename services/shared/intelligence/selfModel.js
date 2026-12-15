@@ -2,6 +2,14 @@ const CHANNELS = Object.freeze(["chat", "email", "form", "facebook", "instagram"
 const SUCCESS_SIGNALS = new Set(["resolved", "accepted", "published", "converted", "helpful"]);
 const HARM_SIGNALS = new Set(["complaint", "opt_out", "wrong_autonomous_action", "privacy_incident", "policy_breach"]);
 
+// Only non-sensitive provider metadata may be published in the capability
+// registry. Never spread caller-supplied provider objects, which can carry
+// resolved credentials (e.g. apiKey / webhookSecret) from service config.
+function safeProviderCapability(provider) {
+  const family = typeof provider?.family === "string" ? provider.family.trim() : "";
+  return family ? { family } : {};
+}
+
 export function buildCapabilityRegistry({ enabledChannels = [], providerCapabilities = {}, featureFlags = {} } = {}) {
   const enabled = new Set(enabledChannels.map((item) => String(item).toLowerCase()));
   return Object.freeze({
@@ -13,7 +21,7 @@ export function buildCapabilityRegistry({ enabledChannels = [], providerCapabili
       supported: true,
       configured: enabled.has(channel),
       allowedActions: Object.freeze(channel === "outreach" ? ["qualify", "hold", "send_controlled"] : ["reply", "hold", "handoff"]),
-      provider: Object.freeze({ ...(providerCapabilities[channel] || {}) }),
+      provider: Object.freeze(safeProviderCapability(providerCapabilities[channel])),
       behaviourEnabled: featureFlags[`${channel}_intelligence_enabled`] === true,
       safetyMode: "deterministic_gates_preserved",
     }))),

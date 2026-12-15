@@ -91,7 +91,7 @@ async function readIntelligenceSelfModel(active, { from, to }) {
     if (active.config?.zernioFamilies?.[capability.family]?.enabled === true) configuredChannels.push(channel);
   }
   const providerCapabilities = Object.fromEntries(Object.entries(SOCIAL_CHANNEL_CAPABILITIES)
-    .map(([channel, capability]) => [channel, active.config?.zernioFamilies?.[capability.family] || {}]));
+    .map(([channel, capability]) => [channel, { family: capability.family }]));
   const capabilities = buildCapabilityRegistry({
     enabledChannels: configuredChannels,
     providerCapabilities,
