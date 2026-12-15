@@ -79,11 +79,21 @@ function requireReady(runtimeReadinessProvider) {
 
 async function readIntelligenceSelfModel(active, { from, to }) {
   const enabled = active.config?.intelligenceLedgerEnabled === true;
-  const rows = enabled ? await active.operationsRepository.intelligenceCompetenceRows({ from, to }) : [];
-  const competenceCells = calculateCompetenceCells(rows);
+  const competence = enabled
+    ? await active.operationsRepository.intelligenceCompetenceRows({ from, to })
+    : { rows: [], total: 0, truncated: false };
+  const competenceCells = calculateCompetenceCells(competence.rows);
+  const configuredChannels = [];
+  if (active.config?.chatEnabled === true) configuredChannels.push("chat");
+  if (active.config?.emailEnabled === true) configuredChannels.push("email");
+  if (active.config?.formOrchestrationEnabled === true) configuredChannels.push("form");
+  for (const [channel, capability] of Object.entries(SOCIAL_CHANNEL_CAPABILITIES)) {
+    if (active.config?.zernioFamilies?.[capability.family]?.enabled === true) configuredChannels.push(channel);
+  }
+  if (active.config?.outreachIntelligenceLedgerEnabled === true) configuredChannels.push("outreach");
   const capabilities = buildCapabilityRegistry({
-    enabledChannels: ["chat", "email", "form", "facebook", "instagram", "youtube", "outreach"],
-    providerCapabilities: active.config?.providerCapabilities || {},
+    enabledChannels: configuredChannels,
+    providerCapabilities: active.config?.zernioFamilies || {},
   });
   let workerHealth = null;
   try { workerHealth = await active.workerHeartbeatService?.getHealth?.() || null; } catch { workerHealth = null; }
@@ -91,7 +101,7 @@ async function readIntelligenceSelfModel(active, { from, to }) {
     capabilities,
     competenceCells,
     workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
-    attribution: enabled ? { available: true, period: { from, to }, measuredRows: rows.length } : { available: false, status: "disabled" },
+    attribution: enabled ? { available: true, period: { from, to }, measuredRows: competence.total, truncated: competence.truncated } : { available: false, status: "disabled" },
     generatedAt: to,
   });
 }
@@ -1336,22 +1346,13 @@ export function createCommsHubRouter({
 
   router.post("/maintenance/run", permit("manage_retention"), async (req, res, next) => {
     try {
+      const runType = String(req.body?.runType || "monthly");
+      if (!["daily", "monthly"].includes(runType)) throw new CommsHubError(400, "housekeeping_run_type_invalid", "Housekeeping run type is invalid.");
       const result = await contextProvider().housekeepingService.run({
-        runType: "monthly",
+        runType,
         actor: authenticatedActor(req),
         dryRun: req.body?.dryRun === true,
         confirmation: String(req.body?.confirmation || ""),
-      });
-      return res.json(result);
-    } catch (error) { next(error); }
-  });
-
-  router.post("/maintenance/daily", permit("manage_retention"), async (req, res, next) => {
-    try {
-      const result = await contextProvider().housekeepingService.run({
-        runType: "daily",
-        actor: authenticatedActor(req),
-        dryRun: req.body?.dryRun === true,
       });
       return res.json(result);
     } catch (error) { next(error); }
@@ -1426,7 +1427,7 @@ export function createCommsHubRouter({
       const from = req.query.from || (Number.isFinite(parsedTo) ? new Date(parsedTo - 7 * 86400000).toISOString() : to);
       const active = contextProvider();
       const digest = await active.metricsService.getIntelligenceDigest({ from, to });
-      const modelFrom = new Date(Date.parse(to) - 90 * 86400000).toISOString();
+      const modelFrom = Number.isFinite(parsedTo) ? new Date(parsedTo - 90 * 86400000).toISOString() : to;
       const selfModel = await readIntelligenceSelfModel(active, { from: modelFrom, to });
       let reflection = null;
       try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
