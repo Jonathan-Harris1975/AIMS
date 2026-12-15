@@ -1781,6 +1781,29 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
             SELECT ?,'comms_contact',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
           params: [decisionId,contactId,at,decisionId],
         });
+        if (outcome === "auto_sent") {
+          const earlier = rows(await this.d1.query(`SELECT d.decision_id FROM comms_hub_decision_records d
+            JOIN comms_hub_decision_subject_links l ON l.decision_id=d.decision_id
+              AND l.subject_type='comms_conversation' AND l.subject_ref=?
+            JOIN comms_hub_attribution_projection p ON p.decision_id=d.decision_id
+            WHERE p.status='pending' AND julianday(d.occurred_at) < julianday(?)
+              AND p.due_at IS NOT NULL AND julianday(p.due_at) > julianday(?)
+            ORDER BY d.occurred_at, d.decision_id`, [conversationId, at, at]));
+          for (const prior of earlier) {
+            const statusEventId = stableId("ats", prior.decision_id, "confounded", decisionId);
+            statements.push(
+              { sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events
+                (status_event_id,decision_id,status,reason_code,occurred_at)
+                SELECT ?,?,'confounded','subsequent_autonomous_reply',?
+                WHERE EXISTS (SELECT 1 FROM comms_hub_attribution_projection
+                  WHERE decision_id=? AND status='pending' AND julianday(due_at) > julianday(?))`,
+                params: [statusEventId, prior.decision_id, at, prior.decision_id, at] },
+              { sql: `UPDATE comms_hub_attribution_projection SET status='confounded',updated_at=?
+                WHERE decision_id=? AND status='pending' AND julianday(due_at) > julianday(?)`,
+                params: [at, prior.decision_id, at] },
+            );
+          }
+        }
         await this.d1.batch(statements);
         const stored = rows(await this.d1.query(
           `SELECT decision_id FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?`,
