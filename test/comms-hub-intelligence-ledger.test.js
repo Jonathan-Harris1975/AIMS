@@ -394,3 +394,29 @@ test("intelligence digest route requires read metrics access and returns the dig
   const invalidRange = await request(app).get("/comms-hub/intelligence/digest?to=not-a-date");
   assert.equal(invalidRange.status, 400);
 });
+
+
+test("Phase 1 action inventory covers every Comms Hub autonomy and Outreach dispatch capture call site", () => {
+  const inventory = [
+    ["../services/comms-hub/replyDraftService.js", "recordAutonomyOutcome?.({", 3],
+    ["../services/comms-hub/governanceService.js", "recordAutonomyOutcome?.({", 1],
+    ["../services/comms-hub/formProcessingService.js", "recordAutonomyOutcome?.({", 1],
+    ["../services/comms-hub/aiWorkflowService.js", "recordAutonomyOutcome?.({", 1],
+    ["../services/outreach/services/controlledDispatchWorker.js", "recordIntelligenceDecision?.({", 1],
+  ];
+  for (const [path, callName, expectedCount] of inventory) {
+    const source = readFileSync(new URL(path, import.meta.url), "utf8");
+    const occurrences = source.split(callName).length - 1;
+    assert.equal(occurrences, expectedCount, `${path} capture call-site inventory changed`);
+    const blocks = [...source.matchAll(new RegExp(callName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([\\s\\S]*?)\\}\\);", "g"))];
+    assert.equal(blocks.length, expectedCount);
+    for (const [, block] of blocks) {
+      assert.match(block, /sourceRef:/);
+      if (callName.startsWith("recordAutonomyOutcome")) assert.match(block, /ledgerEnabled:/);
+    }
+  }
+  const commsTests = readFileSync(new URL("./comms-autonomy-newsletter-verification.test.js", import.meta.url), "utf8");
+  const outreachTests = readFileSync(new URL("./outreach-controlled-background-dispatch.test.js", import.meta.url), "utf8");
+  assert.match(commsTests, /assert\.equal\(d1\.db\.prepare\("SELECT COUNT\(\*\) AS n FROM comms_hub_decision_records"\)\.get\(\)\.n, 1\)/);
+  assert.match(outreachTests, /Outreach ledger capture records only processed dispatch outcomes/);
+});
