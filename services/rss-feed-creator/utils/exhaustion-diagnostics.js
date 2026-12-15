@@ -1,3 +1,54 @@
+import { createHash } from "node:crypto";
+
+function normaliseSourceUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return "";
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(?:utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
+    }
+    if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "");
+    url.searchParams.sort();
+    return url.href;
+  } catch {
+    return String(value || "").trim();
+  }
+}
+
+export function rssArticleIdentity(item = {}) {
+  const url = normaliseSourceUrl(item?.shortUrl || item?.link || item?.guid || item?.shortGuid);
+  if (url) return `url:${url}`;
+  const title = String(item?.shortTitle || item?.title || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!title) return "";
+  const published = String(item?.pubDate || item?.publishedAt || "").trim();
+  return `title:${title}|published:${published}`;
+}
+
+export function rssArticleFingerprint(item = {}) {
+  const identity = rssArticleIdentity(item);
+  return identity ? createHash("sha256").update(identity).digest("hex").slice(0, 12) : null;
+}
+
+export function selectUnattemptedRssArticles(items = [], attempted = new Set()) {
+  const fresh = [];
+  const fingerprints = [];
+  let repeated = 0;
+  for (const item of Array.isArray(items) ? items : []) {
+    const identity = rssArticleIdentity(item);
+    if (identity && attempted.has(identity)) {
+      repeated += 1;
+      continue;
+    }
+    if (identity) {
+      attempted.add(identity);
+      fingerprints.push(rssArticleFingerprint(item));
+    }
+    fresh.push(item);
+  }
+  return { items: fresh, repeated, fingerprints };
+}
+
 export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPublishableItems = 1 } = {}) {
   const attempts = Array.isArray(attemptSummaries) ? attemptSummaries : [];
   const details = attempts.map((attempt) => {
@@ -8,7 +59,16 @@ export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPubli
       .filter(([, count]) => Number(count) > 0)
       .map(([reason, count]) => `${reason}:${Number(count)}`)
       .join(",") || "none";
-    return `#${Number(attempt?.attempt) || "?"} sources=${sources} safe=${safe} rejected=${rejected} phase3=${String(attempt?.phase3Status || "unknown")} reasons=${reasons}`;
+    const fingerprints = Array.isArray(attempt?.sourceFingerprints)
+      ? attempt.sourceFingerprints.slice(0, 8).filter((value) => /^[a-f0-9]{12}$/.test(value)).join(",")
+      : "";
+    const sourceEvidence = fingerprints ? ` fingerprints=${fingerprints}` : "";
+    const repeated = Number(attempt?.repeatSourcesSkipped) || 0;
+    return [
+      `#${Number(attempt?.attempt) || "?"} sources=${sources} safe=${safe} rejected=${rejected}`,
+      `repeatedSkipped=${repeated} phase3=${String(attempt?.phase3Status || "unknown")}`,
+      `reasons=${reasons}${sourceEvidence}`,
+    ].join(" ");
   });
   const error = new Error(
     `Phase 3 blocked all RSS rewrite fallback batches; nothing safe to publish. ` +
