@@ -126,3 +126,43 @@ This change prevents reintroduction of tombstoned intelligence links during a va
 - Restore validation applies current primary-D1 tombstones in bounded parameter batches after validating the source export's manifest/counts; it verifies no matching decision links remain before marking restore validation successful.
 - Added live contact deletion/suppression tombstone assertions and a pre-deletion backup restore regression test.
 - Exact-head CI is in progress; this candidate is not yet accepted evidence. Historical R2 SQL blobs still contain their original bytes and this candidate does not physically rewrite them. Keep that retention/deletion issue explicit until an approved policy and verified implementation resolve it.
+
+
+## Current evidence update — 15 December 2026, 03:38 UTC
+
+This section supersedes the 01:45 UTC status text above wherever it describes repository heads, PR state, migration state, deployment verification or completion.
+
+### Repository and review state
+
+- AIMS main is 47630fe5ab0fc204b16025b8c66f24370574a208; PR #677 merged the Phase 0 audit and additive tombstone/restore overlay implementation. AIMS-UI main is df8051cdccf2ef4e8d4571e80df606dccdcf06b2; PR #293 merged the authenticated correction client and read-only digest surface.
+- Current AIMS open PRs are #678 and #679. AIMS-UI has no open PRs. #679 adds action-capture inventory and runtime assertions; its exact-head AIMS CI run 49450289761, CodeQL run 49450289654, security/repository-quality run 49450289726, Item 6 hardening run 49450289614 and Trusted autonomy admission are green at head e05bb3f34ffccce44b46e888169c0c3553fbd3fc. It has no review threads. Merge eligibility must be checked again immediately before merge.
+- #678 remains blocked: its exact-head Trusted autonomy admission classified changes to migration 0034 and the migration manifest as required_owner / high risk, and AIMS CI has no run for that head. It also edits the already-applied migration file. Do not merge a changed checksum for migration 0034; reconcile this branch without changing an applied migration or bypassing admission. The owner identity was verified as Jonathan-Harris1975, but no review has been submitted for #678.
+- A Cloudflare Workers build check can be attached to a PR head; that check alone does not establish that the production deployment serves that SHA. Current production version attribution and live API/UI health have not been independently confirmed here.
+
+### Live Cloudflare state checked read-only
+
+- Primary D1 database-comms-hub (1c926f7c-4c5d-4fac-b26d-839db5e6c66e) records migration 0034_intelligence_subject_deletion_tombstones applied at 2026-12-15T02:32:06.369Z, after 0033, 0032 and 0031.
+- Restore D1 COMMS_HUB_RESTORE_DATABASE (2daeac6b-2c4e-4e74-b710-2c72bf7f94ff) remains at 0031_guest_article_controlled_outbox; it has none of the intelligence ledger/tombstone tables. Do not run restore or claim operational restore parity until the supported migration/restore procedure is completed and verified.
+- R2 buckets comms-hub, comms-hub-private and comms-hub-restore exist. Observed lifecycle rules abort incomplete multipart uploads after seven days; no object-expiry or physical deletion policy was observed. The tombstone overlay protects a validated restore only while the primary tombstone ledger is available; it does not erase historical R2 object bytes.
+- AIMS and AIMS-UI Worker names and their D1 bindings were observed in the prior read-only inventory; current live build-to-production SHA attribution and live gateway-to-AIMS request health remain unverified. No secret values were read.
+- Koyeb release metadata, minimum-instance check and effective runtime flags remain unverified because this environment has no Koyeb credentials/release metadata. Source defaults for both intelligence capture flags are false; effective deployed values are not claimed.
+
+### Phase 0 design gate disposition
+
+The audit verified the Section 3 statements against source and tests, corrected the projection/append-only distinction, and mapped safety, prompt-security, separation of Comms Hub replies from Outreach, dispatch caps/suppression/consent, London scheduling bounds, ZDR routing, MAST-only scheduling, content-free/idempotent ledger capture, fixed-category correction capture, deletion and restore validation, and backup integrity. The signal/attribution taxonomy and deadlines, distinction among missing/pending/expired/confounded/measured-zero/unavailable, D1 and authenticated AIMS API ownership, UI request/response contract, default-off rollout, metrics and rollback are specified above.
+
+Phase 0 evidence review is complete. Phase 1 source and exact-head CI coverage are implemented for the merged scope, but do not describe production as operationally ready while #678's migration/check gate, restore D1 parity, live flags, deployment attribution and live integration remain unresolved. Historical backup bytes remain retained. The rolling 90-day outcome criteria are not yet measurable.
+
+### Phase 1 acceptance ledger
+
+| Criterion | Evidence at this cut |
+|---|---|
+| D1 decision/outcome/attribution schema and authenticated API contract | Merged AIMS main; migrations 0032–0034 recorded on primary D1; restore D1 remains at 0031. |
+| Default-off, content-free and idempotent capture; held/send/Outreach path inventory and action evidence | Merged capture implementation plus #679 exact-head runtime and inventory tests; #679 must be rechecked and merged. |
+| Attribution deadlines, expiry, confounding and missing-versus-zero metrics | Merged AIMS implementation and passing AIMS CI; no learning or behaviour-change flag enabled by this work. |
+| Correction endpoint and operator correction/digest flow | AIMS #677 and AIMS-UI #293 merged; exact AIMS contract is authoritative. |
+| Live deletion and restore overlay | Merged migration 0034 and restore validation code; primary D1 applied. Restore database is behind and physical deletion from historical R2 objects is not provided. |
+| Exact-head checks and open PR reconciliation | #679 checks listed above green; #678 admission failed/high risk and CI absent. Neither branch protection nor Trusted admission may be bypassed. |
+| Deployment and operational demonstration | Pending: production Worker SHA attribution, Koyeb gates/effective flags, restore database migration/restore exercise and gateway-to-AIMS health probe. |
+| Rolling 90-day outcome criteria | Pending; no qualifying 90-day operating window has elapsed. |
+
