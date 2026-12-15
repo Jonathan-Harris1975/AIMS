@@ -1346,6 +1346,17 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.post("/maintenance/daily", permit("manage_retention"), async (req, res, next) => {
+    try {
+      const result = await contextProvider().housekeepingService.run({
+        runType: "daily",
+        actor: authenticatedActor(req),
+        dryRun: req.body?.dryRun === true,
+      });
+      return res.json(result);
+    } catch (error) { next(error); }
+  });
+
   router.post("/maintenance/quarantine-review", permit("replay_quarantine"), async (req, res, next) => {
     try {
       const result = await contextProvider().housekeepingService.run({
