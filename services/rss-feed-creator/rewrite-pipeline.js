@@ -97,6 +97,7 @@ export async function endToEndRewrite() {
           phase3Status: "NO_NEW_SOURCE_ARTICLES",
           sourceFingerprints: [],
           repeatSourcesSkipped: selected.repeated,
+          unidentifiedSourcesSkipped: selected.unidentified,
         });
         continue;
       }
@@ -136,10 +137,6 @@ export async function endToEndRewrite() {
       lastQualitySummary = qualitySummary;
       let phase3QuarantineKey = null;
 
-      // Accumulate safe items before attempting quarantine so a storage failure
-      // while quarantining dropped items does not discard already-safe content.
-      accumulatedSafeItems.push(...(Array.isArray(rewrittenItems) ? rewrittenItems : []));
-
       if (droppedItems.length) {
         try {
           phase3QuarantineKey = await safeQuarantinePhase3Drops({
@@ -148,23 +145,28 @@ export async function endToEndRewrite() {
             sourceCount: newFeedItems.length,
             attempt,
           });
+          if (!phase3QuarantineKey) throw Object.assign(new Error("Phase 3 quarantine write failed"), { code: "phase3_quarantine_write_failed" });
         } catch (err) {
           const failureClass = String(err?.code || err?.name || "quarantine-error").slice(0, 60);
           warn("rss-feed-creator.pipeline.batch_attempt.quarantine_failed", { attempt, sourceCount: newFeedItems.length, failureClass });
           attemptSummaries.push({
             attempt,
             totalItems: newFeedItems.length,
-            rewrittenItems: rewrittenItems.length,
+            rewrittenItems: 0,
             droppedItems: droppedItems.length,
             phase3Status: "QUARANTINE_BATCH_ERROR",
             sourceFingerprints: selected.fingerprints,
             repeatSourcesSkipped: selected.repeated,
+            unidentifiedSourcesSkipped: selected.unidentified,
             failureClass,
           });
+          accumulatedSafeItems.push(...(Array.isArray(rewrittenItems) ? rewrittenItems : []));
           continue;
         }
         lastQuarantineKey = phase3QuarantineKey;
       }
+
+      accumulatedSafeItems.push(...(Array.isArray(rewrittenItems) ? rewrittenItems : []));
       const safeItems = dedupeRewrittenItems(accumulatedSafeItems);
       const tooManyQuarantined = droppedItems.length > quarantineFallbackThreshold;
       const enoughSafeItems = safeItems.length >= minPublishableItems;
@@ -178,6 +180,7 @@ export async function endToEndRewrite() {
         phase3QuarantineKey,
         sourceFingerprints: selected.fingerprints,
         repeatSourcesSkipped: selected.repeated,
+        unidentifiedSourcesSkipped: selected.unidentified,
         dropReasons: droppedItems.reduce((counts, item) => {
           const reason = String(item?.reason || "unknown").slice(0, 60);
           counts[reason] = (counts[reason] || 0) + 1;
