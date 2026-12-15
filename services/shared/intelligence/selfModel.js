@@ -10,7 +10,8 @@ export function buildCapabilityRegistry({ enabledChannels = [], providerCapabili
     capabilities: Object.freeze(CHANNELS.map((channel) => Object.freeze({
       service: channel === "outreach" ? "outreach" : "comms_hub",
       channel,
-      supported: enabled.has(channel),
+      supported: true,
+      configured: enabled.has(channel),
       allowedActions: Object.freeze(channel === "outreach" ? ["qualify", "hold", "send_controlled"] : ["reply", "hold", "handoff"]),
       provider: Object.freeze({ ...(providerCapabilities[channel] || {}) }),
       behaviourEnabled: featureFlags[`${channel}_intelligence_enabled`] === true,
