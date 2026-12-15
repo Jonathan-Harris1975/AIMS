@@ -127,8 +127,10 @@ export async function processOptimisation(key, intent, {
     if (!/^live$/i.test(current.publishingStatus || '')) {
       return { status: 'awaiting_publication' };
     }
-    // A click result or non-live status is not proof of submission of private keyword fields.
-    if (!intent.details.description && !Object.keys(intent.prices).length)
+    // A successful publish response is the submission acknowledgement; exact
+    // signed-in keyword readback below then proves the private fields persisted.
+    // An uncertain publish with keyword-only fields still needs stronger evidence.
+    if (!intent.submission?.published && !intent.details.description && !Object.keys(intent.prices).length)
       return { status: 'awaiting_submission_acknowledgement' };
     if (intent.details.description && norm(current.description) !== norm(intent.details.description)) return { status: 'awaiting_metadata' };
     if (intent.details.keywords && JSON.stringify((current.keywords || []).map(norm).filter(Boolean)) !== JSON.stringify(intent.details.keywords.map(norm))) return { status: 'awaiting_keywords' };
