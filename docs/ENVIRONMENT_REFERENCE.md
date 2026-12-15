@@ -458,7 +458,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `STARTUP_CHECK_SCRIPT` | No | scripts/bootstrap.js:107 |
 | `STATE_BACKEND` | Yes | scripts/startupCheck.js:35<br>services/blotato/utils/creditGuard.js:9<br>services/shared/utils/durableLease.js:17<br>services/shared/utils/stateFile.js:27 |
 | `STATE_REMOTE_PREFIX` | Yes | services/shared/utils/stateFile.js:13 |
-| `TAVILY_SEARCH_API` | No | services/outreach/bookFeature/organizationResearch.js:51<br>services/zernio/utils/miniSeriesResearch.js:86 |
+| `TAVILY_SEARCH_API` | No | services/outreach/bookFeature/organizationResearch.js:51<br>services/zernio/utils/miniSeriesResearch.js:88 |
 | `TRUST_PROXY` | Yes | server.js:113 |
 | `URLENCODED_BODY_LIMIT` | Yes | server.js:391 |
 | `URLSCAN_API_KEY` | Yes | services/outreach/services/outreachCore.js:26 |
