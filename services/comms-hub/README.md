@@ -129,6 +129,8 @@ Phase 1 intelligence decision/outcome capture is opt-in through `COMMS_HUB_INTEL
 
 Migration `0033_intelligence_attribution_deadlines` assigns bounded attribution windows (chat: one hour; held decisions: seven days; other actions: fourteen days). Existing daily housekeeping marks still-pending rows `expired_no_signal` and appends an immutable status event. Silence is recorded as no observed signal, never as success or failure. No scheduler or behavioural change is introduced.
 
+The read-only `GET /comms-hub/intelligence/digest` route (AIMS-authenticated, `read_metrics`) returns a seven-day observe-only summary. It distinguishes disabled capture from measured zero, reports missing/pending/expired/confounded attribution separately, and marks cost as not recorded where no ledger evidence exists. A later autonomous reply within an earlier decision's attribution window appends `confounded` status evidence; no learned behaviour or campaign progression is enabled.
+
 These signals are deliberately separate:
 
 - `/health` and `/livez` prove the AIMS HTTP process is alive;
