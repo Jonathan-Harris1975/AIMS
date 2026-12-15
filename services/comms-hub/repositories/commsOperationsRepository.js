@@ -935,7 +935,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       `SELECT c.id AS conversation_id, c.contact_id, c.channel, c.updated_at,
               p.id AS policy_id, p.policy_key, p.retain_days, p.action, p.legal_hold_tag
          FROM comms_hub_conversations c
-         JOIN comms_hub_retention_policies p ON p.active = 1 AND (p.channel IN (c.channel, 'any') OR (c.channel IN ('social_dm','social_comment') AND p.channel = 'social'))
+         JOIN comms_hub_retention_policies p ON p.active = 1
+          AND p.policy_key <> 'intelligence_reflection_365'
+          AND (p.channel IN (c.channel, 'any') OR (c.channel IN ('social_dm','social_comment') AND p.channel = 'social'))
          LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
          LEFT JOIN comms_hub_conversation_operations o ON o.conversation_id = c.id
         WHERE (c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))
