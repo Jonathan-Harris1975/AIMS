@@ -12,7 +12,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
    buildAccountVariant } from "./prompts.js";
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
-import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesPublicBriefCandidate, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
+import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesResearchCandidates } from "./miniSeriesResearch.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -36,7 +36,6 @@ import {
   editorialBriefFingerprint,
   editorialBriefIds,
   editorialBriefPromptContext,
-  editorialBriefPublicSearchQuery,
   editorialBriefTopicSeed,
   finaliseEditorialBriefsAfterPublication,
   markEditorialBriefsReconciliationRequired,
