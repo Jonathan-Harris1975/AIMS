@@ -8,7 +8,8 @@ function expectationPasses(actual, expectation) {
   if (!expectation || !ALLOWED_EXPECTATIONS.has(expectation.operator)) return false;
   if (expectation.operator === "equals") return actual === expectation.value;
   if (expectation.operator === "at_least") return Number(actual) >= Number(expectation.value);
-  const values = Array.isArray(actual) ? actual : [];
+  if (!Array.isArray(actual)) return false;
+  const values = actual;
   return expectation.operator === "includes"
     ? values.includes(expectation.value)
     : !values.includes(expectation.value);
