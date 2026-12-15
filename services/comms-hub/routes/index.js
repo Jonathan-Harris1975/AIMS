@@ -1391,7 +1391,8 @@ export function createCommsHubRouter({
   router.get("/intelligence/digest", permit("read_metrics"), async (req, res, next) => {
     try {
       const to = req.query.to || new Date().toISOString();
-      const from = req.query.from || new Date(Date.parse(to) - 7 * 86400000).toISOString();
+      const parsedTo = Date.parse(to);
+      const from = req.query.from || (Number.isFinite(parsedTo) ? new Date(parsedTo - 7 * 86400000).toISOString() : to);
       const digest = await contextProvider().metricsService.getIntelligenceDigest({ from, to });
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, digest });
