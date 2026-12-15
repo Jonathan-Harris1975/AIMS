@@ -128,15 +128,15 @@ This change prevents reintroduction of tombstoned intelligence links during a va
 - Exact-head CI is in progress; this candidate is not yet accepted evidence. Historical R2 SQL blobs still contain their original bytes and this candidate does not physically rewrite them. Keep that retention/deletion issue explicit until an approved policy and verified implementation resolve it.
 
 
-## Current evidence update — 15 December 2026, 03:38 UTC
+## Current evidence update — 15 December 2026, 03:15 UTC
 
 This section supersedes the 01:45 UTC status text above wherever it describes repository heads, PR state, migration state, deployment verification or completion.
 
 ### Repository and review state
 
-- AIMS main is 47630fe5ab0fc204b16025b8c66f24370574a208; PR #677 merged the Phase 0 audit and additive tombstone/restore overlay implementation. AIMS-UI main is df8051cdccf2ef4e8d4571e80df606dccdcf06b2; PR #293 merged the authenticated correction client and read-only digest surface.
-- Current AIMS open PRs are #678 and #679. AIMS-UI has no open PRs. #679 adds action-capture inventory and runtime assertions; its exact-head AIMS CI run 49450289761, CodeQL run 49450289654, security/repository-quality run 49450289726, Item 6 hardening run 49450289614 and Trusted autonomy admission are green at head e05bb3f34ffccce44b46e888169c0c3553fbd3fc. It has no review threads. Merge eligibility must be checked again immediately before merge.
-- #678 remains blocked: its exact-head Trusted autonomy admission classified changes to migration 0034 and the migration manifest as required_owner / high risk, and AIMS CI has no run for that head. It also edits the already-applied migration file. Do not merge a changed checksum for migration 0034; reconcile this branch without changing an applied migration or bypassing admission. The owner identity was verified as Jonathan-Harris1975, but no review has been submitted for #678.
+- AIMS main is 9fda5203515f40bd761bb26180b8c90fe21924ac. PR #677 (merge SHA 47630fe5ab0fc204b16025b8c66f24370574a208) merged the Phase 0 audit and additive tombstone/restore overlay; PR #679 (merge SHA b15a79b31b9d62252516d5a09d4637580c95c0a5) merged action-capture tests and the evidence refresh; PR #678 (merge SHA 9fda5203515f40bd761bb26180b8c90fe21924ac) reconciled its superseded branch with no code delta. AIMS-UI main is df8051cdccf2ef4e8d4571e80df606dccdcf06b2; PR #293 merged the authenticated correction client and read-only digest surface.
+- There are no open AIMS or AIMS-UI PRs at this evidence cut. PR #679 exact-head AIMS CI run 49451746751, CodeQL run 49451746666, security/repository-quality run 49451746776, Item 6 hardening run 49451746735 and Trusted autonomy admission passed at head 80e1356af7774a6617bdbc91a72343f121cdf5d1; it had no review threads. PR #678 reconciliation head 6b6183a412a439e9c67e2c7616f0a4154cd5b490 passed AIMS CI run 49452648889, CodeQL run 49452648664, security/repository-quality run 49452648937, Item 6 hardening run 49452648777 and Trusted autonomy admission. Its final tree had no code delta from the then-current main.
+- The initial #678 branch was not merged with its stale migration edit: the applied 0034 source/checksum remained unchanged. The reconciled no-code-delta head passed normal exact-head checks and merged as #678.
 - A Cloudflare Workers build check can be attached to a PR head; that check alone does not establish that the production deployment serves that SHA. Current production version attribution and live API/UI health have not been independently confirmed here.
 
 ### Live Cloudflare state checked read-only
@@ -151,14 +151,14 @@ This section supersedes the 01:45 UTC status text above wherever it describes re
 
 The audit verified the Section 3 statements against source and tests, corrected the projection/append-only distinction, and mapped safety, prompt-security, separation of Comms Hub replies from Outreach, dispatch caps/suppression/consent, London scheduling bounds, ZDR routing, MAST-only scheduling, content-free/idempotent ledger capture, fixed-category correction capture, deletion and restore validation, and backup integrity. The signal/attribution taxonomy and deadlines, distinction among missing/pending/expired/confounded/measured-zero/unavailable, D1 and authenticated AIMS API ownership, UI request/response contract, default-off rollout, metrics and rollback are specified above.
 
-Phase 0 evidence review is complete. Phase 1 source and exact-head CI coverage are implemented for the merged scope, but do not describe production as operationally ready while #678's migration/check gate, restore D1 parity, live flags, deployment attribution and live integration remain unresolved. Historical backup bytes remain retained. The rolling 90-day outcome criteria are not yet measurable.
+Phase 0 evidence review and the Phase 1 source/test scope are merged and exact-head CI verified. Production is not described as operationally ready: restore D1 remains behind, effective Koyeb flags and minimum-instance state are unavailable, production Worker-to-source attribution and live gateway-to-AIMS health are unverified, and historical R2 bytes remain retained. Rolling 90-day outcome criteria are not yet measurable.
 
 ### Phase 1 acceptance ledger
 
 | Criterion | Evidence at this cut |
 |---|---|
 | D1 decision/outcome/attribution schema and authenticated API contract | Merged AIMS main; migrations 0032–0034 recorded on primary D1; restore D1 remains at 0031. |
-| Default-off, content-free and idempotent capture; held/send/Outreach path inventory and action evidence | Merged capture implementation plus #679 exact-head runtime and inventory tests; #679 must be rechecked and merged. |
+| Default-off, content-free and idempotent capture; held/send/Outreach path inventory and action evidence | Merged capture implementation plus #679 exact-head runtime and inventory tests; its AIMS CI and Trusted admission passed. |
 | Attribution deadlines, expiry, confounding and missing-versus-zero metrics | Merged AIMS implementation and passing AIMS CI; no learning or behaviour-change flag enabled by this work. |
 | Correction endpoint and operator correction/digest flow | AIMS #677 and AIMS-UI #293 merged; exact AIMS contract is authoritative. |
 | Live deletion and restore overlay | Merged migration 0034 and restore validation code; primary D1 applied. Restore database is behind and physical deletion from historical R2 objects is not provided. |
@@ -166,3 +166,14 @@ Phase 0 evidence review is complete. Phase 1 source and exact-head CI coverage a
 | Deployment and operational demonstration | Pending: production Worker SHA attribution, Koyeb gates/effective flags, restore database migration/restore exercise and gateway-to-AIMS health probe. |
 | Rolling 90-day outcome criteria | Pending; no qualifying 90-day operating window has elapsed. |
 
+
+
+### Post-merge verification details (15 December 2026, 03:15 UTC)
+
+- AIMS #679 exact head 80e1356af7774a6617bdbc91a72343f121cdf5d1 merged as b15a79b31b9d62252516d5a09d4637580c95c0a5. AIMS CI run 49451746751 passed verify, docker, Headroom image, exact-SHA release gate and ci-gate; CodeQL, security/repository-quality, Item 6 hardening and Trusted autonomy admission passed.
+- AIMS #678 exact head 6b6183a412a439e9c67e2c7616f0a4154cd5b490 merged as 9fda5203515f40bd761bb26180b8c90fe21924ac after AIMS CI run 49452648889 and security, CodeQL, Item 6 and Trusted autonomy checks passed. It merged a tree identical to current main at reconciliation time; no migration 0034 change was shipped by that PR.
+- AIMS-UI #293 merged at df8051cdccf2ef4e8d4571e80df606dccdcf06b2. Exact-head Validate AIMS UI run 49449127870 passed its five jobs, including validation, artifact verification, release gate and ci-gate.
+- Current package metadata: both repositories specify Node 24.24.0. AIMS CI installs npm 12.2.2 (the earlier prompt snapshot's 12.2.3 was stale); AIMS-UI defines npm run validate and does not define npm run verify.
+- AIMS verify:release passed in exact-head CI. The current AIMS workflow does not invoke npm run comms:migrate:status or npm run koyeb:min-instances:check. Primary and restore migration manifests were read directly in D1; the Koyeb script/live release check could not be run because release metadata/credentials are unavailable.
+- Latest observed AIMS deployment: deployment fa3d2116-0f75-428d-8d90-905f6ccd3260, 100% version c49df906-5d55-4e72-bfeb-f10064d858ab, created 03:09:07Z. Latest AIMS-UI gateway deployment: 1e6e5d87-f154-4f65-8b55-4a784cef260b, 100% version 4c991674-a15b-4f73-bd51-ea3a28f36b94, created 02:46:16Z. Version metadata did not provide a source SHA, so neither deployment is attributed to a repository commit here. Both Worker settings bind to primary D1; the gateway AIMS_API_BASE_URL points to the documented Koyeb host. Secret values were not read.
+- Source defaults for both intelligence capture flags are false. The AIMS Worker settings have no intelligence flag bindings; effective backend/Koyeb values were not observable, so production flag state remains unverified. No feature or campaign flags were enabled as part of these merges.
