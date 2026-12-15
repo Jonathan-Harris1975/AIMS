@@ -434,7 +434,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RSS_MIN_SOURCE_CHARS` | Yes | services/rss-feed-creator/utils/models.js:35 |
 | `RSS_OBJECT_KEY` | Yes | routes/rss.js:13<br>services/blotato/utils/rssArticlePicker.js:86<br>services/blotato/utils/rssArticleSource.js:121<br>services/blotato/utils/rssArticleSource.js:145<br>services/script/utils/fetchFeeds.js:9 |
 | `RSS_PREFERRED_SUMMARY_WORDS` | No | services/rss-feed-creator/utils/rss-prompts.js:28<br>services/rss-feed-creator/utils/rss-prompts.js:29 |
-| `RSS_QUARANTINE_FALLBACK_THRESHOLD` | Yes | services/rss-feed-creator/rewrite-pipeline.js:46<br>services/rss-feed-creator/rewrite-pipeline.js:47 |
+| `RSS_QUARANTINE_FALLBACK_THRESHOLD` | Yes | services/rss-feed-creator/rewrite-pipeline.js:47<br>services/rss-feed-creator/rewrite-pipeline.js:48 |
 | `RSS_SOURCE_RECOVERY_RETRY_BASE_MS` | No | services/rss-feed-creator/utils/models.js:47 |
 | `RSS_SOURCE_RECOVERY_TIMEOUT_MS` | No | services/rss-feed-creator/utils/models.js:48 |
 | `RSS_TOPIC_GUARD_MIN_OVERLAP` | Yes | services/rss-feed-creator/utils/models.js:36 |

@@ -17,6 +17,7 @@ import { rewriteRssFeedItemsWithQuality } from "./utils/models.js";
 import { generateFeed } from "./utils/feedGenerator.js";
 import { putJson } from "../shared/utils/r2-client.js";
 import { buildPhase3QuarantinePayload, phase3QuarantineKey } from "../content-quality/phase3Gates.js";
+import { buildRssRewriteExhaustionError } from "./utils/exhaustion-diagnostics.js";
 
 function positiveIntEnv(name, fallback, max = Number.POSITIVE_INFINITY) {
   const parsed = Number(process.env[name]);
@@ -101,6 +102,11 @@ export async function endToEndRewrite() {
         droppedItems: droppedItems.length,
         phase3Status: qualitySummary.status,
         phase3QuarantineKey,
+        dropReasons: droppedItems.reduce((counts, item) => {
+          const reason = String(item?.reason || "unknown").slice(0, 60);
+          counts[reason] = (counts[reason] || 0) + 1;
+          return counts;
+        }, {}),
         tooManyQuarantined,
       });
 
@@ -158,7 +164,7 @@ export async function endToEndRewrite() {
       });
     }
 
-    throw new Error("Phase 3 blocked all RSS rewrite fallback batches; nothing safe to publish");
+    throw buildRssRewriteExhaustionError({ attemptSummaries, minPublishableItems });
   } catch (err) {
     error("rss-feed-creator.pipeline.fail", { message: err?.message, stack: err?.stack });
     throw err;
