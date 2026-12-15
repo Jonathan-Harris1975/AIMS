@@ -12,7 +12,7 @@ function normaliseSourceUrl(value) {
     url.searchParams.sort();
     return url.href;
   } catch {
-    return String(value || "").trim();
+    return "";
   }
 }
 
@@ -20,7 +20,10 @@ export function rssArticleIdentity(item = {}) {
   const url = normaliseSourceUrl(item?.shortUrl || item?.link || item?.guid || item?.shortGuid);
   if (url) return `url:${url}`;
   const title = String(item?.shortTitle || item?.title || "").toLowerCase().replace(/\s+/g, " ").trim();
-  if (!title) return "";
+  if (!title) {
+    const serialised = JSON.stringify(item);
+    return serialised && serialised !== "{}" ? `item:${serialised}` : "";
+  }
   const published = String(item?.pubDate || item?.publishedAt || "").trim();
   return `title:${title}|published:${published}`;
 }
@@ -34,19 +37,22 @@ export function selectUnattemptedRssArticles(items = [], attempted = new Set()) 
   const fresh = [];
   const fingerprints = [];
   let repeated = 0;
+  let unidentified = 0;
   for (const item of Array.isArray(items) ? items : []) {
     const identity = rssArticleIdentity(item);
+    if (!identity) {
+      unidentified += 1;
+      continue;
+    }
     if (identity && attempted.has(identity)) {
       repeated += 1;
       continue;
     }
-    if (identity) {
-      attempted.add(identity);
-      fingerprints.push(rssArticleFingerprint(item));
-    }
+    attempted.add(identity);
+    fingerprints.push(rssArticleFingerprint(item));
     fresh.push(item);
   }
-  return { items: fresh, repeated, fingerprints };
+  return { items: fresh, repeated, unidentified, fingerprints };
 }
 
 export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPublishableItems = 1 } = {}) {
@@ -64,15 +70,17 @@ export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPubli
       : "";
     const sourceEvidence = fingerprints ? ` fingerprints=${fingerprints}` : "";
     const repeated = Number(attempt?.repeatSourcesSkipped) || 0;
+    const unidentified = Number(attempt?.unidentifiedSourcesSkipped) || 0;
     return [
       `#${Number(attempt?.attempt) || "?"} sources=${sources} safe=${safe} rejected=${rejected}`,
-      `repeatedSkipped=${repeated} phase3=${String(attempt?.phase3Status || "unknown")}`,
+      `repeatedSkipped=${repeated} unidentifiedSkipped=${unidentified}`,
+      `phase3=${String(attempt?.phase3Status || "unknown")}`,
       `reasons=${reasons}${sourceEvidence}`,
     ].join(" ");
   });
   const error = new Error(
     `Phase 3 blocked all RSS rewrite fallback batches; nothing safe to publish. ` +
-    `Required ${Math.max(1, Number(minPublishableItems) || 1)} safe item(s); observed ${attempts.length} batch(es): ${details.join("; ") || "no batch results"}`
+    `Required ${Math.max(1, Number(minPublishableItems) || 1)} safe item(s); observed ${attempts.length} batch(es):\n${details.join("\n") || "no batch results"}`
   );
   error.code = "RSS_REWRITE_NO_SAFE_ITEMS";
   error.attemptSummaries = attempts;
