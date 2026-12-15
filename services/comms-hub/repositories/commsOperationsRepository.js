@@ -1856,7 +1856,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async intelligenceCompetenceRows({ from, to, limit = 5000 }) {
     const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 10000);
-    return rows(await this.d1.query(`SELECT d.service_key,d.channel,d.intent_code,d.risk_band,
+    const count = rows(await this.d1.query(`SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE occurred_at >= ? AND occurred_at < ?`, [from,to]));
+    const total = Number(count[0]?.count || 0);
+    const result = rows(await this.d1.query(`SELECT d.service_key,d.channel,d.intent_code,d.risk_band,
         COALESCE(p.status,'missing') AS attribution_status,
         (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
           ORDER BY o.occurred_at DESC,o.outcome_event_id DESC LIMIT 1) AS outcome_code,
@@ -1865,6 +1867,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       LEFT JOIN comms_hub_attribution_projection p ON p.decision_id=d.decision_id
       WHERE d.occurred_at >= ? AND d.occurred_at < ?
       ORDER BY d.occurred_at DESC,d.decision_id LIMIT ?`, [from,to,safeLimit]));
+    return { rows: result, total, truncated: total > result.length };
   }
 
   async intelligenceCorrectionCount({ from, to }) {
