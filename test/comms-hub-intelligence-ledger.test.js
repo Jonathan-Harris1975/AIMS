@@ -391,4 +391,6 @@ test("intelligence digest route requires read metrics access and returns the dig
   assert.equal(result.body.digest.collection, "disabled");
   assert.equal(result.body.digest.cost.state, "not_recorded");
   assert.equal(result.headers["cache-control"], "no-store");
+  const invalidRange = await request(app).get("/comms-hub/intelligence/digest?to=not-a-date");
+  assert.equal(invalidRange.status, 400);
 });
