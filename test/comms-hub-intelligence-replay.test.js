@@ -41,7 +41,10 @@ test("replay corpus rejects duplicate identifiers and unsupported expectations",
 });
 
 test("competence remains insufficient until enough observed outcomes exist", () => {
-  const rows = Array.from({ length: 2 }, () => ({ service_key: "comms_hub", channel: "chat", intent_code: "general_enquiry", risk_band: "low", attribution_status: "observed", outcome_code: "resolved", correction_count: 0 }));
+  const rows = Array.from({ length: 2 }, () => ({
+    service_key: "comms_hub", channel: "chat", intent_code: "general_enquiry",
+    risk_band: "low", attribution_status: "observed", outcome_code: "resolved", correction_count: 0,
+  }));
   const cells = calculateCompetenceCells(rows, { minimumSamples: 10 });
   assert.equal(cells[0].status, "insufficient_data");
   assert.equal(cells[0].tier, "T1");
