@@ -59,7 +59,16 @@ export function calculateCompetenceCells(rows, { minimumSamples = 100, maximumCo
   }).sort((a, b) => `${a.service}/${a.channel}/${a.intent}/${a.riskBand}`.localeCompare(`${b.service}/${b.channel}/${b.intent}/${b.riskBand}`)));
 }
 
-export function buildIntelligenceState({ capabilities, competenceCells = [], providerHealth = null, queue = null, workers = null, cost = null, attribution = null, generatedAt = new Date().toISOString() } = {}) {
+export function buildIntelligenceState({
+  capabilities,
+  competenceCells = [],
+  providerHealth = null,
+  queue = null,
+  workers = null,
+  cost = null,
+  attribution = null,
+  generatedAt = new Date().toISOString(),
+} = {}) {
   return Object.freeze({
     generatedAt,
     mode: "reporting_only",
