@@ -1428,7 +1428,8 @@ export function createCommsHubRouter({
       const digest = await active.metricsService.getIntelligenceDigest({ from, to });
       const modelFrom = new Date(Date.parse(to) - 90 * 86400000).toISOString();
       const selfModel = await readIntelligenceSelfModel(active, { from: modelFrom, to });
-      const reflection = await active.operationsRepository.latestIntelligenceReflection();
+      let reflection = null;
+      try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null });
     } catch (error) { next(error); }
