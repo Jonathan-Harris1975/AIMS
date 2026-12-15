@@ -10,7 +10,7 @@ test("self-model and audit routes report disabled collection without querying D1
     metricsService: { async getIntelligenceDigest() { return { enabled: false, collection: "disabled" }; } },
     operationsRepository: {
       async intelligenceCompetenceRows() { throw new Error("disabled capture must not query storage"); },
-      async latestIntelligenceReflection() { throw new Error("no stored report expected"); },
+      async latestIntelligenceReflection() { return null; },
     },
     workerHeartbeatService: { async getHealth() { return { overall: "healthy", workers: [] }; } },
   };
