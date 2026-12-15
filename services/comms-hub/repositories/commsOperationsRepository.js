@@ -1887,7 +1887,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async saveIntelligenceReflection({ weekKey, report, at = nowIso() }) {
     const key = String(weekKey || "");
-    if (!/^\\d{4}-W\\d{2}$/.test(key)) throw new TypeError("Invalid intelligence reflection week.");
+    if (!/^\d{4}-W\d{2}$/.test(key)) throw new TypeError("Invalid intelligence reflection week.");
     const reportId = stableId("rfl", key);
     const existing = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
       FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
