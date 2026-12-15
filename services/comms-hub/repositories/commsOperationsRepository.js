@@ -1887,6 +1887,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const key = String(weekKey || "");
     if (!/^\\d{4}-W\\d{2}$/.test(key)) throw new TypeError("Invalid intelligence reflection week.");
     const reportId = stableId("rfl", key);
+    const existing = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
+      FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
+    if (existing) return { ...existing, report: parseJson(existing.report_json, {}), duplicate: true };
     await this.d1.query(`INSERT OR IGNORE INTO comms_hub_intelligence_reflection_reports
       (report_id,week_key,period_from,period_to,generated_at,report_json,created_at)
       VALUES (?,?,?,?,?,?,?)`, [reportId,key,report.period.from,report.period.to,at,json(report),at]);
@@ -1894,7 +1897,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       WHERE generated_at < datetime(?, '-365 days')`, [at]);
     const stored = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
       FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
-    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.report_json !== json(report) } : null;
+    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.generated_at !== at } : null;
   }
 
   async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {
