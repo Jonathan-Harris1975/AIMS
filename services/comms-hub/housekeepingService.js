@@ -1,5 +1,8 @@
 import { sha256Hex, stableId } from "./domain/ids.js";
 import { CommsHubError } from "./errors.js";
+import { calculateCompetenceCells } from "../shared/intelligence/selfModel.js";
+import { buildReflectionReport } from "../shared/intelligence/reflectionReport.js";
+import { runCommsHubSafetyReplay } from "./intelligence/replayAdapter.js";
 
 export const COMMS_HUB_HOUSEKEEPING_CONFIRMATION = "run-comms-hub-monthly-housekeeping";
 
@@ -29,6 +32,17 @@ function failure(error) {
     failureClass: String(error?.failureClass || "recoverable").slice(0, 50),
     retryable: error?.retryable === true,
   };
+}
+
+function reflectionWeekWindow(at) {
+  const date = new Date(at);
+  const weekday = date.getUTCDay() || 7;
+  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - weekday + 1));
+  const end = new Date(start.getTime() + 7 * 86400000);
+  const thursday = new Date(start.getTime() + 3 * 86400000);
+  const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((thursday - yearStart) / 86400000 + 1) / 7);
+  return { key: `${thursday.getUTCFullYear()}-W${String(week).padStart(2, "0")}`, start: start.toISOString(), end: end.toISOString() };
 }
 
 export class CommsHubHousekeepingService {
@@ -275,7 +289,7 @@ export class CommsHubHousekeepingService {
 
   stagesFor(runType) {
     if (runType === "quarantine_review") return ["quarantine_review"];
-    if (runType === "daily") return ["retention_policy_health", "database_janitor", "intelligence_attribution_expiry", "telemetry"];
+    if (runType === "daily") return ["retention_policy_health", "database_janitor", "intelligence_attribution_expiry", "weekly_intelligence_reflection", "telemetry"];
     return [
       "retention_policy_health",
       "database_janitor",
@@ -287,10 +301,37 @@ export class CommsHubHousekeepingService {
     ];
   }
 
+  async runIntelligenceReflection({ at = new Date() } = {}) {
+    if (this.context.config.intelligenceLedgerEnabled !== true) return { generated: false, reason: "ledger_disabled" };
+    const window = reflectionWeekWindow(at);
+    const previous = await this.context.operationsRepository.latestIntelligenceReflection();
+    if (previous?.week_key === window.key) return { generated: false, reused: true, weekKey: window.key };
+    const ninetyDaysAgo = new Date(at.getTime() - 90 * 86400000).toISOString();
+    const [rows, corrections] = await Promise.all([
+      this.context.operationsRepository.intelligenceCompetenceRows({ from: ninetyDaysAgo, to: at.toISOString() }),
+      this.context.operationsRepository.intelligenceCorrectionCount({ from: window.start, to: window.end }),
+    ]);
+    const competenceCells = calculateCompetenceCells(rows);
+    const scorecard = runCommsHubSafetyReplay();
+    const report = buildReflectionReport({
+      periodStart: window.start,
+      periodEnd: window.end,
+      scorecard,
+      competenceCells,
+      overrides: corrections,
+      generatedAt: at.toISOString(),
+    });
+    const stored = await this.context.operationsRepository.saveIntelligenceReflection({
+      weekKey: window.key, report, at: at.toISOString(),
+    });
+    return { generated: Boolean(stored && !stored.duplicate), reused: Boolean(stored?.duplicate), weekKey: window.key, competenceCells: competenceCells.length };
+  }
+
   async executeStage(name, input) {
     if (name === "retention_policy_health") return this.retentionPolicyHealth(input);
     if (name === "database_janitor") return this.databaseJanitor(input);
     if (name === "intelligence_attribution_expiry") return this.context.operationsRepository.expireIntelligenceAttributions({ now: input.at.toISOString() });
+    if (name === "weekly_intelligence_reflection") return this.runIntelligenceReflection(input);
     if (name === "quarantine_review") return this.quarantineReview(input);
     if (name === "private_storage_reconciliation") return this.reconcilePrivateStorage(input);
     if (name === "telemetry") return this.telemetry({ ...input, archiveAudit: input.runType !== "daily" });
