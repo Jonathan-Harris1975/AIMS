@@ -683,6 +683,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     autonomousRepliesEnabled: booleanValue(env.COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED, aiEnabled),
     intelligenceLedgerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED, false),
     outreachIntelligenceLedgerEnabled: booleanValue(env.OUTREACH_INTELLIGENCE_LEDGER_ENABLED, false),
+    outreachEnabled: booleanValue(env.AIMS_OPERATION_OUTREACH_ENABLED, false),
     credentialVaultEnabled: booleanValue(env.COMMS_HUB_CREDENTIAL_VAULT_ENABLED, false),
     credentialMasterKey: usableEnvValue(env.COMMS_HUB_CREDENTIAL_MASTER_KEY),
     oauthAllowedScopes: Object.freeze(csvValue(env.COMMS_HUB_OAUTH_ALLOWED_SCOPES)),
