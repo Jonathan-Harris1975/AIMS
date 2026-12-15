@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildRssRewriteExhaustionError } from "../services/rss-feed-creator/utils/exhaustion-diagnostics.js";
+import {
+  buildRssRewriteExhaustionError,
+  rssArticleFingerprint,
+  selectUnattemptedRssArticles,
+} from "../services/rss-feed-creator/utils/exhaustion-diagnostics.js";
 
 test("RSS rewrite exhaustion preserves bounded batch evidence without candidate content", () => {
   const failure = buildRssRewriteExhaustionError({
@@ -23,4 +27,41 @@ test("RSS rewrite exhaustion preserves bounded batch evidence without candidate 
 test("RSS rewrite exhaustion handles absent attempt evidence explicitly", () => {
   const failure = buildRssRewriteExhaustionError({ attemptSummaries: [] });
   assert.match(failure.message, /Required 1 safe item\(s\); observed 0 batch\(es\): no batch results/);
+});
+
+test("RSS fallback selects a different article and skips a tracked duplicate", () => {
+  const attempted = new Set();
+  const firstBatch = selectUnattemptedRssArticles([
+    { title: "Rejected story", link: "https://news.example/story/?utm_source=feed" },
+  ], attempted);
+
+  assert.equal(firstBatch.items.length, 1);
+  assert.equal(firstBatch.fingerprints.length, 1);
+  assert.match(firstBatch.fingerprints[0], /^[a-f0-9]{12}$/);
+  assert.notEqual(firstBatch.fingerprints[0], "Rejected story");
+
+  const recoveryBatch = selectUnattemptedRssArticles([
+    { title: "Syndicated copy", link: "https://news.example/story#latest" },
+    { title: "Alternative story", link: "https://news.example/alternative" },
+  ], attempted);
+
+  assert.equal(recoveryBatch.repeated, 1);
+  assert.deepEqual(recoveryBatch.items.map(({ title }) => title), ["Alternative story"]);
+  assert.equal(recoveryBatch.fingerprints.length, 1);
+});
+
+test("RSS article identity falls back to title and publication time", () => {
+  const attempted = new Set();
+  const first = selectUnattemptedRssArticles([
+    { title: "  Same   story ", pubDate: "2026-12-14T09:00:00Z" },
+  ], attempted);
+  const second = selectUnattemptedRssArticles([
+    { title: "same story", pubDate: "2026-12-14T09:00:00Z" },
+    { title: "Same story", pubDate: "2026-12-14T10:00:00Z" },
+  ], attempted);
+
+  assert.equal(first.items.length, 1);
+  assert.equal(second.repeated, 1);
+  assert.equal(second.items.length, 1);
+  assert.ok(rssArticleFingerprint(second.items[0]));
 });
