@@ -5,14 +5,14 @@ function normaliseSourceUrl(value) {
     const url = new URL(String(value || "").trim());
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return "";
     url.hash = "";
-    for (const key of [...url.searchParams.keys()]) {
+    for (const key of url.searchParams.keys()) {
       if (/^(?:utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
     }
     if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "");
     url.searchParams.sort();
     return url.href;
   } catch {
-    return String(value || "").trim();
+    return "";
   }
 }
 
@@ -36,14 +36,13 @@ export function selectUnattemptedRssArticles(items = [], attempted = new Set()) 
   let repeated = 0;
   for (const item of Array.isArray(items) ? items : []) {
     const identity = rssArticleIdentity(item);
-    if (identity && attempted.has(identity)) {
+    if (!identity) continue;
+    if (attempted.has(identity)) {
       repeated += 1;
       continue;
     }
-    if (identity) {
-      attempted.add(identity);
-      fingerprints.push(rssArticleFingerprint(item));
-    }
+    attempted.add(identity);
+    fingerprints.push(rssArticleFingerprint(item));
     fresh.push(item);
   }
   return { items: fresh, repeated, fingerprints };
@@ -72,7 +71,7 @@ export function buildRssRewriteExhaustionError({ attemptSummaries = [], minPubli
   });
   const error = new Error(
     `Phase 3 blocked all RSS rewrite fallback batches; nothing safe to publish. ` +
-    `Required ${Math.max(1, Number(minPublishableItems) || 1)} safe item(s); observed ${attempts.length} batch(es): ${details.join("; ") || "no batch results"}`
+    `Required ${Math.max(1, Number(minPublishableItems) || 1)} safe item(s); observed ${attempts.length} batch(es): ${details.join("\n") || "no batch results"}`
   );
   error.code = "RSS_REWRITE_NO_SAFE_ITEMS";
   error.attemptSummaries = attempts;

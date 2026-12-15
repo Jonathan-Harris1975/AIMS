@@ -136,6 +136,10 @@ export async function endToEndRewrite() {
       lastQualitySummary = qualitySummary;
       let phase3QuarantineKey = null;
 
+      // Accumulate safe items before attempting quarantine so a storage failure
+      // while quarantining dropped items does not discard already-safe content.
+      accumulatedSafeItems.push(...(Array.isArray(rewrittenItems) ? rewrittenItems : []));
+
       if (droppedItems.length) {
         try {
           phase3QuarantineKey = await safeQuarantinePhase3Drops({
@@ -150,7 +154,7 @@ export async function endToEndRewrite() {
           attemptSummaries.push({
             attempt,
             totalItems: newFeedItems.length,
-            rewrittenItems: 0,
+            rewrittenItems: rewrittenItems.length,
             droppedItems: droppedItems.length,
             phase3Status: "QUARANTINE_BATCH_ERROR",
             sourceFingerprints: selected.fingerprints,
@@ -161,8 +165,6 @@ export async function endToEndRewrite() {
         }
         lastQuarantineKey = phase3QuarantineKey;
       }
-
-      accumulatedSafeItems.push(...(Array.isArray(rewrittenItems) ? rewrittenItems : []));
       const safeItems = dedupeRewrittenItems(accumulatedSafeItems);
       const tooManyQuarantined = droppedItems.length > quarantineFallbackThreshold;
       const enoughSafeItems = safeItems.length >= minPublishableItems;
