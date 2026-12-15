@@ -16,7 +16,7 @@ test("weekly reflection stores a reporting-only replay and reuses the same week"
   let current = null;
   const repository = {
     latestIntelligenceReflection: async () => current,
-    intelligenceCompetenceRows: async () => [],
+    intelligenceCompetenceRows: async () => ({ rows: [], total: 0, truncated: false }),
     intelligenceCorrectionCount: async () => 0,
     saveIntelligenceReflection: async ({ weekKey, report }) => {
       saved = { weekKey, report };
@@ -30,6 +30,7 @@ test("weekly reflection stores a reporting-only replay and reuses the same week"
   assert.equal(result.generated, true);
   assert.equal(saved.report.mode, "reporting_only");
   assert.equal(saved.report.scorecard.score, 1);
+  assert.equal(saved.report.period.to, '2026-12-14T00:00:00.000Z');
   assert.deepEqual(saved.report.changesMade, []);
   const repeated = await service.runIntelligenceReflection({ at: new Date("2026-12-16T06:00:00.000Z") });
   assert.equal(repeated.reused, true);
@@ -66,7 +67,9 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   database.prepare(`INSERT INTO comms_hub_operator_corrections VALUES(?,?,?)`).run("cor_one", "dec_one", "2026-12-15T01:05:00.000Z");
   const repository = new CommsOperationsRepository(d1);
   const rows = await repository.intelligenceCompetenceRows({ from: "2026-12-01", to: "2027-01-01" });
-  const cell = calculateCompetenceCells(rows)[0];
+  assert.equal(rows.total, 1);
+  assert.equal(rows.truncated, false);
+  const cell = calculateCompetenceCells(rows.rows)[0];
   assert.equal(cell.observed, 1);
   assert.equal(cell.successRate, 1);
   assert.equal(cell.status, "insufficient_data");
