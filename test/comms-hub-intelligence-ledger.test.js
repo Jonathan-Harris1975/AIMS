@@ -292,3 +292,105 @@ test("ledger storage failure never changes the existing autonomy outcome write",
   assert.deepEqual(result, { recorded: false });
   assert.equal(originalQuery("SELECT outcome FROM comms_hub_autonomy_outcomes").results[0].outcome, "held_for_review");
 });
+
+test("a later autonomous reply confounds an earlier pending attribution", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const first = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "first"),
+  });
+  const second = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:20:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "second"),
+  });
+  const states = d1.query(`SELECT decision_id,status FROM comms_hub_attribution_projection ORDER BY updated_at,decision_id`).results;
+  assert.equal(states.find((row) => row.decision_id === first.decisionId).status, "confounded");
+  assert.equal(states.find((row) => row.decision_id === second.decisionId).status, "pending");
+  assert.equal(d1.query(`SELECT reason_code FROM comms_hub_attribution_status_events
+    WHERE decision_id=? AND status='confounded'`, [first.decisionId]).results[0].reason_code, "subsequent_autonomous_reply");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE status='confounded'").results[0].count, 1);
+});
+
+test("weekly intelligence digest distinguishes disabled capture, measured zero and observed counts", async () => {
+  const metrics = {
+    period: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" },
+    queryComplete: true,
+    decisions: [
+      { action_class: "held", count: 2 },
+      { action_class: "autonomous", count: 3 },
+      { action_class: "outreach_send", count: 1 },
+    ],
+    outcomes: [{ outcome_code: "visitor_resolved", count: 4 }],
+    attribution: { pending: 1, observed: 4, expired_no_signal: 0, confounded: 1, missing: 0 },
+    corrections: [{ correction_category: "tone", count: 2 }],
+  };
+  const context = { config: { intelligenceLedgerEnabled: false }, operationsRepository: {
+    async intelligenceMetrics() { return metrics; },
+  } };
+  const service = new CommsHubMetricsService({ context });
+  const range = { from: "2026-12-01T00:00:00.000Z", to: "2026-12-08T00:00:00.000Z" };
+  const disabled = await service.getIntelligenceDigest(range);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.collection, "disabled");
+  assert.equal(disabled.handled, null);
+  assert.equal(disabled.attribution, null);
+  assert.equal(disabled.cost.state, "not_recorded");
+
+  context.config.intelligenceLedgerEnabled = true;
+  const measured = await service.getIntelligenceDigest(range);
+  assert.equal(measured.enabled, true);
+  assert.deepEqual(measured.handled, {
+    total: 6,
+    byAction: { held: 2, reviewed: 0, autonomous: 3, outreach_send: 1, outreach_reply: 0 },
+  });
+  assert.deepEqual(measured.outcomes, { total: 4 });
+  assert.deepEqual(measured.attribution, metrics.attribution);
+  assert.deepEqual(measured.corrections, { total: 2, byCategory: metrics.corrections });
+  assert.equal(measured.learnedChanges.state, "not_active");
+  assert.equal(measured.learnedChanges.count, 0);
+  assert.equal(measured.cost.state, "not_recorded");
+});
+
+test("a later reply after a chat attribution deadline does not confound the earlier decision", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const first = await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T10:00:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "deadline-first"),
+  });
+  await repository.expireIntelligenceAttributions({ now: "2026-12-01T11:00:00.000Z" });
+  await repository.recordAutonomyOutcome({
+    conversationId: "cnv_test", channel: "chat", outcome: "auto_sent",
+    at: "2026-12-01T11:20:00.000Z", ledgerEnabled: true,
+    sourceRef: stableId("src", "confounding", "deadline-second"),
+  });
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [first.decisionId]).results[0].status, "expired_no_signal");
+  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_attribution_status_events WHERE decision_id=? AND status='confounded'", [first.decisionId]).results[0].count, 0);
+});
+
+test("intelligence digest route requires read metrics access and returns the digest contract", async () => {
+  const context = {
+    config: { suiteRole: "operator", intelligenceLedgerEnabled: false },
+    auditService: { async record() {} },
+    metricsService: new CommsHubMetricsService({ context: {
+      config: { intelligenceLedgerEnabled: false },
+      operationsRepository: { async intelligenceMetrics() { throw new Error("disabled capture must not query storage"); } },
+    } }),
+  };
+  const app = express();
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const result = await request(app).get("/comms-hub/intelligence/digest");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.digest.enabled, false);
+  assert.equal(result.body.digest.collection, "disabled");
+  assert.equal(result.body.digest.cost.state, "not_recorded");
+  assert.equal(result.headers["cache-control"], "no-store");
+  const invalidRange = await request(app).get("/comms-hub/intelligence/digest?to=not-a-date");
+  assert.equal(invalidRange.status, 400);
+});
