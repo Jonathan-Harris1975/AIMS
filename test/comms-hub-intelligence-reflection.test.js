@@ -57,10 +57,7 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   );
   CREATE TABLE comms_hub_attribution_projection (decision_id TEXT PRIMARY KEY, status TEXT, due_at TEXT, updated_at TEXT);
   CREATE TABLE comms_hub_operator_corrections (correction_id TEXT PRIMARY KEY, decision_id TEXT, occurred_at TEXT);
-  CREATE TABLE comms_hub_intelligence_reflection_reports (
-    report_id TEXT PRIMARY KEY, week_key TEXT UNIQUE, period_from TEXT, period_to TEXT,
-    generated_at TEXT, report_json TEXT, created_at TEXT
-  );`);
+  `);
   database.exec(readFileSync(new URL("../services/comms-hub/migrations/0035_intelligence_reflection_reports.sql", import.meta.url), "utf8"));
   const d1 = { query(sql, params = []) { return { success: true, results: database.prepare(sql).all(...params) }; } };
   database.prepare(`INSERT INTO comms_hub_decision_records VALUES(?,?,?,?,?,?)`).run("dec_one", "comms_hub", "chat", "general_enquiry", "low", "2026-12-15T01:00:00.000Z");
