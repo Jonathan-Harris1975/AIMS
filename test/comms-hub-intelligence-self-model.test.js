@@ -41,13 +41,26 @@ test("self-model reflects configured channels and the bounded competence sample"
       suiteRole: "operator", intelligenceLedgerEnabled: true,
       chatEnabled: false, emailEnabled: true, formOrchestrationEnabled: false,
       outreachIntelligenceLedgerEnabled: true,
+      outreachEnabled: false,
       zernioFamilies: {
         meta: { enabled: true, family: "meta", apiKey: "meta-api-key-canary", webhookSecret: "meta-webhook-secret-canary" },
         video: { enabled: false, family: "video", apiKey: "video-api-key-canary", webhookSecret: "video-webhook-secret-canary" },
       },
     },
     operationsRepository: {
-      async intelligenceCompetenceRows() { return { rows: [{ service_key: "comms_hub", channel: "email", intent_code: "enquiry", risk_band: "low", attribution_status: "missing" }], total: 8, truncated: true }; },
+      async intelligenceCompetenceRows() {
+        return {
+          rows: [{
+            service_key: "comms_hub",
+            channel: "email",
+            intent_code: "enquiry",
+            risk_band: "low",
+            attribution_status: "missing",
+          }],
+          total: 8,
+          truncated: true,
+        };
+      },
       async latestIntelligenceReflection() { return null; },
     },
     workerHeartbeatService: { async getHealth() { return { overall: "healthy", workers: [] }; } },
@@ -71,6 +84,12 @@ test("self-model reflects configured channels and the bounded competence sample"
   }
   assert.equal(channels.youtube.configured, false);
   assert.equal(channels.outreach.configured, false);
+  context.config.outreachEnabled = true;
+  const outreachResponse = await request(app).get("/comms-hub/intelligence/self-model");
+  const outreachChannels = Object.fromEntries(
+    outreachResponse.body.state.capabilities.capabilities.map((item) => [item.channel, item]),
+  );
+  assert.equal(outreachChannels.outreach.configured, true);
   assert.equal(response.body.state.attribution.measuredRows, 1);
   assert.equal(response.body.state.attribution.decisionsInWindow, 8);
   assert.equal(response.body.state.attribution.truncated, true);
