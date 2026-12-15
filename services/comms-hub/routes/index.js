@@ -1423,10 +1423,10 @@ export function createCommsHubRouter({
       const conversationId = validConversationId(req.params?.conversationId);
       const category = String(req.body?.category || "");
       const correctionType = String(req.body?.correctionType || "");
-      const idempotencyKey = String(req.get("idempotency-key") || "").trim().slice(0, 200);
+      const idempotencyKey = String(req.get("idempotency-key") || "").trim();
       const categories = new Set(["factual", "tone", "policy", "timing", "overreach", "underreach"]);
       const correctionTypes = new Set(["edited", "retracted", "overridden"]);
-      if (!conversationId || !categories.has(category) || !correctionTypes.has(correctionType) || !idempotencyKey) {
+      if (!conversationId || !categories.has(category) || !correctionTypes.has(correctionType) || !idempotencyKey || idempotencyKey.length > 200) {
         throw new CommsHubError(400, "intelligence_correction_invalid", "Conversation correction fields are invalid.");
       }
       const actorRole = String(req.commsIdentity?.role || "");
