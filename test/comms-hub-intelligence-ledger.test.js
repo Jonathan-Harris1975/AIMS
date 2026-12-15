@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
+import { loadCommsHubConfig } from "../services/comms-hub/config.js";
 import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
 import { CommsHubMetricsService } from "../services/comms-hub/metricsService.js";
 import { stableId } from "../services/comms-hub/domain/ids.js";
@@ -419,4 +420,11 @@ test("Phase 1 action inventory covers every Comms Hub autonomy and Outreach disp
   const outreachTests = readFileSync(new URL("./outreach-controlled-background-dispatch.test.js", import.meta.url), "utf8");
   assert.match(commsTests, /assert\.equal\(d1\.db\.prepare\("SELECT COUNT\(\*\) AS n FROM comms_hub_decision_records"\)\.get\(\)\.n, 1\)/);
   assert.match(outreachTests, /Outreach ledger capture records only processed dispatch outcomes/);
+});
+
+
+test("Comms Hub and Outreach intelligence capture default to disabled", () => {
+  const config = loadCommsHubConfig({}, { requireEnabled: false });
+  assert.equal(config.intelligenceLedgerEnabled, false);
+  assert.equal(config.outreachIntelligenceLedgerEnabled, false);
 });
