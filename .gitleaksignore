@@ -25,6 +25,7 @@ dd24d3e0ad6f9b13ceff549740497f70d2523953:.env.example:generic-api-key:100
 # SQL policy identifiers reviewed 2026-12-15 (2); both are non-secret retention keys
 afc09e596ebd72d4d9f2a25a6c7903da8f7d083a:test/comms-hub-intelligence-reflection.test.js:generic-api-key:83
 e4640b666e3f085a263a9a69c32a6b5170dca76b:test/comms-hub-housekeeping.test.js:generic-api-key:86
+9feb10614183c3f2145b305cbc7b7a68e83f66e1:test/comms-hub-housekeeping.test.js:generic-api-key:86
 
 # Documentation placeholders (22)
 2b5697879364e3822fd62d08e177aee05aeb87da:README.md:curl-auth-header:206
