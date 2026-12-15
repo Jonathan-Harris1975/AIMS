@@ -1388,6 +1388,16 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/intelligence/digest", permit("read_metrics"), async (req, res, next) => {
+    try {
+      const to = req.query.to || new Date().toISOString();
+      const from = req.query.from || new Date(Date.parse(to) - 7 * 86400000).toISOString();
+      const digest = await contextProvider().metricsService.getIntelligenceDigest({ from, to });
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, digest });
+    } catch (error) { next(error); }
+  });
+
   router.get("/intelligence/metrics", permit("read_metrics"), async (req, res, next) => {
     try {
       const to = req.query.to || new Date().toISOString();
