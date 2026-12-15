@@ -40,5 +40,40 @@ export class CommsHubMetricsService {
       .map(([status, count]) => `${status}: ${count}`).join(", ");
     return { enabled: true, collection: 'active', ...metrics, attributionSummary };
   }
+  async getIntelligenceDigest({ from, to }) {
+    const metrics = await this.getIntelligence({ from, to });
+    if (!metrics.enabled) {
+      return {
+        version: "observe-only-v1",
+        enabled: false,
+        collection: metrics.collection,
+        period: metrics.period,
+        handled: null,
+        outcomes: null,
+        attribution: null,
+        corrections: null,
+        humanReview: null,
+        learnedChanges: { state: "not_active", count: null },
+        cost: { state: "not_recorded", amount: null, currency: null },
+      };
+    }
+    const sum = (items) => items.reduce((total, item) => total + Number(item.count || 0), 0);
+    const byAction = Object.fromEntries(["held", "reviewed", "autonomous", "outreach_send", "outreach_reply"]
+      .map((action) => [action, sum(metrics.decisions.filter((row) => row.action_class === action))]));
+    return {
+      version: "observe-only-v1",
+      enabled: true,
+      collection: metrics.collection,
+      period: metrics.period,
+      handled: { total: sum(metrics.decisions), byAction },
+      outcomes: { total: sum(metrics.outcomes) },
+      attribution: metrics.attribution,
+      corrections: { total: sum(metrics.corrections), byCategory: metrics.corrections },
+      humanReview: { heldDecisions: byAction.held },
+      learnedChanges: { state: "not_active", count: 0 },
+      cost: { state: "not_recorded", amount: null, currency: null },
+    };
+  }
+
 }
 export default CommsHubMetricsService;
