@@ -1,5 +1,6 @@
 import express from "express";
 import { log } from "../../../logger.js";
+import { buildCapabilityRegistry, buildIntelligenceState, calculateCompetenceCells } from "../../shared/intelligence/selfModel.js";
 import { recordProviderOutcome } from "../../shared/utils/operationalExcellence.js";
 import { getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { booleanValue, effectiveChatEnabled, getCommsHubReadiness, loadCommsHubConfig, SOCIAL_CHANNEL_CAPABILITIES } from "../config.js";
@@ -1404,6 +1405,40 @@ export function createCommsHubRouter({
       const to = req.query.to || new Date().toISOString();
       const from = req.query.from || new Date(Date.parse(to) - 30 * 86400000).toISOString();
       return res.json({ ok: true, metrics: await contextProvider().metricsService.getIntelligence({ from, to }) });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/self-model", permit("read_metrics"), async (_req, res, next) => {
+    try {
+      const active = contextProvider();
+      const to = new Date().toISOString();
+      const from = new Date(Date.now() - 90 * 86400000).toISOString();
+      const enabled = active.config?.intelligenceLedgerEnabled === true;
+      const rows = enabled ? await active.operationsRepository.intelligenceCompetenceRows({ from, to }) : [];
+      const competenceCells = calculateCompetenceCells(rows);
+      const capabilities = buildCapabilityRegistry({
+        enabledChannels: ["chat", "email", "form", "facebook", "instagram", "youtube", "outreach"],
+        providerCapabilities: active.config?.providerCapabilities || {},
+      });
+      const workerHealth = await active.workerHeartbeatService.getHealth().catch(() => null);
+      const state = buildIntelligenceState({
+        capabilities,
+        competenceCells,
+        workers: workerHealth ? { available: true, overall: workerHealth.overall, workers: workerHealth.workers } : { available: false },
+        attribution: enabled ? { available: true, period: { from, to }, measuredRows: rows.length } : { available: false, status: "disabled" },
+        generatedAt: to,
+      });
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, state });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/self-audit/latest", permit("read_metrics"), async (_req, res, next) => {
+    try {
+      const active = contextProvider();
+      const report = await active.operationsRepository.latestIntelligenceReflection();
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, available: Boolean(report), report: report?.report || null });
     } catch (error) { next(error); }
   });
 
