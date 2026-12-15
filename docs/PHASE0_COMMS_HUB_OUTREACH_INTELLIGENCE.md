@@ -52,7 +52,7 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 | MAST is the only scheduled-job owner | Existing governed housekeeping/worker loops | `services/comms-hub/housekeepingService.js` dispatches `intelligence_attribution_expiry`; no new scheduler introduced. |
 | Ledger facts append-only, idempotent and content-free; current projection may advance | `recordAutonomyOutcome`, `recordIntelligenceDecision`, event and projection tables | `test/comms-hub-intelligence-ledger.test.js`: bounded idempotent decisions, append-only expiry, confounding, missing vs zero, suppression, disabled capture and storage failure. |
 | Correction payload is fixed and content-free | AIMS authenticated correction endpoint and repository validation | `test/comms-hub-intelligence-ledger.test.js`: approved correction categories, linked decision, no message/body/address fields. UI contract is tested in PR #293. |
-| Subject deletion/suppression removes identity links | AIMS identity archive repository and suppression trigger | `test/comms-hub-contact-conversation-lifecycle.test.js`: live deletion and suppression unlinking. **Gap:** historical R2 SQL backups are immutable and restoration has no deletion-tombstone overlay; old backups can reintroduce links. Must fix before Phase 1 is closed. |
+| Subject deletion/suppression removes identity links | AIMS identity archive repository and suppression trigger | `test/comms-hub-contact-conversation-lifecycle.test.js`: live deletion and suppression unlinking. A candidate restore-time tombstone overlay and tests are now in PR #677. Exact-head CI is pending; historical R2 SQL bytes are still retained, with no expiry policy observed, so this is not yet a full stored-backup deletion claim. |
 | Backup/restore validates checksums, manifests and counts | `services/comms-hub/backupService.js` | `test/comms-hub-phase4-hardening.test.js`: checksum/count/empty-target failure paths. Restore D1 currently trails production schema by two migrations. |
 
 ## Phase 1 design and current implementation status
@@ -80,7 +80,7 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 | Correction capture and digest metrics | AIMS backend implemented and tested. UI is in PR #293; exact-head validation and Trusted Autonomy admission must pass before merge. |
 | Attribution expiry, confounding and missing/zero distinction | Implemented and tested in AIMS. |
 | Live contact/suppression deletion | Implemented for live D1 identity links and tested. |
-| Historical backup and restore deletion safety | **Not implemented.** No append-only, privacy-minimised deletion overlay is applied to archived SQL during restore. This is a Phase 1 blocker, not an acceptable residual risk. |
+| Historical backup and restore deletion safety | Candidate implemented in PR #677: migration 0034 records erased subject references and restore validation reapplies them to historical intelligence links. Exact-head CI is pending. Old R2 export bytes are not rewritten or expired; physical deletion across stored backup bytes remains unresolved. |
 | Backup/restore schema parity | Primary D1 is at `0033`; restore D1 is at `0031`. Fresh restore import uses the archived schema and validates current optional tables; test and run the migration/restore path before claiming operational readiness. |
 | Koyeb min instances, effective flags, live gateway-to-AIMS API probe | Pending: deployment metadata/credentials were not available from the current environment. |
 
@@ -95,7 +95,7 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 ## Review state and blockers at this evidence cut
 
 - PR #293 must remain unmerged until its current exact-head `npm run validate`, exact-SHA artifact job, and Trusted Autonomy admission all pass. The observed Trusted gate failure says the required `Validate AIMS UI` workflow has no successful `pull_request` event for the exact head; its `pull_request_target` attempt ended in `startup_failure` without jobs. This is a merge blocker and is not to be bypassed.
-- The live primary/restore schema discrepancy and missing historical deletion overlay block a “Phase 1 complete” claim.
+- The live primary/restore schema discrepancy and unverified restore-time tombstone overlay block a “Phase 1 complete” claim. Historical R2 export bytes remain a deletion/retention risk.
 - No 90-day operational result is claimed. The 90-day acceptance remains pending by definition.
 
 ## Evidence references (AIMS `main` at `a197399cb874082683be5badf57c48d25c84ce3e`)
@@ -118,3 +118,11 @@ Evidence links below point to the current AIMS `main` SHA above. A test filename
 The AIMS same-repository branch `codex/comms-intelligence-phase0-1-closure` adds migration `0034_intelligence_subject_deletion_tombstones`, registers it in the migration manifest, records deleted subject references before a decision link is removed, reapplies the current tombstone ledger to restored historical decision links, and adds a regression test using a pre-deletion backup fixture. Its exact-head tests and migration gates are pending. The previous statements about restore reintroduction describe the verified main baseline; they are not evidence that this candidate change has passed.
 
 This change prevents reintroduction of tombstoned intelligence links during a validated restore while the primary D1 tombstone ledger is available. It does not rewrite or physically remove those rows from immutable historical R2 SQL objects. Current R2 lifecycle configuration only aborts incomplete multipart uploads; no expiry policy was observed. Full deletion across stored backup bytes still requires an approved retention/deletion mechanism and is not claimed complete by this candidate.
+
+### PR #677 candidate implementation (15 December 2026)
+
+- Added `0034_intelligence_subject_deletion_tombstones` with an append-only opaque-reference tombstone table and BEFORE DELETE capture trigger.
+- Registered migration 0034 in the migration manifest.
+- Restore validation applies current primary-D1 tombstones in bounded parameter batches after validating the source export's manifest/counts; it verifies no matching decision links remain before marking restore validation successful.
+- Added live contact deletion/suppression tombstone assertions and a pre-deletion backup restore regression test.
+- Exact-head CI is in progress; this candidate is not yet accepted evidence. Historical R2 SQL blobs still contain their original bytes and this candidate does not physically rewrite them. Keep that retention/deletion issue explicit until an approved policy and verified implementation resolve it.
