@@ -21,6 +21,9 @@ dd24d3e0ad6f9b13ceff549740497f70d2523953:.env.example:generic-api-key:100
 633e664ab85a4f14f69dd0c073de7b3bebe4d82f:services/rss-feed-creator/rewrite-pipeline.js:generic-api-key:89
 8946d2541c9f1f1929477790e5c1b9b920ac21e0:services/shared/utils/r2-client.js:generic-api-key:97
 
+# SQL policy identifier reviewed 2026-12-15 (1)
+afc09e596ebd72d4d9f2a25a6c7903da8f7d083a:test/comms-hub-intelligence-reflection.test.js:generic-api-key:83
+
 # Documentation placeholders (22)
 2b5697879364e3822fd62d08e177aee05aeb87da:README.md:curl-auth-header:206
 2b5697879364e3822fd62d08e177aee05aeb87da:README.md:curl-auth-header:233
