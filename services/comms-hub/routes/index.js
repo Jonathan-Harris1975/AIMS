@@ -1437,7 +1437,7 @@ export function createCommsHubRouter({
       let reflection = null;
       try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
       res.set("Cache-Control", "no-store");
-      return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null });
+      return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null, shadowGovernance: await readIntelligenceShadow(active, { from: modelFrom, to }) });
     } catch (error) { next(error); }
   });
 
@@ -1645,3 +1645,10 @@ export function createCommsHubRouter({
 }
 
 export default createCommsHubRouter();
+async function readIntelligenceShadow(active, period) {
+  try {
+    return await active.metricsService.getIntelligenceShadow?.(period) || { mode: "unavailable" };
+  } catch {
+    return { mode: "unavailable", changesApplied: 0 };
+  }
+}

@@ -1,0 +1,83 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { buildShadowGovernance } from "../services/shared/intelligence/shadowGovernance.js";
+import { validateShadowParameter, PARAMETER_REGISTRY } from "../services/shared/intelligence/parameterRegistry.js";
+import { calibrationScore, fitMonotoneCalibration } from "../services/shared/intelligence/calibration.js";
+import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
+import { CommsHubMetricsService } from "../services/comms-hub/metricsService.js";
+
+const sample = (outcome, attribution_status = "observed") => ({
+  service_key: "comms_hub", channel: "chat", intent_code: "general_enquiry", confidence_band: "high",
+  attribution_status, trusted_outcome: outcome,
+});
+
+test("parameter governor rejects unknown keys, loosening, oversize changes and non-numeric values", () => {
+  assert.equal(validateShadowParameter("suppression", 1, 0), false);
+  assert.equal(validateShadowParameter("constructor", 1, 0), false);
+  const key = "smartResponseMinimumConfidence";
+  assert.equal(validateShadowParameter(key, 0.85, 0.86), false);
+  assert.equal(validateShadowParameter(key, 0.9, 0.86), false);
+  assert.equal(validateShadowParameter(key, "0.88", 0.86), false);
+  assert.equal(validateShadowParameter(key, 0.88, 0.86), true);
+  assert.equal(PARAMETER_REGISTRY.outreachQualificationThreshold.baseline, 75);
+});
+
+test("exact numerical calibration uses independent binary labels and pools non-monotonic observations", () => {
+  assert.deepEqual(calibrationScore([]), { count: 0, brier: null, expectedCalibrationError: null });
+  assert.equal(calibrationScore([{score: 1, label: 0}, {score: 0, label: 1}]).brier, 1);
+  assert.equal(calibrationScore([{score: 1, label: 1}, {score: 0, label: 0}]).expectedCalibrationError, 0);
+  const fitted = fitMonotoneCalibration([{score: 0.2,label: 1}, {score: 0.8,label: 0}]);
+  assert.deepEqual(fitted, [{lower: 0.2, upper: 0.8, probability: 0.5, count: 2}]);
+  assert.throws(() => fitMonotoneCalibration([{score: "high", label: 1}]));
+});
+
+test("acceptance, missing, pending, expired and confounded outcomes do not manufacture success", () => {
+  const report = buildShadowGovernance({ rows: [sample("accepted"), sample("resolved", "missing"),
+    sample("resolved", "pending"), sample("resolved", "expired_no_signal"), sample("resolved", "confounded")] });
+  assert.equal(report.calibration.state, "insufficient_data");
+  assert.equal(report.calibration.segments[0].successRate, null);
+  assert.equal(report.autonomy.promotionEligible, false);
+  assert.equal(report.calibration.exactConfidenceAvailable, false);
+});
+
+test("critical trusted harm recommends immediate demotion, never changes active policy or promotes", () => {
+  const report = buildShadowGovernance({ rows: [sample("privacy_incident", "confounded"), sample("resolved")],
+    replay: { total: 10, passed: 10, failed: 0 }, correctionRows: [{ correction_category: "tone", count: 5 }, { correction_category: "injected", count: 999 }] });
+  assert.equal(report.autonomy.freezeRecommended, true);
+  assert.equal(report.autonomy.promotionEligible, false);
+  assert.equal(report.changesApplied, 0);
+  assert.equal(report.calibration.segments[0].recommendedTier, "T0");
+  assert.ok(report.recommendations.every(r => r.promotionEligible === false));
+  assert.deepEqual(report.lessons, [{ category: "tone", count: 5, status: "candidate", active: false }]);
+});
+
+test("feature off returns disabled without querying data, even if ledger is on", async () => {
+  const repository = { intelligenceShadowEvidence: async () => { throw new Error("unexpected access"); } };
+  const service = new CommsHubMetricsService({ context: { config: {intelligenceLedgerEnabled: true}, operationsRepository: repository } });
+  assert.deepEqual(await service.getIntelligenceShadow({from: "2026-12-01", to: "2026-12-16"}), { mode: "disabled", changesApplied: 0 });
+});
+
+test("shadow evidence excludes untrusted feedback, deleted subjects and repeat subject/day influence", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`CREATE TABLE comms_hub_decision_records(decision_id TEXT,service_key TEXT,channel TEXT,intent_code TEXT,confidence_band TEXT,occurred_at TEXT);
+    CREATE TABLE comms_hub_attribution_projection(decision_id TEXT,status TEXT);
+    CREATE TABLE comms_hub_decision_subject_links(decision_id TEXT,subject_ref TEXT,subject_type TEXT);
+    CREATE TABLE comms_hub_outcome_events(decision_id TEXT,outcome_code TEXT,source_class TEXT,trust_level TEXT,occurred_at TEXT);
+    CREATE TABLE comms_hub_operator_corrections(decision_id TEXT,correction_category TEXT,occurred_at TEXT);`);
+  const at = "2026-12-15T01:00:00Z";
+  for (const [id,subject] of [["a","one"],["b","one"],["c","two"],["d",null]]) {
+    db.prepare("INSERT INTO comms_hub_decision_records VALUES (?,?,?,?,?,?)").run(id,"comms_hub","chat","general_enquiry","high",at);
+    db.prepare("INSERT INTO comms_hub_attribution_projection VALUES (?,?)").run(id,"observed");
+    if(subject) db.prepare("INSERT INTO comms_hub_decision_subject_links VALUES (?,?,?)").run(id,subject,"comms_contact");
+    db.prepare("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,?,?)").run(id,"resolved","recipient","untrusted",at);
+  }
+  db.prepare("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,?,?)").run("b","privacy_incident","operator","authoritative",at);
+  const repo = new CommsOperationsRepository({query(sql,params){return {success:true,results:db.prepare(sql).all(...params)};}});
+  const result = await repo.intelligenceShadowEvidence({from:"2026-12-01",to:"2026-12-16"});
+  assert.equal(result.rows.length,2);
+  assert.equal(result.rows[0].trusted_outcome,"privacy_incident");
+  assert.equal(result.rows[1].trusted_outcome,null);
+  assert.ok(result.rows.every(row => !Object.hasOwn(row,"subject_ref") && !Object.hasOwn(row,"decision_id")));
+  db.close();
+});

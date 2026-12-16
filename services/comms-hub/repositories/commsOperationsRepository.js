@@ -1872,6 +1872,40 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return { rows: result, total, truncated: total > result.length };
   }
 
+  async intelligenceShadowEvidence({ from, to, limit = 5000 }) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 5000);
+    // One observation per subject per day; no subject reference leaves this
+    // query. Deleted/suppressed subjects no longer have eligible links.
+    const evidence = rows(await this.d1.query(`WITH candidates AS (
+      SELECT d.decision_id,d.service_key,d.channel,d.intent_code,d.confidence_band,
+        COALESCE(p.status,'missing') AS attribution_status,
+        (SELECT min(l.subject_ref) FROM comms_hub_decision_subject_links l
+          WHERE l.decision_id=d.decision_id AND l.subject_type IN ('comms_contact','outreach_target','book_feature_opportunity')) AS subject_ref,
+        substr(d.occurred_at,1,10) AS observation_day,
+        (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
+          AND o.source_class IN ('system','operator') AND o.trust_level IN ('authoritative','trusted')
+          AND o.outcome_code IN ('resolved','published','converted','wrong_autonomous_action','complaint','opt_out','bounce','privacy_incident','policy_breach')
+          ORDER BY CASE WHEN o.outcome_code IN ('privacy_incident','policy_breach','wrong_autonomous_action') THEN 0
+            WHEN o.outcome_code IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END,
+            o.occurred_at DESC LIMIT 1) AS trusted_outcome
+      FROM comms_hub_decision_records d LEFT JOIN comms_hub_attribution_projection p USING(decision_id)
+      WHERE d.occurred_at >= ? AND d.occurred_at < ?
+    ), capped AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY service_key,subject_ref,observation_day
+        ORDER BY CASE WHEN trusted_outcome IN ('privacy_incident','policy_breach','wrong_autonomous_action') THEN 0
+          WHEN trusted_outcome IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END, decision_id) AS sample_rank
+      FROM candidates WHERE subject_ref IS NOT NULL
+    ) SELECT service_key,channel,intent_code,confidence_band,attribution_status,trusted_outcome
+      FROM capped WHERE sample_rank=1
+      ORDER BY CASE WHEN trusted_outcome IN ('privacy_incident','policy_breach','wrong_autonomous_action') THEN 0
+        WHEN trusted_outcome IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END, decision_id LIMIT ?`, [from,to,safeLimit+1]));
+    const correctionRows = rows(await this.d1.query(`SELECT c.correction_category, COUNT(DISTINCT l.subject_ref) AS count
+      FROM comms_hub_operator_corrections c JOIN comms_hub_decision_subject_links l USING(decision_id)
+      WHERE l.subject_type='comms_contact' AND c.occurred_at >= ? AND c.occurred_at < ?
+      GROUP BY c.correction_category`, [from,to]));
+    return { rows: evidence.slice(0,safeLimit), truncated: evidence.length > safeLimit, correctionRows };
+  }
+
   async intelligenceCorrectionCount({ from, to }) {
     const result = rows(await this.d1.query(`SELECT COUNT(*) AS count
       FROM comms_hub_operator_corrections c JOIN comms_hub_decision_records d USING(decision_id)

@@ -1,3 +1,4 @@
+import { PARAMETER_REGISTRY } from "../shared/intelligence/parameterRegistry.js";
 import { decideConversationJotform } from "./formOrchestrationService.js";
 import { assessConversationBusinessRisk } from "./conversationConductService.js";
 
@@ -108,13 +109,14 @@ export function buildSmartResponseIntelligence({
     && !clarificationRequired
     && !formDecision.selected
     && unresolvedCount === 0
-    && clamp(intent?.confidence) >= Number(config.smartResponseChatMinimumConfidence ?? 0.62)
+    && clamp(intent?.confidence) >= Number(config.smartResponseChatMinimumConfidence ?? PARAMETER_REGISTRY.smartResponseChatMinimumConfidence.baseline)
     && (!evidenceRequired || hasEvidence)
     && Number(moderation?.severity || 0) < 0.2;
   const autonomousEligible = channelAutoSendEnabled
     && !humanReview
     && !clarificationRequired
-    && (safeFormDeliveryEligible || safeDirectResponseEligible || clamp(intent?.confidence) >= Number(config.smartResponseMinimumConfidence ?? 0.86))
+    && (safeFormDeliveryEligible || safeDirectResponseEligible
+      || clamp(intent?.confidence) >= Number(config.smartResponseMinimumConfidence ?? PARAMETER_REGISTRY.smartResponseMinimumConfidence.baseline))
     && (!evidenceRequired || hasEvidence || safeFormDeliveryEligible)
     && Number(moderation?.severity || 0) < 0.2;
 
