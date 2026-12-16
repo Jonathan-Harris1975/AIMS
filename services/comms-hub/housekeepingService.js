@@ -305,6 +305,13 @@ export class CommsHubHousekeepingService {
 
   async runIntelligenceReflection({ at = new Date() } = {}) {
     if (this.context.config.intelligenceLedgerEnabled !== true) return { generated: false, reason: "ledger_disabled" };
+    if (this.context.config.intelligenceShadowEnabled === true) {
+      const lessons = await this.context.operationsRepository.syncIntelligenceLessons({at:at.toISOString()});
+      if (lessons.changed > 0) await this.context.auditService.record({
+        actor:"aims:housekeeping",role:"admin",action:"intelligence_lessons_reconciled",
+        objectType:"intelligence_learning",details:{changed:lessons.changed,scopeCount:lessons.scopeCount},
+      });
+    }
     const window = reflectionWeekWindow(at);
     const previous = await this.context.operationsRepository.latestIntelligenceReflection();
     if (previous?.week_key === window.key) return { generated: false, reused: true, weekKey: window.key };
@@ -326,7 +333,7 @@ export class CommsHubHousekeepingService {
     });
     const shadow = this.context.config.intelligenceShadowEnabled === true
       ? buildShadowGovernance({ ...await this.context.operationsRepository.intelligenceShadowEvidence({ from: ninetyDaysAgo, to: at.toISOString() }),
-        config: this.context.config, replay: scorecard })
+        config: this.context.config, replay: scorecard, governedLessons: await this.context.operationsRepository.listIntelligenceLessons({at:at.toISOString()}) })
       : null;
     const stored = await this.context.operationsRepository.saveIntelligenceReflection({
       weekKey: window.key, report: shadow ? { ...report, shadowGovernance: shadow } : report, at: at.toISOString(),
