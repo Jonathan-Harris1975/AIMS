@@ -84,7 +84,14 @@ test("D1 capture is idempotent, separates missing from measured zero and contain
   const stored=d1.query("SELECT * FROM outreach_reply_shadow_observations ORDER BY message_id").results;
   assert.equal(stored[0].raw_confidence,0);
   assert.equal(stored[1].raw_confidence,null);
-  assert.ok(!JSON.stringify(stored).includes("example.com"));
+  // Exact schema and values are an allowlist for privacy, rather than a
+  // substring check for one possible address/domain.
+  assert.deepEqual(stored.map(row=>({...row})),[
+    {message_id:a.messageId,baseline_category:"other",model_category:"wants_guidelines",raw_confidence:0,
+      status:"observed",comparison:"disagreement",observed_at:at},
+    {message_id:b.messageId,baseline_category:"other",model_category:null,raw_confidence:null,
+      status:"unavailable",comparison:"not_measured",observed_at:at},
+  ]);
   assert.equal(d1.query("SELECT count(*) AS count FROM comms_hub_decision_records").results[0].count,0);
   const metrics=await repo.summary({from:"2026-12-15",to:"2026-12-17"});
   assert.deepEqual(metrics.counts,{observed:1,unavailable:1,invalid:0,agreement:0,disagreement:1});
