@@ -25,9 +25,13 @@ function sectionLabel(label) {
   return `<tr><td style="padding:24px 24px 8px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#6B7280;">${escapeHtml(label)}</td></tr>`;
 }
 
+function readerTitle(story) {
+  return story?.displayTitle || story?.title || "";
+}
+
 function renderBigStory(story) {
   return `<tr><td style="padding:16px 24px;border-top:1px solid #E5E7EB;">
-    <a href="${escapeHtml(story.link)}" style="font-family:Georgia,'Times New Roman',serif;font-size:19px;font-weight:700;color:#0D1420;text-decoration:none;">${escapeHtml(story.title)}</a>
+    <a href="${escapeHtml(story.link)}" style="font-family:Georgia,'Times New Roman',serif;font-size:19px;font-weight:700;color:#0D1420;text-decoration:none;">${escapeHtml(readerTitle(story))}</a>
     <div style="font-size:14px;line-height:1.55;color:#1F2937;padding-top:10px;"><strong>What happened:</strong> ${escapeHtml(story.whatHappened)}</div>
     <div style="font-size:14px;line-height:1.55;color:#1F2937;padding-top:6px;"><strong>Why it matters:</strong> ${escapeHtml(story.whyItMatters)}</div>
     <div style="font-size:14px;line-height:1.55;color:#1F2937;padding-top:6px;"><strong>Jonathan's take:</strong> ${escapeHtml(story.jonathanTake)}</div>
@@ -57,7 +61,7 @@ export function renderNewsletterHtml({ profile, newsletter }) {
   const bigThree = (newsletter.bigThree || []).map(renderBigStory).join("\n");
   const radar = (newsletter.onRadar || []).map((story) => `<tr><td style="padding:10px 0;border-top:1px solid #E5E7EB;"><a href="${escapeHtml(
     story.link)}" style="font-size:14px;font-weight:700;color:#0D1420;text-decoration:none;">${escapeHtml(
-      story.title)}</a><div style="font-size:13px;line-height:1.5;color:#374151;padding-top:3px;">${escapeHtml(story.summary)}</div></td></tr>`).join("\n");
+      readerTitle(story))}</a><div style="font-size:13px;line-height:1.5;color:#374151;padding-top:3px;">${escapeHtml(story.summary)}</div></td></tr>`).join("\n");
 
   return `<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${escapeHtml(newsletter.subject)}</title></head>
@@ -76,7 +80,7 @@ ${sectionLabel("The Big Three")}
 ${bigThree}
 ${newsletter.worthUsing ? `${sectionLabel(newsletter.edition === "daily" ? "Actually Useful" : (newsletter.worthUsing.label || "Worth Using"))}
 <tr><td style="padding:8px 24px 12px;"><a href="${escapeHtml(newsletter.worthUsing.link)}" style="font-size:16px;font-weight:700;color:#0D1420;text-decoration:none;\
-">${escapeHtml(newsletter.worthUsing.title)}</a><div style="font-size:14px;line-height:1.55;color:#374151;padding-top:6px;">${escapeHtml(
+">${escapeHtml(readerTitle(newsletter.worthUsing))}</a><div style="font-size:14px;line-height:1.55;color:#374151;padding-top:6px;">${escapeHtml(
   newsletter.worthUsing.summary)}</div>${newsletter.worthUsing.whyUseful ?
      `<div style="font-size:14px;line-height:1.55;color:#1F2937;padding-top:6px;"><strong>Why it's worth your time:</strong> ${escapeHtml(
        newsletter.worthUsing.whyUseful)}</div>` : ""}</td></tr>` : ""}
@@ -98,14 +102,14 @@ export function renderNewsletterPlaintext({ profile, newsletter }) {
   const lines = [profile.displayName, "", newsletter.heroHeadline, "", stripHtml(newsletter.openingNoteHtml), "", "THE BIG THREE", ""];
   (newsletter.bigThree || []).forEach((story) => {
     lines.push(
-      `${story.title}\nWhat happened: ${story.whatHappened}\nWhy it matters: ${story.whyItMatters}\nJonathan's take: ${story.jonathanTake}\n${story.link}\n`,
+      `${readerTitle(story)}\nWhat happened: ${story.whatHappened}\nWhy it matters: ${story.whyItMatters}\nJonathan's take: ${story.jonathanTake}\n${story.link}\n`,
     );
   });
   if (newsletter.worthUsing) lines.push((newsletter.worthUsing.label || "WORTH USING").toUpperCase(), "",
-     `${newsletter.worthUsing.title}\n${newsletter.worthUsing.summary}\n${newsletter.worthUsing.whyUseful}\n${newsletter.worthUsing.link}`, "");
+     `${readerTitle(newsletter.worthUsing)}\n${newsletter.worthUsing.summary}\n${newsletter.worthUsing.whyUseful}\n${newsletter.worthUsing.link}`, "");
   if ((newsletter.onRadar || []).length) {
     lines.push("ON THE RADAR", "");
-    (newsletter.onRadar || []).forEach((story) => lines.push(`${story.title}\n${story.summary}\n${story.link}\n`));
+    (newsletter.onRadar || []).forEach((story) => lines.push(`${readerTitle(story)}\n${story.summary}\n${story.link}\n`));
   }
   lines.push("REALITY CHECK", "", `${newsletter.realityCheck?.claim || ""}\n${newsletter.realityCheck?.assessment || ""}\n${newsletter.realityCheck?.link || ""}`, "");
   if (newsletter.promotion) lines.push((newsletter.promotion.eyebrow || "FEATURED").toUpperCase(), "", `${newsletter.promotion.title}\n${newsletter.promotion.blurb ||

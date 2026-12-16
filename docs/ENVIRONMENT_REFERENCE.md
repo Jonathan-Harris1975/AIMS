@@ -420,7 +420,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `REQUEST_DEDUPE_TTL_MS` | Yes | services/shared/utils/requestDedupe.js:4 |
 | `REQUIRE_DURABLE_STATE` | No | services/shared/utils/stateFile.js:29 |
 | `RETRY_BACKOFF_MULTIPLIER` | Yes | services/tts/utils/mergeProcessor.js:32<br>services/tts/utils/ttsProcessor.js:37 |
-| `REVIEW_COUNCIL_STAGNATION_LIMIT` | Yes | services/content-quality/reviewCouncil.js:616 |
+| `REVIEW_COUNCIL_STAGNATION_LIMIT` | Yes | services/content-quality/reviewCouncil.js:621 |
 | `RMS_API_KEY` | Yes | audits/utils/ramsContentDispatch.js:5<br>audits/utils/ramsWebsiteDispatch.js:25 |
 | `RMS_BASE_URL` | No | audits/utils/ramsContentDispatch.js:5<br>audits/utils/ramsWebsiteDispatch.js:24 |
 | `RSS_ABSOLUTE_SUMMARY_WORDS` | No | services/rss-feed-creator/utils/rss-prompts.js:35<br>services/rss-feed-creator/utils/rss-prompts.js:36 |
