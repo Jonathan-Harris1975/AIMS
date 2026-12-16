@@ -166,7 +166,7 @@ export class CommsHubFormProcessingService {
         return { duplicate: true, sent: false, state };
       }
       const delivery = await sendReplyDraft({ draftId: state.reply_draft_id, context: this.context, autonomous: true });
-      return { processed: true, sent: !delivery.scheduled, scheduled: Boolean(delivery.scheduled), delivery };
+      return { processed: true, sent: !delivery.scheduled && !delivery.skipped, scheduled: Boolean(delivery.scheduled), delivery };
     }
     if (!this.context.config.aiEnabled) {
       await this.context.operationsRepository.updateFormProcessing?.({ conversationId, status: "review_required", error: "ai_disabled" });
@@ -195,6 +195,7 @@ export class CommsHubFormProcessingService {
         return { processed: true, sent: false, status, responseEligible, analysis };
       }
       const sent = await sendReplyDraft({ draftId: draft.id, context: this.context, autonomous: true });
+      if (sent?.skipped) return { processed: true, sent: false, status: "draft_ready", analysis, delivery: sent };
       if (sent?.scheduled) {
         return { processed: true, sent: false, scheduled: true, dueAt: sent.dueAt, status: "draft_ready", analysis, delivery: sent };
       }

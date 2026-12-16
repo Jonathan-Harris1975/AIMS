@@ -76,7 +76,7 @@ export class ControlledOutreachDispatchWorker {
         try {
           await this.context.operationsRepository?.recordIntelligenceDecision?.({
             serviceKey: "outreach", sourceRef: stableId("src", "outreach-dispatch", campaign, outboxId), channel: "email",
-            intentCode: "outreach_pitch", actionClass: "outreach_send", decisionCode: result.status || "unknown",
+            intentCode: "outreach_pitch", actionClass: "outreach_send", decisionCode: result.status || "unknown", controlledTest: true,
             at: this.now().toISOString(),
           });
         } catch (error) {

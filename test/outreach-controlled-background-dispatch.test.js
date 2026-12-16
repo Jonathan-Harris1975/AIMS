@@ -48,6 +48,7 @@ test("Outreach ledger capture records only processed dispatch outcomes behind it
   assert.equal(calls.length, 1);
   assert.equal(calls[0].serviceKey, "outreach");
   assert.equal(calls[0].decisionCode, "accepted");
+  assert.equal(calls[0].controlledTest, true);
   assert.match(calls[0].sourceRef, /^src_[0-9a-hjkmnp-tv-z]{26}$/);
   assert.doesNotMatch(calls[0].sourceRef, /person@example.com/);
 });

@@ -1,4 +1,5 @@
 import express from "express";
+import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
 import { ADJUDICATED_OUTCOMES } from "../intelligence/operatorAdjudication.js";
 import { log } from "../../../logger.js";
 import { buildCapabilityRegistry, buildIntelligenceState, calculateCompetenceCells } from "../../shared/intelligence/selfModel.js";
@@ -1570,6 +1571,45 @@ export function createCommsHubRouter({
       if (result.state === "unavailable") return res.status(404).json({ ok: false, error: "intelligence_decision_not_found" });
       if (result.state !== "recorded") return res.status(409).json({ ok: false, error: "intelligence_outcome_not_attributable" });
       return res.status(result.duplicate ? 200 : 201).json({ ok: true, duplicate: result.duplicate, outcome });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/circuit-breakers/:channel", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      const context = contextProvider(), channel = req.params.channel;
+      if (!BREAKER_CHANNELS.includes(channel)) throw new CommsHubError(400,"intelligence_channel_invalid","Unsupported channel.");
+      if (context.config.intelligenceCircuitBreakerEnabled !== true) return res.json({ok:true, enabled:false});
+      const evidenceAvailable = context.config.intelligenceLedgerEnabled === true && context.config.intelligenceShadowEnabled === true;
+      const state = evidenceAvailable ? await context.operationsRepository.intelligenceCriticalHarm({serviceKey:"comms_hub",channel}) : {available:false};
+      res.set("Cache-Control","no-store");
+      return res.json({ok:true, enabled:true, state});
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/circuit-breakers/:channel/release", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      const context = contextProvider(), channel = req.params.channel;
+      if (req.commsIdentity.role !== "admin") throw new CommsHubError(403,"comms_hub_forbidden","Only an administrator can release a reviewed critical breach.");
+      if (context.config.intelligenceCircuitBreakerEnabled !== true || context.config.intelligenceLedgerEnabled !== true
+          || context.config.intelligenceShadowEnabled !== true) return res.status(409).json({ok:false,error:"intelligence_breaker_disabled"});
+      const incidentToken = boundedId(req.body?.incidentToken, "brk");
+      if (!BREAKER_CHANNELS.includes(channel) || !incidentToken || req.body?.reviewConfirmed !== true
+          || Object.keys(req.body || {}).some(key => !["incidentToken","reviewConfirmed"].includes(key))) {
+        throw new CommsHubError(400,"intelligence_breaker_release_invalid","An exact reviewed incident token is required.");
+      }
+      const state = await context.operationsRepository.intelligenceCriticalHarm({serviceKey:"comms_hub",channel});
+      if (!state.available || !state.critical || state.incidentToken !== incidentToken) {
+        return res.status(409).json({ok:false,error:"intelligence_breaker_state_changed"});
+      }
+      // Audit is the release authority. A new harm changes the token, so even
+      // a concurrent release cannot clear an incident that was not reviewed.
+      await context.auditService.record({
+        actor:req.commsIdentity.actor, role:req.commsIdentity.role, action:"intelligence_breaker_released",
+        objectType:"intelligence_breaker", objectId:`comms_hub/${channel}`, requestId:req.id || null,
+        details:{incidentToken,reviewConfirmed:true},
+      });
+      const current = await context.operationsRepository.intelligenceCriticalHarm({serviceKey:"comms_hub",channel});
+      return res.json({ok:true, state:current, released:current.available === true && current.critical === null});
     } catch (error) { next(error); }
   });
 
