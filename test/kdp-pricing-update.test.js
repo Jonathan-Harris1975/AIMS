@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { KdpGuardedPricePreflightError, pricingApplied, publishGuardedUkKindlePrice } from '../services/kdp/engine/kdpPricingUpdate.ts'
 import { normalizeBookMetadata } from '../services/kdp/engine/metadataStore.ts'
 
@@ -95,7 +96,6 @@ function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPri
   const deps = {
     usePage: fn => fn(page),
     navigate: async (_, dest) => { url = dest; return { ok: () => true } },
-    dismiss: async () => {},
     fill: async (_, format, changes) => {
       fills++
       assert.equal(format, 'kindle')
@@ -104,7 +104,7 @@ function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPri
       if (changeOtherPrice) signedIn.prices.DE = '6.89'
       return { filled: ['prices'], skipped: [] }
     },
-    submit: async () => { clicks++; return 'Publish Your Kindle eBook' },
+    prepareSubmit: async () => async () => { clicks++ },
     pageErrors: async () => [],
   }
   return { intent, deps, clicks: () => clicks, fills: () => fills }
@@ -200,7 +200,199 @@ test('guarded price preflight preserves stable reason codes and never writes on 
 test('the only submission click is never retried after an ambiguous result', async () => {
   const p = guardedPage()
   let clicks = 0
-  p.deps.submit = async () => { clicks++; throw new Error('response lost during submit') }
+  p.deps.prepareSubmit = async () => async () => { clicks++; throw new Error('response lost during submit') }
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
   assert.equal(clicks, 1)
+})
+
+test('guarded primary pricing fills and blurs exactly one editable UK Kindle input', async () => {
+  const p = guardedPage()
+  const stubFill = p.deps.fill
+  delete p.deps.fill
+  const originalUsePage = p.deps.usePage
+  const actions = []
+  p.deps.usePage = fn => originalUsePage(page => {
+    page.locator = selector => {
+      assert.equal(selector, 'input[name="data[digital][channels][amazon][UK][price_vat_inclusive]"]')
+      return {
+        count: async () => 1, isVisible: async () => true, isEditable: async () => true,
+        fill: async (value, options) => {
+          assert.equal(options.timeout, 6_000)
+          actions.push('fill')
+          await stubFill(page, 'kindle', { prices: { GBP: value } })
+        },
+        blur: async () => { actions.push('blur') },
+      }
+    }
+    return fn(page)
+  })
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.deepEqual(actions, ['fill', 'blur'])
+  assert.equal(p.clicks(), 1)
+})
+
+test('guarded pricing refuses ambiguous, hidden or readonly exact UK input', async () => {
+  for (const [count, visible, editable] of [[2, true, true], [1, false, true], [1, true, false]]) {
+    const p = guardedPage()
+    delete p.deps.fill
+    const originalUsePage = p.deps.usePage
+    p.deps.usePage = fn => originalUsePage(page => {
+      page.locator = () => ({
+        count: async () => count, isVisible: async () => visible, isEditable: async () => editable,
+        fill: async () => { assert.fail('must not fill') },
+      })
+      return fn(page)
+    })
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+      error => error.code === 'pricing_field_fill_failed')
+    assert.equal(p.clicks(), 0)
+  }
+})
+
+function priceReadback(p, transform) {
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async () => transform(await originalEvaluate(), p.fills())
+    return fn(page)
+  })
+}
+
+test('price formatting change alone is not a foreign marketplace price change', async () => {
+  const p = guardedPage()
+  priceReadback(p, (pricing, changed) => {
+    pricing.prices.DE = changed ? ' 6,49 ' : '6.49'
+    pricing.prices.JP = changed ? '150.00' : '150'
+    return pricing
+  })
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.equal(p.clicks(), 1)
+})
+
+test('price guard reports redacted drift, including changed rights or missing foreign fields', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  priceReadback(p, (pricing, changed) => {
+    if (changed) delete pricing.prices.US
+    pricing.territory = changed ? 'individual' : 'worldwide'
+    return pricing
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+    assert.equal(error.code, 'pricing_other_marketplace_changed')
+    assert.deepEqual(error.fieldDrift, { marketFields: ['DE', 'US'], nonPriceFields: ['territory'] })
+    return true
+  })
+  assert.equal(p.clicks(), 0)
+})
+
+test('price guard rejects a conflicting UK alias before any edit', async () => {
+  const p = guardedPage()
+  priceReadback(p, pricing => { pricing.prices.GBP = '0.99'; return pricing })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => error.code === 'pricing_basis_changed')
+  assert.equal(p.fills(), 0)
+  assert.equal(p.clicks(), 0)
+})
+
+function publishButtonFixture(p, { count = 1, visible = true, enabled = true, trialError = null } = {}) {
+  const actions = []
+  delete p.deps.prepareSubmit
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    page.getByRole = (role, { name }) => {
+      assert.equal(role, 'button')
+      assert.equal(name.test('Publish Your Kindle eBook'), true)
+      for (const unrelated of ['Publish', 'Save and Publish', 'Publish Your Paperback Book']) {
+        assert.equal(name.test(unrelated), false)
+      }
+      return {
+        count: async () => count, isVisible: async () => visible, isEnabled: async () => enabled,
+        click: async options => {
+          assert.equal(Object.hasOwn(options, 'force'), false)
+          actions.push(options)
+          if (options.trial && trialError) throw trialError
+        },
+      }
+    }
+    return fn(page)
+  })
+  return actions
+}
+
+test('guarded pricing uses one normal click on the exact Kindle publish action', async () => {
+  const p = guardedPage()
+  const actions = publishButtonFixture(p)
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.deepEqual(actions, [{ trial: true, timeout: 6_000 }, { timeout: 15_000 }])
+})
+
+test('guarded pricing refuses unavailable, generic or blocked publication actions without attempting a click', async () => {
+  for (const bad of [{ count: 0 }, { count: 2 }, { visible: false }, { enabled: false }]) {
+    const p = guardedPage()
+    const actions = publishButtonFixture(p, bad)
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+      error => error.code === 'pricing_publish_action_unavailable')
+    assert.deepEqual(actions, [])
+  }
+
+  const p = guardedPage()
+  const trialError = Object.assign(new Error('modal covers the action'), { name: 'TimeoutError' })
+  const actions = publishButtonFixture(p, { trialError })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_preflight_timeout')
+  assert.deepEqual(actions, [{ trial: true, timeout: 6_000 }])
+})
+
+test('drift probe observes exact storefronts without treating control state as automatic conversion', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  const control = (market, flags = {}) => ({
+    name: `data[digital][channels][amazon][${market}][price_vat_inclusive]`,
+    type: flags.hidden ? 'hidden' : 'text',
+    value: 'must never be retained',
+    getClientRects: () => flags.hidden ? [] : [{}],
+    matches: selector => { assert.equal(selector, ':disabled'); return flags.disabled === true },
+    readOnly: flags.readOnly === true,
+  })
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script !== 'function') return originalEvaluate(script)
+      const rows = [control('DE', { disabled: true }), control('US'), control('UK'), control('UK', { hidden: true }),
+        { ...control('FR'), name: 'other-input-name' }]
+      return vm.runInNewContext(`(${script})()`, {
+        document: { querySelectorAll: () => rows },
+        getComputedStyle: () => ({ visibility: 'visible' }),
+      })
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+    assert.equal(error.code, 'pricing_other_marketplace_changed')
+    assert.deepEqual(JSON.parse(JSON.stringify(error.storefrontPriceProbe)), [
+      { marketplace: 'DE', count: 1, visible: true, editable: false, disabled: true, providerPricingMode: 'unverified',
+        beforeMinor: 649, afterMinor: 689 },
+      { marketplace: 'UK', count: 2, visible: true, editable: false, disabled: false, providerPricingMode: 'unverified',
+        beforeMinor: 499, afterMinor: 647 },
+      { marketplace: 'US', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: 'unverified',
+        beforeMinor: 799, afterMinor: 799 },
+    ])
+    assert.doesNotMatch(JSON.stringify(error.storefrontPriceProbe), /must never be retained|other-input-name/)
+    return true
+  })
+  assert.equal(p.clicks(), 0)
+})
+
+test('unavailable drift probe cannot mask the guarded price failure', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script === 'function') throw new Error('diagnostic unavailable')
+      return originalEvaluate(script)
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_other_marketplace_changed' && error.storefrontPriceProbe === undefined)
+  assert.equal(p.clicks(), 0)
 })

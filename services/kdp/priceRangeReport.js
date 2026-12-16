@@ -4,9 +4,10 @@
 // live print repricing uses the independent manifest rather than these estimates.
 import { listKdpEbooks } from "./catalogue.js";
 import { readKdpMetadataSnapshot } from "./storage.js";
-import { uk70RoyaltyPriceRange } from "./engine/kdpPriceRules.ts";
+import { isKdp70RoyaltyPlan, uk70RoyaltyPriceRange } from "./engine/kdpPriceRules.ts";
 import { calculatePrintPrice, KDP_PRINT_PRICING_POLICY_VERSION } from "./printPricePolicy.js";
 import { currentKdpPrice } from "./metadataValues.js";
+import { previewKindleStorefrontPrices } from "./kindleStorefrontPricing.js";
 
 function estimatePrintRange(format, pageCount) {
   if (!Number.isSafeInteger(pageCount) || pageCount <= 0) {
@@ -42,6 +43,9 @@ export async function previewKdpFormatPriceRanges({
   const signedIn = new Map();
   for (const row of metadata.books.filter(item => item.format === "kindle")) {
     const asin = String(row.asin || "").toUpperCase();
+    // Unpublished Kindle setup rows do not yet have a retail ASIN. They
+    // cannot be repriced but must not block the existing live catalogue.
+    if (!asin && /^draft$/i.test(String(row.publishingStatus || ""))) continue;
     if (!/^B0[A-Z0-9]{8}$/.test(asin) || signedIn.has(asin)) {
       throw new Error("Invalid or duplicated signed-in Kindle ASIN; cannot issue a trustworthy price-range report.");
     }
@@ -56,7 +60,7 @@ export async function previewKdpFormatPriceRanges({
     seen.add(asin);
     const signed = signedIn.get(asin);
     const range = signed ? uk70RoyaltyPriceRange(signed.fileSizeKb) : null;
-    const verified70 = Boolean(signed && /70/.test(String(signed.royaltyPlan || "")));
+    const verified70 = Boolean(signed && isKdp70RoyaltyPlan(signed.royaltyPlan));
     return {
       ebookId: book.ebookId, asin, title: book.title,
       kindle: {
@@ -65,6 +69,7 @@ export async function previewKdpFormatPriceRanges({
           verified70 ? "calculated_verified_70_percent" : "awaiting_signed_in_70_percent_confirmation",
         observedSignedInPriceGBP: signed ? currentKdpPrice(signed, "GBP") : null,
         verified70PercentPlan: verified70,
+        storefrontPricing: signed ? previewKindleStorefrontPrices(signed) : null,
         fileSizeKb: range?.fileSizeKb ?? signed?.fileSizeKb ?? null,
         GBP: range ? {
           minimum: range.minimumPrice, maximum: range.maximumPrice,
@@ -92,6 +97,7 @@ export async function previewKdpFormatPriceRanges({
       "Paperback/hardcover use D1 page counts for planning only. Publication and repricing require verified final print PDFs and signed-in KDP price evidence.",
       "Amazon's official 70% Kindle UK limit is £12.99; this strategy normally sets a lower ceiling per book.",
       "Ranges are not evidence that a retail listing has already changed.",
+      "Storefront prices do not establish country-level availability or manual/automatic settings.",
     ],
     rows,
   };

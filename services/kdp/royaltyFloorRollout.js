@@ -262,6 +262,9 @@ export async function reconcileRoyaltyFloor({
               // ambiguous click, this can safely be retried in a later run.
               entry.status = 'blocked';
               entry.reason = 'guarded_pricing_preflight_failed';
+              if (error.fieldDrift) entry.fieldDrift = error.fieldDrift;
+              // The matched per-storefront amounts stay in the private ledger.
+              if (error.storefrontPriceProbe?.length) entry.storefrontPriceProbe = error.storefrontPriceProbe;
               entry.nextAttemptAt = new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString();
               ledger.lastSubmissionAt = previousSubmissionAt;
               blocked = true;
@@ -271,8 +274,10 @@ export async function reconcileRoyaltyFloor({
             }
           }
           await persist();
-          results.push({ titleId: row.titleId, status: ledger.entries[row.titleId].status,
-            targetMinor: price.floor });
+          const { status: outcomeStatus, reason, errorCode: outcomeCode, fieldDrift } = ledger.entries[row.titleId];
+          results.push({ titleId: row.titleId, status: outcomeStatus, targetMinor: price.floor,
+            ...(reason ? { reason } : {}), ...(outcomeCode ? { errorCode: outcomeCode } : {}),
+            ...(fieldDrift ? { fieldDrift } : {}) });
         }
       }
     }
