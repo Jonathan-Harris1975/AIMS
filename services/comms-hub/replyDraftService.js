@@ -1,3 +1,4 @@
+import { checkCompetenceDeliveryGate } from "./intelligence/competenceControl.js";
 import { checkAutonomousDeliveryBreaker } from "./intelligence/autonomyCircuitBreaker.js";
 import { CommsHubError } from "./errors.js";
 import { stableId } from "./domain/ids.js";
@@ -124,7 +125,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   // Re-read the current lifecycle at dispatch, including delayed dispatch. A
   // reviewed/approved manual draft still follows its scope-matched approval.
   if (Number(draft.requires_approval) !== 1) await assertFormAttachmentsSafe(context, conversation);
-  const breaker = autonomous ? await checkAutonomousDeliveryBreaker(context, conversation.channel) : null;
+  const cell = draftMetadata.smartLayers?.responseIntelligence || {};
+  const breaker = autonomous ? await checkAutonomousDeliveryBreaker(context, conversation.channel)
+    || await checkCompetenceDeliveryGate(context,{channel:conversation.channel,intent:cell.intentCode,risk:draft.risk_level,policyVersion:cell.version}) : null;
   if (breaker) {
     await recordHold("safety_or_conduct");
     return { skipped:true, sent:false, reason:"intelligence_circuit_breaker", breaker, draft };

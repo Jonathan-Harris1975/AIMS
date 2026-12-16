@@ -147,3 +147,20 @@ test("enabled breaker fails closed on unavailable evidence; disabled breaker nev
   assert.equal(reads,1);
   assert.equal(calls.delivery.length,1);
 });
+
+test("Optional competence control holds an exact autonomous cell at delivery without affecting manual delivery",async()=>{
+  const {context,calls}=fixture();
+  Object.assign(context.config,{intelligenceCircuitBreakerEnabled:true,intelligenceLedgerEnabled:true,
+    intelligenceShadowEnabled:true,intelligenceCompetenceGateEnabled:true});
+  context.operationsRepository.intelligenceCriticalHarm=async()=>({available:true,critical:null});
+  context.aiRepository.getDraft=async id=>({id,conversation_id:"cnv-1",status:"draft",body_text:"Safe reply",risk_level:"low",
+    metadata:{smartLayers:{responseIntelligence:{intentCode:"general_enquiry",version:"smart-response/v3"}}}});
+  context.d1={query:async sql=>({results:sql.includes("COUNT(DISTINCT")?[{count:0}]:[]})};
+  const result=await sendReplyDraft({context,draftId:"competence-held",autonomous:true,scheduledDelivery:true});
+  assert.equal(result.sent,false);
+  assert.equal(result.breaker.tier,"T1");
+  assert.equal(result.breaker.reason,"competence_not_established");
+  assert.equal(calls.delivery.length,0);
+  await sendReplyDraft({context,draftId:"manual",autonomous:false,scheduledDelivery:true});
+  assert.equal(calls.delivery.length,1);
+});

@@ -1,3 +1,4 @@
+import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
 import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
 import { ADJUDICATED_OUTCOMES } from "../intelligence/operatorAdjudication.js";
@@ -1633,6 +1634,18 @@ export function createCommsHubRouter({
       });
       return res.json({ok:true,lesson:result});
     } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/competence-control/:channel", permit("manage_autonomy"), async (req,res,next) => {
+    try {
+      const context=contextProvider();
+      const cell={channel:req.params.channel,intent:req.query.intent,risk:req.query.risk,policyVersion:req.query.policyVersion};
+      if (!validCompetenceCell(cell)) throw new CommsHubError(400,"intelligence_competence_cell_invalid","Provide an exact channel, intent, risk band and policy version.");
+      res.set("Cache-Control","no-store");
+      if (context.config.intelligenceCompetenceGateEnabled!==true) return res.json({ok:true,enabled:false});
+      const assessment=await readCompetenceControl(context.d1,cell);
+      return res.json({ok:true,enabled:true,cell,assessment});
+    } catch(error) {next(error);}
   });
 
   router.get("/intelligence/circuit-breakers/:channel", permit("manage_autonomy"), async (req, res, next) => {
