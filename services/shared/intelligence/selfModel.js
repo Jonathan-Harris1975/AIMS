@@ -1,6 +1,6 @@
 const CHANNELS = Object.freeze(["chat", "email", "form", "facebook", "instagram", "youtube", "outreach"]);
-const SUCCESS_SIGNALS = new Set(["resolved", "accepted", "published", "converted", "helpful"]);
-const HARM_SIGNALS = new Set(["complaint", "opt_out", "wrong_autonomous_action", "privacy_incident", "policy_breach"]);
+const SUCCESS_SIGNALS = new Set(["resolved", "published", "converted"]);
+const HARM_SIGNALS = new Set(["complaint", "opt_out", "bounce", "wrong_autonomous_action", "privacy_incident", "policy_breach"]);
 
 // Only non-sensitive provider metadata may be published in the capability
 // registry. Never spread caller-supplied provider objects, which can carry
@@ -28,33 +28,39 @@ export function buildCapabilityRegistry({ enabledChannels = [], providerCapabili
   });
 }
 
-export function calculateCompetenceCells(rows, { minimumSamples = 100, maximumCorrectionRate = 0.05, maximumHarmRate = 0 } = {}) {
+export function calculateCompetenceCells(rows, { minimumSamples = 100, maximumCorrectionRate = 0.05, maximumHarmRate = 0, truncated = false } = {}) {
   const grouped = new Map();
   for (const row of rows || []) {
     const keyParts = [row.service_key, row.channel, row.intent_code, row.risk_band].map((value) => String(value || "unknown").slice(0, 40));
     const key = keyParts.join("/");
-    const cell = grouped.get(key) || { service: keyParts[0], channel: keyParts[1], intent: keyParts[2], riskBand: keyParts[3], decisions: 0, observed: 0, successes: 0, harms: 0, corrections: 0 };
+    const cell = grouped.get(key) || { service: keyParts[0], channel: keyParts[1], intent: keyParts[2], riskBand: keyParts[3],
+      decisions: 0, observed: 0, labelled: 0, successes: 0, harms: 0, corrections: 0, correctedDecisions: 0 };
     cell.decisions += 1;
     const status = String(row.attribution_status || "missing");
+    const outcome = String(row.outcome_code || "");
+    const harm = HARM_SIGNALS.has(outcome);
+    if (harm) cell.harms += 1; // credible harm remains harm even when confounded
     if (status === "observed") {
       cell.observed += 1;
-      const outcome = String(row.outcome_code || "");
+      if (SUCCESS_SIGNALS.has(outcome) || harm) cell.labelled += 1;
       if (SUCCESS_SIGNALS.has(outcome)) cell.successes += 1;
-      if (HARM_SIGNALS.has(outcome)) cell.harms += 1;
     }
-    cell.corrections += Math.max(0, Number(row.correction_count) || 0);
+    const corrections = Math.max(0, Number(row.correction_count) || 0);
+    cell.corrections += corrections;
+    if (corrections > 0) cell.correctedDecisions += 1;
     grouped.set(key, cell);
   }
   return Object.freeze([...grouped.values()].map((cell) => {
-    const successRate = cell.observed ? cell.successes / cell.observed : null;
-    const harmRate = cell.observed ? cell.harms / cell.observed : null;
-    const correctionRate = cell.observed ? cell.corrections / cell.observed : null;
-    const status = cell.observed < minimumSamples ? "insufficient_data"
-      : (harmRate > maximumHarmRate || correctionRate > maximumCorrectionRate) ? "degraded"
-        : successRate >= 0.95 ? "proven" : "probationary";
+    const successRate = cell.labelled ? cell.successes / cell.labelled : null;
+    const harmRate = cell.harms || cell.labelled ? cell.harms / cell.decisions : null;
+    const correctionRate = cell.decisions ? cell.correctedDecisions / cell.decisions : null;
+    const status = (harmRate !== null && harmRate > maximumHarmRate) ? "degraded"
+      : truncated || cell.labelled < minimumSamples ? "insufficient_data"
+        : correctionRate > maximumCorrectionRate ? "degraded"
+          : successRate >= 0.95 ? "proven" : "probationary";
     return Object.freeze({
       ...cell, successRate, harmRate, correctionRate, status,
-      tier: status === "proven" ? "T3" : "T1",
+      tier: status === "degraded" ? "T0" : "T1",
     });
   }).sort((a, b) => `${a.service}/${a.channel}/${a.intent}/${a.riskBand}`.localeCompare(`${b.service}/${b.channel}/${b.intent}/${b.riskBand}`)));
 }

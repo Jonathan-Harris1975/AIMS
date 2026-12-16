@@ -77,15 +77,17 @@ test("harms still degrade status even when truncated", () => {
 
 test("shadow evidence excludes untrusted feedback, deleted subjects and repeat subject/day influence", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE comms_hub_decision_records(decision_id TEXT,service_key TEXT,channel TEXT,intent_code TEXT,confidence_band TEXT,occurred_at TEXT);
-    CREATE TABLE comms_hub_attribution_projection(decision_id TEXT,status TEXT);
+  db.exec(`CREATE TABLE comms_hub_decision_records(decision_id TEXT,service_key TEXT,channel TEXT,intent_code TEXT,confidence_band TEXT,occurred_at TEXT,
+    risk_band TEXT,policy_version TEXT,confidence_score REAL,action_class TEXT);
+    CREATE TABLE comms_hub_attribution_projection(decision_id TEXT,status TEXT,due_at TEXT);
     CREATE TABLE comms_hub_decision_subject_links(decision_id TEXT,subject_ref TEXT,subject_type TEXT);
     CREATE TABLE comms_hub_outcome_events(decision_id TEXT,outcome_code TEXT,source_class TEXT,trust_level TEXT,occurred_at TEXT);
     CREATE TABLE comms_hub_operator_corrections(decision_id TEXT,correction_category TEXT,occurred_at TEXT);`);
   const at = "2026-12-15T01:00:00Z";
   for (const [id,subject] of [["a","one"],["b","one"],["c","two"],["d",null]]) {
-    db.prepare("INSERT INTO comms_hub_decision_records VALUES (?,?,?,?,?,?)").run(id,"comms_hub","chat","general_enquiry","high",at);
-    db.prepare("INSERT INTO comms_hub_attribution_projection VALUES (?,?)").run(id,"observed");
+    db.prepare("INSERT INTO comms_hub_decision_records(decision_id,service_key,channel,intent_code,confidence_band,occurred_at) VALUES (?,?,?,?,?,?)")
+      .run(id,"comms_hub","chat","general_enquiry","high",at);
+    db.prepare("INSERT INTO comms_hub_attribution_projection(decision_id,status) VALUES (?,?)").run(id,"observed");
     if(subject) db.prepare("INSERT INTO comms_hub_decision_subject_links VALUES (?,?,?)").run(id,subject,"comms_contact");
     db.prepare("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,?,?)").run(id,"resolved","recipient","untrusted",at);
   }
@@ -97,4 +99,25 @@ test("shadow evidence excludes untrusted feedback, deleted subjects and repeat s
   assert.equal(result.rows[1].trusted_outcome,null);
   assert.ok(result.rows.every(row => !Object.hasOwn(row,"subject_ref") && !Object.hasOwn(row,"decision_id")));
   db.close();
+});
+
+test("heldout calibration detects reversed or degraded evidence and never uses holdout for fitting", () => {
+  const examples = (partition, count, reversed = false) => Array.from({ length: count }, (_, index) => ({
+    service_key: "comms_hub", channel: "chat", intent_code: "general_enquiry", risk_band: "low",
+    policy_version: "smart-response/v3", partition, label: index % 2,
+    confidence_score: (index % 2 === 1) !== reversed ? 0.9 : 0.1,
+  }));
+  const good = buildShadowGovernance({calibrationRows: [...examples("training", 100), ...examples("holdout", 50)]});
+  assert.equal(good.calibration.exact.global.state, "heldout_pass");
+  assert.equal(good.calibration.exact.global.fitted.brier, 0);
+  assert.equal(good.autonomy.promotionEligible, false);
+  const miscalibrated = buildShadowGovernance({calibrationRows: [...examples("training", 100), ...examples("holdout", 50, true)]});
+  assert.equal(miscalibrated.calibration.exact.global.state, "heldout_rejected");
+  assert.equal(miscalibrated.calibration.exact.global.qualifiesForReplay, false);
+  const truncated = buildShadowGovernance({calibrationRows: [...examples("training", 100), ...examples("holdout", 50)], calibrationTruncated: true});
+  assert.equal(truncated.calibration.exact.global.state, "insufficient_data");
+  assert.equal(truncated.calibration.exact.global.fitted, null);
+  const noHoldout = buildShadowGovernance({calibrationRows: examples("training", 150)});
+  assert.equal(noHoldout.calibration.exact.global.raw.brier, null);
+  assert.equal(noHoldout.calibration.exact.global.state, "insufficient_data");
 });

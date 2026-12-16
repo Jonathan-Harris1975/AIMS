@@ -66,3 +66,18 @@ test("capability registry and reflection stay reporting-only", () => {
   assert.equal(capabilities.capabilities.find((item) => item.channel === "chat").behaviourEnabled, true);
   assert.deepEqual(report.changesMade, []);
 });
+
+test("competence does not promote on accepted delivery or truncated data and demotes on credible confounded harm", () => {
+  const row = {service_key:"comms_hub",channel:"chat",intent_code:"general_enquiry",risk_band:"low",attribution_status:"observed"};
+  const accepted = calculateCompetenceCells(Array.from({length:120}, () => ({...row,outcome_code:"accepted"})))[0];
+  assert.equal(accepted.labelled, 0);
+  assert.equal(accepted.successRate, null);
+  assert.equal(accepted.status, "insufficient_data");
+  const degraded = calculateCompetenceCells([{...row,attribution_status:"confounded",outcome_code:"privacy_incident"}])[0];
+  assert.equal(degraded.status, "degraded");
+  assert.equal(degraded.tier, "T0");
+  assert.equal(degraded.successRate, null);
+  const truncated = calculateCompetenceCells(Array.from({length:120}, () => ({...row,outcome_code:"resolved"})), {truncated:true})[0];
+  assert.equal(truncated.status, "insufficient_data");
+  assert.equal(truncated.tier, "T1");
+});

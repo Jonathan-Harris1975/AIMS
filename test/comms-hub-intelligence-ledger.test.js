@@ -426,8 +426,72 @@ test("Phase 1 action inventory covers every Comms Hub autonomy and Outreach disp
 test("Comms Hub and Outreach intelligence capture default to disabled", () => {
   const config = loadCommsHubConfig({}, { requireEnabled: false });
   assert.equal(config.intelligenceLedgerEnabled, false);
+  assert.equal(config.intelligenceShadowEnabled, false);
+  assert.equal(loadCommsHubConfig({ COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED: "true" }).intelligenceShadowEnabled, true);
+  assert.equal(loadCommsHubConfig({ COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED: "invalid" }).intelligenceShadowEnabled, false);
   assert.equal(config.outreachIntelligenceLedgerEnabled, false);
   assert.equal(config.outreachEnabled, false);
   const outreachEnabled = loadCommsHubConfig({ AIMS_OPERATION_OUTREACH_ENABLED: "true" });
   assert.equal(outreachEnabled.outreachEnabled, true);
+});
+
+test("independent reviewer adjudication records an observed outcome once, preserves harm and refuses erased decisions", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const recorded = await repository.recordAutonomyOutcome({ conversationId: "cnv_test", channel: "email",
+    outcome: "auto_sent", at, ledgerEnabled: true, sourceRef: "src_2123456789abcdefghjkmnpq", confidenceScore: 0.91, policyVersion: "smart-response/v3" });
+  const audits = [];
+  const context = { config: { suiteRole: "reviewer", intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true },
+    operationsRepository: repository, auditService: { async record(event) { audits.push(event); } } };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const url = `/comms-hub/intelligence/decisions/${recorded.decisionId}/outcomes`;
+  const label = { outcome: "resolved", independentEvidenceConfirmed: true };
+  const post = (payload = label) => request(app).post(url).send(payload);
+  assert.equal((await post({outcome: "resolved"})).status, 400);
+  assert.equal((await post({...label, notes: "not accepted"})).status, 400);
+  context.config.suiteRole = "operator";
+  assert.equal((await post()).status, 403);
+  context.config.suiteRole = "reviewer";
+  context.config.intelligenceShadowEnabled = false;
+  assert.equal((await post()).status, 409);
+  context.config.intelligenceShadowEnabled = true;
+  assert.equal((await post()).status, 201);
+  assert.equal((await post()).status, 200);
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [recorded.decisionId]).results[0].status, "observed");
+  assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_outcome_events WHERE source_class='operator'").results[0].n, 1);
+  assert.equal((await post({outcome:"privacy_incident", independentEvidenceConfirmed:true})).status, 201);
+  const evidence = await repository.intelligenceShadowEvidence({ from: new Date(Date.now() - 86400000).toISOString(), to: new Date(Date.now() + 86400000).toISOString() });
+  assert.equal(evidence.rows[0].trusted_outcome, "privacy_incident");
+  assert.equal(evidence.calibrationRows.length, 1);
+  assert.equal(evidence.calibrationRows[0].confidence_score, 0.91);
+  assert.equal(evidence.calibrationRows[0].label, 0);
+  assert.equal(Object.hasOwn(evidence.calibrationRows[0], "subject_ref"), false);
+  const adjudications = audits.filter(event => event.action === "intelligence_outcome_adjudication_requested");
+  assert.equal(adjudications.length, 3);
+  assert.ok(adjudications.every(event => event.details.independentEvidenceConfirmed && event.role === "reviewer"));
+  assert.equal(adjudications.some(event => event.role === "operator"), false);
+  d1.query("DELETE FROM comms_hub_decision_subject_links WHERE decision_id=?", [recorded.decisionId]);
+  assert.equal((await post()).status, 404);
+  const afterErasure = await repository.intelligenceShadowEvidence({from: new Date(Date.now() - 86400000).toISOString(),to: new Date(Date.now() + 86400000).toISOString()});
+  assert.equal(afterErasure.calibrationRows.length, 0);
+  d1.db.close();
+});
+
+test("late or confounded positive labels are refused; later harms cannot rewrite terminal attribution", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const first = await repository.recordAutonomyOutcome({ conversationId: "cnv_test", channel: "chat",
+    outcome: "auto_sent", at: "2026-12-01T00:00:00.000Z", ledgerEnabled: true, sourceRef: "src_3123456789abcdefghjkmnpq" });
+  await repository.expireIntelligenceAttributions({ now: "2026-12-01T02:00:00.000Z" });
+  const at = "2026-12-01T03:00:00.000Z";
+  assert.deepEqual(await repository.recordOperatorAdjudication({ decisionId: first.decisionId, outcome:"resolved", at }), {state:"not_attributable"});
+  const harm = await repository.recordOperatorAdjudication({ decisionId: first.decisionId, outcome:"wrong_autonomous_action", at });
+  assert.equal(harm.state,"recorded");
+  assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [first.decisionId]).results[0].status,"expired_no_signal");
+  d1.db.close();
 });

@@ -54,8 +54,9 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
     decision_id TEXT PRIMARY KEY, service_key TEXT, channel TEXT, intent_code TEXT, risk_band TEXT, occurred_at TEXT
   );
   CREATE TABLE comms_hub_outcome_events (
-    outcome_event_id TEXT PRIMARY KEY, decision_id TEXT, outcome_code TEXT, occurred_at TEXT
+    outcome_event_id TEXT PRIMARY KEY, decision_id TEXT, outcome_code TEXT, occurred_at TEXT, source_class TEXT, trust_level TEXT
   );
+  CREATE TABLE comms_hub_decision_subject_links (decision_id TEXT,subject_type TEXT,subject_ref TEXT);
   CREATE TABLE comms_hub_attribution_projection (decision_id TEXT PRIMARY KEY, status TEXT, due_at TEXT, updated_at TEXT);
   CREATE TABLE comms_hub_operator_corrections (correction_id TEXT PRIMARY KEY, decision_id TEXT, occurred_at TEXT);
   `);
@@ -63,7 +64,8 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   const d1 = { query(sql, params = []) { return { success: true, results: database.prepare(sql).all(...params) }; } };
   database.prepare(`INSERT INTO comms_hub_decision_records VALUES(?,?,?,?,?,?)`).run("dec_one", "comms_hub", "chat", "general_enquiry", "low", "2026-12-15T01:00:00.000Z");
   database.prepare(`INSERT INTO comms_hub_attribution_projection VALUES(?,?,?,?)`).run("dec_one", "observed", null, "2026-12-15T01:00:00.000Z");
-  database.prepare(`INSERT INTO comms_hub_outcome_events VALUES(?,?,?,?)`).run("out_one", "dec_one", "resolved", "2026-12-15T01:10:00.000Z");
+  database.prepare(`INSERT INTO comms_hub_outcome_events VALUES(?,?,?,?,?,?)`).run("out_one", "dec_one", "resolved", "2026-12-15T01:10:00.000Z", "operator","authoritative");
+  database.prepare("INSERT INTO comms_hub_decision_subject_links VALUES (?,?,?)").run("dec_one","comms_contact","contact_fixture");
   database.prepare(`INSERT INTO comms_hub_operator_corrections VALUES(?,?,?)`).run("cor_one", "dec_one", "2026-12-15T01:05:00.000Z");
   const repository = new CommsOperationsRepository(d1);
   const rows = await repository.intelligenceCompetenceRows({ from: "2026-12-01", to: "2027-01-01" });
