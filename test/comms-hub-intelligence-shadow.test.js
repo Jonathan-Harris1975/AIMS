@@ -58,6 +58,23 @@ test("feature off returns disabled without querying data, even if ledger is on",
   assert.deepEqual(await service.getIntelligenceShadow({from: "2026-12-01", to: "2026-12-16"}), { mode: "disabled", changesApplied: 0 });
 });
 
+test("truncated flag forces insufficient_data string status when samples are sufficient", () => {
+  const rows = Array.from({ length: 100 }, () => sample("resolved"));
+  const truncatedReport = buildShadowGovernance({ rows, truncated: true });
+  const segment = truncatedReport.calibration.segments[0];
+  assert.equal(segment.status, "insufficient_data");
+  assert.equal(typeof segment.status, "string");
+  assert.notEqual(segment.status, true);
+
+  const notTruncatedReport = buildShadowGovernance({ rows, truncated: false });
+  assert.equal(notTruncatedReport.calibration.segments[0].status, "probationary");
+});
+
+test("harms still degrade status even when truncated", () => {
+  const report = buildShadowGovernance({ rows: [sample("privacy_incident")], truncated: true });
+  assert.equal(report.calibration.segments[0].status, "degraded");
+});
+
 test("shadow evidence excludes untrusted feedback, deleted subjects and repeat subject/day influence", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE comms_hub_decision_records(decision_id TEXT,service_key TEXT,channel TEXT,intent_code TEXT,confidence_band TEXT,occurred_at TEXT);

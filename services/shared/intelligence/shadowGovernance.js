@@ -41,7 +41,7 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], config =
     confidenceInterval: interval(cell.successes, cell.labelled),
     // Confidence is currently an ordinal band, not an exact prediction.
     brier: null, expectedCalibrationError: null,
-    status: cell.harms ? "degraded" : truncated || cell.labelled < MINIMUM_SAMPLES ? "insufficient_data" : "probationary",
+    status: cell.harms ? "degraded" : (truncated || cell.labelled < MINIMUM_SAMPLES ? "insufficient_data" : "probationary"),
     recommendedTier: cell.harms ? "T0" : "T1",
     freezeRecommended: cell.critical > 0,
   }));
