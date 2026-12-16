@@ -16,6 +16,8 @@ import {
 import { BookFeatureRepository } from "../bookFeature/repository.js";
 import { currentOutreachReplyText } from "../bookFeature/inboundLifecycle.js";
 import { OutreachRepository } from "./outreachRepository.js";
+import { OutreachReplyShadowRepository } from "./replyShadowRepository.js";
+import { observeOutreachReply, SHADOW_BASELINES } from "../utils/replyShadow.js";
 import { outreachExactTurnKey } from "./operatorReply.js";
 import { serpLookup } from "./outreachCore.js";
 import { isAuthorisedOutreachSession, nextAuthorisedOutreachSession, OUTREACH_AUTHORISED_WEEKDAYS, OUTREACH_TIME_ZONE, OUTREACH_SESSION_WINDOW_MINUTES } from "../utils/schedule.js";
@@ -109,12 +111,14 @@ export function classifyOutreachReplyText(value) {
 }
 
 export class OutreachAutomationService {
-  constructor({ context, env = process.env, aiRequest = resilientRequest, now = () => new Date() }) {
+  constructor({ context, env = process.env, aiRequest = resilientRequest, now = () => new Date(), shadowDiagnostics = getProviderDiagnosticsForRoute }) {
     this.context = context;
     this.env = env;
     this.aiRequest = aiRequest;
     this.now = now;
     this.repository = new OutreachRepository(context.d1);
+    this.replyShadowRepository = new OutreachReplyShadowRepository(context.d1);
+    this.shadowDiagnostics = shadowDiagnostics;
     this.controls = new BookFeatureRepository(context.d1, { now });
   }
 
@@ -456,6 +460,20 @@ I'm happy to send a short outline or work to your contributor guidelines.${this.
     return { category, confidence: Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : 0 };
   }
 
+  async captureReplyShadow({ target, conversation, message, baseline }) {
+    if (this.context.config?.outreachIntelligenceLedgerEnabled !== true || this.context.config?.outreachReplyShadowEnabled !== true
+      || !SHADOW_BASELINES.includes(baseline) || conversation.attachments?.some((item) => item.message_id === message.id && item.status !== "stored")) return;
+    try {
+      const identity = {messageId:message.id,targetId:target.id};
+      const canAttempt = () => this.replyShadowRepository.available(identity);
+      const observation = await observeOutreachReply({baseline,text:currentOutreachReplyText(message.body_text),
+        request:this.aiRequest,diagnostics:this.shadowDiagnostics,canAttempt});
+      if (observation) await this.replyShadowRepository.record({...identity,baseline,observation,at:this.now().toISOString()});
+    } catch {
+      warn("outreach.reply_shadow_capture_unavailable", {reason:"capture_failed"});
+    }
+  }
+
   async sendThreadReply(target, body, { idempotencyKey, subject = "", replyMessageId = null, followUpCount = null } = {}) {
     const cfg = this.config();
     if (!cfg.enabled || !cfg.sendEnabled) {
@@ -687,6 +705,9 @@ changes for house style, length or emphasis, send them over and I'll revise it.\
     await this.repository.updateTarget(target.id, { lastReplyAt: this.now().toISOString() });
     const classification = await this.classifyReply(conversation, target, { ...message, body_text: text });
     const category = classification.category;
+    // Shadow classification never changes the existing category, suppression,
+    // dispatch mode or progression. Stop, paid and security categories bypass it.
+    await this.captureReplyShadow({target,conversation,message:{...message,body_text:text},baseline:category});
     const existingMetadata = (() => { try { return JSON.parse(target.metadata_json || "{}") || {}; } catch { return {}; } })();
     if (category === "security_review") {
       await this.repository.updateTarget(target.id, { state: "security_review", metadata: { ...existingMetadata, classification } });

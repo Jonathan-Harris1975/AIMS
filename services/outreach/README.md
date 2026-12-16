@@ -97,3 +97,28 @@ handoff. It cannot send to prospects or convert unknown delivery into a retry.
 Provider acceptance is not delivery confirmation.
 
 The shared intelligence parameter registry sources the existing qualification and reply confidence defaults. Shadow recommendations in Comms Hub's authenticated digest cannot change any eligibility, suppression, cap, schedule, or campaign-progress rule. No live experimentation or prospect-send advancement is enabled.
+
+### Expanded reply classification (shadow only)
+
+The default-off `OUTREACH_INTELLIGENCE_REPLY_SHADOW_ENABLED` flag requires
+`OUTREACH_INTELLIGENCE_LEDGER_ENABLED=true`. The legacy action classifier and
+all current-turn, suppression, mode and campaign gates remain unchanged. Stop,
+decline, bounce, out-of-office, paid-placement, security and incomplete attachment
+cases do not enter experimental classification. Every eligible current turn can
+produce one bounded structured observation from the existing privacy-routed free
+model slots, never a paid fallback. A later turn or suppression prevents writing
+a stale result. Observations contain only fixed baseline/category/comparison
+codes, raw (not calibrated) confidence, status and an erasable message link.
+Migration 0038 adds a distinct D1 table, not an outcome ledger; suppression and
+message deletion remove its records, existing housekeeping prunes after 90 days,
+and isolated historical restore validation clears all experimental observations
+after checking original manifest counts. No observation can authorise another
+contact, redirect, send, follow-up or campaign advancement.
+
+Authenticated `GET /intelligence/outreach-reply-shadow?from=&to=` returns
+separate actual observation counts, disagreement and unavailable/invalid counts.
+Measured zero-confidence is distinct from unavailable; none of these counts is
+a verified reply, acceptance or publication outcome. Disable the additional flag
+to stop capture; retain additive migration and deletion rules during rollback.
+Calibration, operator adjudication of these classes, controlled tests and
+outcome-driven activation are separate gates.
