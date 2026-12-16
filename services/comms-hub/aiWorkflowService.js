@@ -1033,7 +1033,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         attachmentReview: Boolean(formProcessing?.digest?.attachmentReviewRequired), enabled: this.context.config.autonomousRepliesEnabled !== false });
       if (holdReason) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: conversation.channel,
         outcome: 'held_for_review', reason: holdReason, ledgerEnabled: this.context.config.intelligenceLedgerEnabled === true,
-        sourceRef: stableId("src", "comms-autonomy", conversationId, run.id, holdReason), intentCode: intent });
+        sourceRef: stableId("src", "comms-autonomy", conversationId, run.id, holdReason), intentCode: intent?.intent,
+        confidenceBand: responseIntelligence.confidenceBand });
       return {
         runId: run.id,
         conversationId,

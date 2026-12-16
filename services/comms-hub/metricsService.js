@@ -1,3 +1,5 @@
+import { buildShadowGovernance } from "../shared/intelligence/shadowGovernance.js";
+import { runCommsHubSafetyReplay } from "./intelligence/replayAdapter.js";
 import { CommsHubError } from './errors.js';
 import { newsletterRequestSignals } from '../newsletter/telemetry.js';
 
@@ -40,6 +42,14 @@ export class CommsHubMetricsService {
       .map(([status, count]) => `${status}: ${count}`).join(", ");
     return { enabled: true, collection: 'active', ...metrics, attributionSummary };
   }
+  async getIntelligenceShadow({ from, to }) {
+    if (this.context.config?.intelligenceShadowEnabled !== true || this.context.config?.intelligenceLedgerEnabled !== true) {
+      return { mode: "disabled", changesApplied: 0 };
+    }
+    const evidence = await this.context.operationsRepository.intelligenceShadowEvidence({ from, to });
+    return buildShadowGovernance({ ...evidence, config: this.context.config, replay: runCommsHubSafetyReplay() });
+  }
+
   async getIntelligenceDigest({ from, to }) {
     const metrics = await this.getIntelligence({ from, to });
     if (!metrics.enabled) {

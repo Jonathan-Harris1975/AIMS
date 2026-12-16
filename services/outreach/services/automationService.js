@@ -1,3 +1,4 @@
+import { PARAMETER_REGISTRY } from "../../shared/intelligence/parameterRegistry.js";
 import { info, warn } from "../../../logger.js";
 import { resilientRequest, getProviderDiagnosticsForRoute } from "../../shared/utils/ai-service.js";
 import { getObjectAsText, putPrivateJson } from "../../shared/utils/r2-client.js";
@@ -34,7 +35,7 @@ const ARTICLE_REQUEST_RE = /\b(?:send|submit|share|provide)\b[^.?!\n]{0,50}\b(?:
 const OUTLINE_REQUEST_RE = /\b(?:send|share|provide|submit|see)\b[^.?!\n]{0,50}\b(?:outline|synopsis)\b/i;
 const ACKNOWLEDGEMENT_RE = /^(?:(?:thanks|thank you|many thanks|much appreciated|received|noted|got it)[.! ,]*)+$/i;
 const REPLY_CATEGORIES = new Set(["question", "other"]);
-const MINIMUM_REPLY_CONFIDENCE = 0.9;
+const MINIMUM_REPLY_CONFIDENCE = PARAMETER_REGISTRY.outreachMinimumReplyConfidence.baseline;
 const BOUNCE_RE = /\b(?:delivery failed|undeliverable|mailbox unavailable|recipient rejected)\b/i;
 
 function bool(value, fallback = false) {

@@ -1,3 +1,4 @@
+import { buildShadowGovernance } from "../shared/intelligence/shadowGovernance.js";
 import { sha256Hex, stableId } from "./domain/ids.js";
 import { CommsHubError } from "./errors.js";
 import { calculateCompetenceCells } from "../shared/intelligence/selfModel.js";
@@ -323,8 +324,12 @@ export class CommsHubHousekeepingService {
       dataTruncated: competence.truncated,
       generatedAt: at.toISOString(),
     });
+    const shadow = this.context.config.intelligenceShadowEnabled === true
+      ? buildShadowGovernance({ ...await this.context.operationsRepository.intelligenceShadowEvidence({ from: ninetyDaysAgo, to: at.toISOString() }),
+        config: this.context.config, replay: scorecard })
+      : null;
     const stored = await this.context.operationsRepository.saveIntelligenceReflection({
-      weekKey: window.key, report, at: at.toISOString(),
+      weekKey: window.key, report: shadow ? { ...report, shadowGovernance: shadow } : report, at: at.toISOString(),
     });
     return { generated: Boolean(stored && !stored.duplicate), reused: Boolean(stored?.duplicate), weekKey: window.key, competenceCells: competenceCells.length };
   }

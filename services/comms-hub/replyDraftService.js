@@ -21,6 +21,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
       const sentConversation = await context.repository.getConversation(draft.conversation_id);
       await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: draft.conversation_id, channel: sentConversation?.channel, outcome: 'auto_sent',
         ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+        confidenceBand: metadata.smartLayers?.responseIntelligence?.confidenceBand,
         sourceRef: stableId("src", "comms-send", draft.conversation_id, inboundMessageId || draft.id, "sent") });
     }
     return { duplicate: true, draft };
@@ -141,6 +142,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   });
   if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt,
     ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+    confidenceBand: draftMetadata.smartLayers?.responseIntelligence?.confidenceBand,
     sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
   const formDecision = draftMetadata?.smartLayers?.formDecision || null;
   let formRequest = null;

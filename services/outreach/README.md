@@ -95,3 +95,5 @@ inbox, and caps of one per run and per day. Configuration, current eligibility,
 suppression, QA, lease ownership and the atomic D1 send caps are enforced again at
 handoff. It cannot send to prospects or convert unknown delivery into a retry.
 Provider acceptance is not delivery confirmation.
+
+The shared intelligence parameter registry sources the existing qualification and reply confidence defaults. Shadow recommendations in Comms Hub's authenticated digest cannot change any eligibility, suppression, cap, schedule, or campaign-progress rule. No live experimentation or prospect-send advancement is enabled.

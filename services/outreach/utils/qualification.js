@@ -1,5 +1,6 @@
+import { PARAMETER_REGISTRY } from "../../shared/intelligence/parameterRegistry.js";
 export const OUTREACH_QUALIFICATION_POLICY_VERSION = "outreach-qualification-v1";
-export const OUTREACH_QUALIFICATION_THRESHOLD = 75;
+export const OUTREACH_QUALIFICATION_THRESHOLD = PARAMETER_REGISTRY.outreachQualificationThreshold.baseline;
 
 export const CONTRIBUTOR_INTENT_PHRASES = Object.freeze([
   "write for us",
