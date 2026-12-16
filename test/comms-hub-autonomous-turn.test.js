@@ -104,3 +104,46 @@ test("separate drafts for one turn share one provider idempotency key, but a sub
   assert.equal(calls.delivery.length, 2);
   assert.notEqual(calls.delivery[0].idempotencyKey, calls.delivery[1].idempotencyKey);
 });
+
+test("critical intelligence breaker holds an autonomous draft without reaching the provider and deduplicates the channel alert", async () => {
+  const { context, calls } = fixture();
+  const alerts = new Set(), holds = [];
+  context.config.intelligenceCircuitBreakerEnabled = true;
+  context.config.intelligenceLedgerEnabled = true;
+  context.config.intelligenceShadowEnabled = true;
+  context.operationsRepository.intelligenceCriticalHarm = async () => ({available:true,critical:"privacy_incident"});
+  context.operationsRepository.recordAutonomyOutcome = async outcome => holds.push(outcome);
+  context.notificationService = { async create(notification) { alerts.add(notification.idempotencySeed); } };
+  for (const draftId of ["draft-1","draft-2"]) {
+    const result = await sendReplyDraft({context,draftId,autonomous:true,scheduledDelivery:true});
+    assert.equal(result.skipped,true);
+    assert.equal(result.sent,false);
+    assert.equal(result.breaker.tier,"T0");
+    assert.equal(result.breaker.freeze,true);
+  }
+  assert.equal(calls.delivery.length,0);
+  assert.equal(alerts.size,1);
+  assert.ok(holds.every(hold => hold.outcome === "held_for_review" && hold.reason === "safety_or_conduct"));
+  // Manual/reviewed delivery still passes only the existing policy.
+  await sendReplyDraft({context,draftId:"reviewed",autonomous:false,scheduledDelivery:true});
+  assert.equal(calls.delivery.length,1);
+});
+
+test("enabled breaker fails closed on unavailable evidence; disabled breaker never reads the ledger", async () => {
+  const { context, calls } = fixture();
+  let reads = 0;
+  context.operationsRepository.intelligenceCriticalHarm = async () => { reads += 1; throw new Error("D1 unavailable"); };
+  await sendReplyDraft({context,draftId:"baseline",autonomous:true,scheduledDelivery:true});
+  assert.equal(reads,0);
+  assert.equal(calls.delivery.length,1);
+  context.config.intelligenceCircuitBreakerEnabled = true;
+  let result = await sendReplyDraft({context,draftId:"missing-flags",autonomous:true,scheduledDelivery:true});
+  assert.equal(result.breaker.reason,"evidence_unavailable");
+  assert.equal(reads,0);
+  context.config.intelligenceLedgerEnabled = true;
+  context.config.intelligenceShadowEnabled = true;
+  result = await sendReplyDraft({context,draftId:"failed-read",autonomous:true,scheduledDelivery:true});
+  assert.equal(result.breaker.reason,"evidence_unavailable");
+  assert.equal(reads,1);
+  assert.equal(calls.delivery.length,1);
+});

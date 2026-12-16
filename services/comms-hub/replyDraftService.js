@@ -1,3 +1,4 @@
+import { checkAutonomousDeliveryBreaker } from "./intelligence/autonomyCircuitBreaker.js";
 import { CommsHubError } from "./errors.js";
 import { stableId } from "./domain/ids.js";
 import { requireApproval } from "./approvalService.js";
@@ -66,13 +67,15 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   assertConversationReplyAllowed({ conversation, operations });
   // Scheduled drafts must honour current disablement/takeover, rather than the
   // configuration and ownership that were assessed when the draft was queued.
+  const recordHold = async (reason) => context.operationsRepository?.recordAutonomyOutcome?.({
+    conversationId: conversation.id, channel: conversation.channel, outcome: 'held_for_review', reason,
+    ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+    sourceRef: stableId("src", "comms-send", draft.id, "hold", reason),
+  });
   if (autonomous) {
     const disabled = context.config?.autonomousRepliesEnabled === false || context.config?.aiEnabled === false;
     if (disabled || operations?.owner_type === 'person') {
-      await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel,
-        outcome: 'held_for_review', reason: disabled ? 'automation_disabled' : 'approval_required',
-        ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
-        sourceRef: stableId("src", "comms-send", draft.id, "hold", disabled ? "automation_disabled" : "approval_required") });
+      await recordHold(disabled ? 'automation_disabled' : 'approval_required');
       throw new CommsHubError(409, disabled ? 'autonomous_replies_disabled' : 'autonomous_reply_human_assigned',
         disabled ? 'Autonomous replies are disabled.' : 'Autonomous replies are paused while a person owns this conversation.', {
           failureClass: 'recoverable', publicMessage: 'This conversation requires operator review before autonomous delivery.',
@@ -121,6 +124,11 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   // Re-read the current lifecycle at dispatch, including delayed dispatch. A
   // reviewed/approved manual draft still follows its scope-matched approval.
   if (Number(draft.requires_approval) !== 1) await assertFormAttachmentsSafe(context, conversation);
+  const breaker = autonomous ? await checkAutonomousDeliveryBreaker(context, conversation.channel) : null;
+  if (breaker) {
+    await recordHold("safety_or_conduct");
+    return { skipped:true, sent:false, reason:"intelligence_circuit_breaker", breaker, draft };
+  }
   if (isSocialChannel(conversation.channel)) {
     delivery = await executeSocialAction({
       conversationId: conversation.id,

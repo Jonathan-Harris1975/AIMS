@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
 import { loadCommsHubConfig } from "../services/comms-hub/config.js";
 import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
+import { CommsHubAuditService } from "../services/comms-hub/auditService.js";
 import { CommsHubMetricsService } from "../services/comms-hub/metricsService.js";
 import { stableId } from "../services/comms-hub/domain/ids.js";
 import express from "express";
@@ -222,6 +223,15 @@ test("Outreach dispatch ledger uses a separate service key and opaque stable ref
   assert.equal(d1.query("SELECT service_key FROM comms_hub_decision_records").results[0].service_key, "outreach");
   assert.equal(d1.query("SELECT subject_ref FROM comms_hub_decision_subject_links").results[0].subject_ref, stableId("src", "outreach", "opaque"));
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_code='person@example.com'").results[0].count, 0);
+  assert.equal(d1.query("SELECT due_at FROM comms_hub_attribution_projection WHERE decision_id=?", [decision.decisionId]).results[0].due_at,"2026-12-15T10:00:00.000Z");
+  const controlled = await repository.recordIntelligenceDecision({
+    serviceKey:"outreach",sourceRef:stableId("src","outreach","controlled"),channel:"email",intentCode:"outreach_pitch",
+    actionClass:"outreach_send",decisionCode:"accepted",controlledTest:true,at:"2026-12-01T10:00:00.000Z",
+  });
+  const attribution = d1.query("SELECT status,due_at FROM comms_hub_attribution_projection WHERE decision_id=?", [controlled.decisionId]).results[0];
+  assert.equal(attribution.status,"confounded");
+  assert.equal(attribution.due_at,null);
+  assert.equal(d1.query("SELECT reason_code FROM comms_hub_attribution_status_events WHERE decision_id=?", [controlled.decisionId]).results[0].reason_code,"controlled_test_no_prospect_attribution");
 });
 
 test("an already suppressed contact is not added to the learning ledger", async () => {
@@ -427,6 +437,8 @@ test("Comms Hub and Outreach intelligence capture default to disabled", () => {
   const config = loadCommsHubConfig({}, { requireEnabled: false });
   assert.equal(config.intelligenceLedgerEnabled, false);
   assert.equal(config.intelligenceShadowEnabled, false);
+  assert.equal(config.intelligenceCircuitBreakerEnabled, false);
+  assert.equal(loadCommsHubConfig({ COMMS_HUB_INTELLIGENCE_CIRCUIT_BREAKER_ENABLED: "true" }).intelligenceCircuitBreakerEnabled, true);
   assert.equal(loadCommsHubConfig({ COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED: "true" }).intelligenceShadowEnabled, true);
   assert.equal(loadCommsHubConfig({ COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED: "invalid" }).intelligenceShadowEnabled, false);
   assert.equal(config.outreachIntelligenceLedgerEnabled, false);
@@ -466,6 +478,8 @@ test("independent reviewer adjudication records an observed outcome once, preser
   assert.equal((await post({outcome:"privacy_incident", independentEvidenceConfirmed:true})).status, 201);
   const evidence = await repository.intelligenceShadowEvidence({ from: new Date(Date.now() - 86400000).toISOString(), to: new Date(Date.now() + 86400000).toISOString() });
   assert.equal(evidence.rows[0].trusted_outcome, "privacy_incident");
+  assert.equal((await repository.intelligenceCriticalHarm({serviceKey:"comms_hub",channel:"email"})).critical, "privacy_incident");
+  assert.equal((await repository.intelligenceCriticalHarm({serviceKey:"outreach",channel:"email"})).critical, null);
   assert.equal(evidence.calibrationRows.length, 1);
   assert.equal(evidence.calibrationRows[0].confidence_score, 0.91);
   assert.equal(evidence.calibrationRows[0].label, 0);
@@ -478,6 +492,7 @@ test("independent reviewer adjudication records an observed outcome once, preser
   assert.equal((await post()).status, 404);
   const afterErasure = await repository.intelligenceShadowEvidence({from: new Date(Date.now() - 86400000).toISOString(),to: new Date(Date.now() + 86400000).toISOString()});
   assert.equal(afterErasure.calibrationRows.length, 0);
+  assert.deepEqual(afterErasure.criticalChannels, ["email"]); // content-free safety latch, no link to erased subject
   d1.db.close();
 });
 
@@ -493,5 +508,38 @@ test("late or confounded positive labels are refused; later harms cannot rewrite
   const harm = await repository.recordOperatorAdjudication({ decisionId: first.decisionId, outcome:"wrong_autonomous_action", at });
   assert.equal(harm.state,"recorded");
   assert.equal(d1.query("SELECT status FROM comms_hub_attribution_projection WHERE decision_id=?", [first.decisionId]).results[0].status,"expired_no_signal");
+  d1.db.close();
+});
+
+test("critical latch requires audited exact incident release and a subsequent harm automatically freezes again", async () => {
+  const d1 = new SqliteD1();
+  seedConversation(d1);
+  const repository = new CommsOperationsRepository(d1);
+  const decision = await repository.recordAutonomyOutcome({ conversationId:"cnv_test", channel:"email", outcome:"auto_sent",
+    at:new Date(Date.now()-60000).toISOString(), ledgerEnabled:true, sourceRef:"src_4123456789abcdefghjkmnpq" });
+  await repository.recordOperatorAdjudication({decisionId:decision.decisionId,outcome:"privacy_incident"});
+  const context = { config:{suiteRole:"reviewer",intelligenceLedgerEnabled:true,intelligenceShadowEnabled:true,intelligenceCircuitBreakerEnabled:true},
+    operationsRepository:repository,auditService:new CommsHubAuditService({repository}) };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub",createCommsHubRouter({contextProvider:()=>context}));
+  const url = "/comms-hub/intelligence/circuit-breakers/email";
+  const state = (await request(app).get(url)).body.state;
+  assert.equal(state.critical,"privacy_incident");
+  const release = {incidentToken:state.incidentToken,reviewConfirmed:true};
+  assert.equal((await request(app).post(url+"/release").send(release)).status,403);
+  context.config.suiteRole = "admin";
+  assert.equal((await request(app).post(url+"/release").send({...release,reviewConfirmed:false})).status,400);
+  const accepted = await request(app).post(url+"/release").send(release);
+  assert.equal(accepted.status,200);
+  assert.equal(accepted.body.released,true);
+  assert.equal(accepted.body.state.critical,null);
+  assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_audit_events WHERE action='intelligence_breaker_released'").results[0].n,1);
+  await repository.recordOperatorAdjudication({decisionId:decision.decisionId,outcome:"policy_breach"});
+  const fresh = (await request(app).get(url)).body.state;
+  assert.equal(fresh.criticalCount,2);
+  assert.notEqual(fresh.incidentToken,state.incidentToken);
+  assert.ok(fresh.critical);
+  assert.equal((await request(app).post(url+"/release").send(release)).status,409);
   d1.db.close();
 });

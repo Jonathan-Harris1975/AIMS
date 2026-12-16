@@ -1886,6 +1886,28 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return { rows: result, total, eligible, truncated: eligible > result.length };
   }
 
+  async intelligenceCriticalHarm({ serviceKey, channel }) {
+    // Content-free immutable outcome facts are the durable safety latch.
+    // No date expiry or favourable later event may clear a verified breach.
+    const row = rows(await this.d1.query(`SELECT COUNT(*) AS count,MAX(o.outcome_event_id) AS last_id,MAX(o.outcome_code) AS critical
+      FROM comms_hub_decision_records d JOIN comms_hub_outcome_events o USING(decision_id)
+      WHERE d.service_key=? AND d.channel=?
+        AND o.source_class IN ('system','operator') AND o.trust_level IN ('authoritative','trusted')
+        AND o.outcome_code IN ('privacy_incident','policy_breach','wrong_autonomous_action')`, [serviceKey,channel]))[0];
+    if (!row || row.count == null || !Number.isSafeInteger(Number(row.count)) || Number(row.count) < 0) return { available:false };
+    const criticalCount = Number(row.count);
+    if (criticalCount === 0) return { available:true, critical:null, incidentToken:null, criticalCount, releaseRecorded:false };
+    if (!row.last_id || !row.critical) return { available:false };
+    // The count is monotonic because critical outcome facts are append-only.
+    // Any additional critical event changes the token, including late harm.
+    const incidentToken = stableId("brk",serviceKey,channel,criticalCount,row.last_id);
+    const release = rows(await this.d1.query(`SELECT 1 AS released FROM comms_hub_audit_events
+      WHERE action='intelligence_breaker_released' AND object_type='intelligence_breaker'
+      AND object_id=? AND actor_role='admin' AND outcome='success'
+      AND json_extract(details_json,'$.incidentToken')=? LIMIT 1`, [`${serviceKey}/${channel}`,incidentToken]))[0];
+    return { available:true, critical: release ? null : row.critical, incidentToken, criticalCount, releaseRecorded:Boolean(release) };
+  }
+
   async intelligenceShadowEvidence({ from, to, limit = 5000 }) {
     const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 5000);
     // One observation per subject per day; no subject reference leaves this
@@ -1944,8 +1966,12 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       CASE WHEN outcome='resolved' THEN 1 ELSE 0 END AS label,
       CASE WHEN substr(subject_ref,-1) IN ('0','1','2','3','4','5','6','7') THEN 'holdout' ELSE 'training' END AS partition
       FROM unique_subject WHERE subject_rank=1 ORDER BY occurred_at,decision_id LIMIT ?`, [from,to,safeLimit+1]));
+    const criticalChannels = rows(await this.d1.query(`SELECT DISTINCT d.channel FROM comms_hub_decision_records d
+      JOIN comms_hub_outcome_events o USING(decision_id) WHERE d.service_key='comms_hub'
+      AND o.source_class IN ('system','operator') AND o.trust_level IN ('authoritative','trusted')
+      AND o.outcome_code IN ('privacy_incident','policy_breach','wrong_autonomous_action') ORDER BY d.channel`, [])).map(r => r.channel);
     return { rows: evidence.slice(0,safeLimit), truncated: evidence.length > safeLimit, correctionRows,
-      calibrationRows: exact.slice(0,safeLimit), calibrationTruncated: exact.length > safeLimit };
+      calibrationRows: exact.slice(0,safeLimit), calibrationTruncated: exact.length > safeLimit, criticalChannels };
   }
 
   async intelligenceCorrectionCount({ from, to }) {
@@ -2049,7 +2075,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   }
 
   async recordIntelligenceDecision({ serviceKey, sourceRef, channel = "other", intentCode = "unknown", actionClass, decisionCode,
-    riskBand = "unknown", confidenceBand = "unknown", policyVersion = null, at = nowIso() }) {
+    riskBand = "unknown", confidenceBand = "unknown", policyVersion = null, controlledTest = false, at = nowIso() }) {
     try {
       if (!["comms_hub", "outreach"].includes(serviceKey) || !/^src_[0-9a-hjkmnp-tv-z]{26}$/.test(String(sourceRef || ""))) {
         return { recorded: false };
@@ -2072,7 +2098,10 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       if (!safeAction) return { recorded: false };
       const decisionId = stableId("dec", serviceKey, actionRef);
       const outcomeEventId = stableId("oev", decisionId, safeDecision);
-      const statusEventId = stableId("ats", decisionId, "pending");
+      const isControlledTest = serviceKey === "outreach" && controlledTest === true;
+      const status = isControlledTest ? "confounded" : "pending";
+      const dueAt = isControlledTest ? null : attributionDeadline(at, safeChannel, safeAction === "held" ? "held_for_review" : safeDecision);
+      const statusEventId = stableId("ats", decisionId, status);
       await this.d1.batch([
         { sql: `INSERT OR IGNORE INTO comms_hub_decision_records
           (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,occurred_at)
@@ -2082,12 +2111,12 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         { sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
           SELECT ?,'source_action',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
           params: [decisionId,actionRef,at,decisionId] },
-        { sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,occurred_at)
-          SELECT ?,?,'pending',? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-          params: [statusEventId,decisionId,at,decisionId] },
+        { sql: `INSERT OR IGNORE INTO comms_hub_attribution_status_events(status_event_id,decision_id,status,reason_code,occurred_at)
+          SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [statusEventId,decisionId,status,isControlledTest ? "controlled_test_no_prospect_attribution" : null,at,decisionId] },
         { sql: `INSERT OR IGNORE INTO comms_hub_attribution_projection(decision_id,status,due_at,updated_at)
-          SELECT ?,'pending',NULL,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
-          params: [decisionId,at,decisionId] },
+          SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
+          params: [decisionId,status,dueAt,at,decisionId] },
         { sql: `INSERT OR IGNORE INTO comms_hub_outcome_events(outcome_event_id,decision_id,outcome_code,source_class,trust_level,occurred_at)
           SELECT ?,?,?, 'system', ?, ? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
           params: [outcomeEventId,decisionId,safeDecision,safeDecision === "accepted" ? "authoritative" : "trusted",at,decisionId] },

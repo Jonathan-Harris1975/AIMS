@@ -17,7 +17,8 @@ function interval(successes, total) {
 
 // No inference from acceptance, silence, recipient praise or self-review.
 // Rows are produced by an internal bounded query, never an operator payload.
-export function buildShadowGovernance({ rows = [], correctionRows = [], calibrationRows = [], calibrationTruncated = false, config = {}, truncated = false, replay = null } = {}) {
+export function buildShadowGovernance({ rows = [], correctionRows = [], calibrationRows = [], calibrationTruncated = false,
+  criticalChannels = [], config = {}, truncated = false, replay = null } = {}) {
   const cells = new Map();
   for (const row of rows) {
     const band = BANDS.includes(row.confidence_band) ? row.confidence_band : "unknown";
@@ -70,8 +71,10 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], calibrat
     calibration: { state: exact.exactLabelledCount ? "exact_score_evaluation" : segments.some(s => s.labelled) ? "band_reliability_only" : "insufficient_data",
       exactConfidenceAvailable: exact.exactLabelledCount > 0, minimumSamples: MINIMUM_SAMPLES, segments, exact },
     parameters, recommendations, lessons,
-    autonomy: { effective: "existing_policy", promotionEligible: false,
-      freezeRecommended: segments.some(segment => segment.freezeRecommended),
+    autonomy: { effective: config.intelligenceCircuitBreakerEnabled === true ? "existing_policy_with_breaker" : "existing_policy",
+      promotionEligible: false,
+      circuitBreaker: { enabled: config.intelligenceCircuitBreakerEnabled === true, historicalCriticalChannels: criticalChannels },
+      freezeRecommended: criticalChannels.length > 0 || segments.some(segment => segment.freezeRecommended),
       demotionRecommended: segments.some(segment => segment.harms > 0) },
     replayPassed: Boolean(replayPassed), changesApplied: 0,
   };
