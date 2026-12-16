@@ -95,7 +95,6 @@ function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPri
   const deps = {
     usePage: fn => fn(page),
     navigate: async (_, dest) => { url = dest; return { ok: () => true } },
-    dismiss: async () => {},
     fill: async (_, format, changes) => {
       fills++
       assert.equal(format, 'kindle')
@@ -104,7 +103,7 @@ function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPri
       if (changeOtherPrice) signedIn.prices.DE = '6.89'
       return { filled: ['prices'], skipped: [] }
     },
-    submit: async () => { clicks++; return 'Publish Your Kindle eBook' },
+    prepareSubmit: async () => async () => { clicks++ },
     pageErrors: async () => [],
   }
   return { intent, deps, clicks: () => clicks, fills: () => fills }
@@ -200,7 +199,7 @@ test('guarded price preflight preserves stable reason codes and never writes on 
 test('the only submission click is never retried after an ambiguous result', async () => {
   const p = guardedPage()
   let clicks = 0
-  p.deps.submit = async () => { clicks++; throw new Error('response lost during submit') }
+  p.deps.prepareSubmit = async () => async () => { clicks++; throw new Error('response lost during submit') }
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
   assert.equal(clicks, 1)
 })
@@ -290,4 +289,53 @@ test('price guard rejects a conflicting UK alias before any edit', async () => {
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => error.code === 'pricing_basis_changed')
   assert.equal(p.fills(), 0)
   assert.equal(p.clicks(), 0)
+})
+
+function publishButtonFixture(p, { count = 1, visible = true, enabled = true, trialError = null } = {}) {
+  const actions = []
+  delete p.deps.prepareSubmit
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    page.getByRole = (role, { name }) => {
+      assert.equal(role, 'button')
+      assert.equal(name.test('Publish Your Kindle eBook'), true)
+      for (const unrelated of ['Publish', 'Save and Publish', 'Publish Your Paperback Book']) {
+        assert.equal(name.test(unrelated), false)
+      }
+      return {
+        count: async () => count, isVisible: async () => visible, isEnabled: async () => enabled,
+        click: async options => {
+          assert.equal(Object.hasOwn(options, 'force'), false)
+          actions.push(options)
+          if (options.trial && trialError) throw trialError
+        },
+      }
+    }
+    return fn(page)
+  })
+  return actions
+}
+
+test('guarded pricing uses one normal click on the exact Kindle publish action', async () => {
+  const p = guardedPage()
+  const actions = publishButtonFixture(p)
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.deepEqual(actions, [{ trial: true, timeout: 6_000 }, { timeout: 15_000 }])
+})
+
+test('guarded pricing refuses unavailable, generic or blocked publication actions without attempting a click', async () => {
+  for (const bad of [{ count: 0 }, { count: 2 }, { visible: false }, { enabled: false }]) {
+    const p = guardedPage()
+    const actions = publishButtonFixture(p, bad)
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+      error => error.code === 'pricing_publish_action_unavailable')
+    assert.deepEqual(actions, [])
+  }
+
+  const p = guardedPage()
+  const trialError = Object.assign(new Error('modal covers the action'), { name: 'TimeoutError' })
+  const actions = publishButtonFixture(p, { trialError })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_preflight_timeout')
+  assert.deepEqual(actions, [{ trial: true, timeout: 6_000 }])
 })

@@ -17,7 +17,7 @@ import { clickKdpActionButton, dismissKdpOverlays } from './kdpUiHelpers.ts'
 import { gatherBlockers, recoverFromBlockers, type RecoveryAttempt } from './kdpRecovery.ts'
 import { isKdp70RoyaltyPlan, kdpPriceBandForKey, parseKdpPriceMinorUnits, parseKdpUkPriceMinor, validateKdpPriceChanges } from './kdpPriceRules.ts'
 
-import { clickPublish, collectPageErrors } from './kdpWizard.ts'
+import { collectPageErrors } from './kdpWizard.ts'
 
 const PARSE_PRICING_FN = fs.readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), './browser/parseBookPricing.js'),
@@ -121,6 +121,20 @@ async function fillGuardedUkPrice(page: Page, _format: KdpBookFormat, changes: K
   return { filled: ['prices'], skipped: [] }
 }
 
+async function prepareGuardedKindlePublish(page: Page): Promise<() => Promise<void>> {
+  const button = page.getByRole('button', { name: /^Publish Your Kindle eBook$/i })
+  if (await button.count() !== 1 || !await button.isVisible() || !await button.isEnabled({ timeout: 6_000 })) {
+    throw new KdpGuardedPricePreflightError(
+      'KDP did not expose one available Kindle publication action.',
+      'pricing_publish_action_unavailable',
+    )
+  }
+  // A trial checks actionability without submitting. Any failure after a
+  // real click is attempted stays uncertain and must be reconciled, not replayed.
+  await button.click({ trial: true, timeout: 6_000 })
+  return () => button.click({ timeout: 15_000 })
+}
+
 function exactPricingUrl(url: string, titleId: string): boolean {
   try {
     const actual = new URL(url)
@@ -151,8 +165,8 @@ async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, ex
  * All pre-click rejections are distinguishable from an uncertain submission.
  */
 export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
-  usePage = withKdpPage, navigate = kdpGoto, fill = fillGuardedUkPrice, submit = clickPublish,
-  dismiss = dismissKdpOverlays, pageErrors = collectPageErrors,
+  usePage = withKdpPage, navigate = kdpGoto, fill = fillGuardedUkPrice,
+  prepareSubmit = prepareGuardedKindlePublish, pageErrors = collectPageErrors,
   verifyBookshelf = verifyKindleBookshelfIdentity, verifyForm = requireKindlePricingFormIdentity,
 } = {}) {
   if (!/^[A-Z0-9]{10,20}$/.test(intent.titleId) || !/^B0[A-Z0-9]{8}$/.test(intent.asin) ||
@@ -168,7 +182,6 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       })
       if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
       if (!response?.ok()) throw new KdpGuardedPricePreflightError('KDP pricing page could not be loaded.', 'pricing_page_unavailable')
-      await dismiss(page)
       // The signed-in royalty option is rendered after hydration on some
       // accounts. Use the already observed parser rather than inventing a new selector.
       await page.waitForFunction(`(() => {
@@ -198,6 +211,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
         throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.', 'pricing_field_fill_failed')
       }
+      const submit = await prepareSubmit(page)
       const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor, async () => {
         if (!freshlyBound) requireFreshPricingAsin('', intent.asin)
         await verifyWithoutFormAsin()
@@ -211,7 +225,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         )
       }
       submissionStarted = true
-      await submit(page) // Any failure here is uncertain: never replay the click.
+      await submit() // Any failure here is uncertain: never replay the click.
       const submissionErrors = await pageErrors(page)
       return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [] }
     })
