@@ -29,11 +29,12 @@ test("Real migration fixture suppresses duplicate subjects, proxy, unresolved, r
   const query = (sql, params = []) => ({ results: db.prepare(sql).all(...params) });
   const context = { config: flags, d1: { query } };
   const add = (id, contact, { service = "comms_hub", risk = "low", status = "observed", source = "operator",
-    eventAt = observedAt } = {}) => {
-    query("INSERT OR IGNORE INTO comms_hub_contacts(id,created_at,updated_at) VALUES (?,?,?)", [contact, observedAt, observedAt]);
+    eventAt = observedAt, sourceLink = true, email = null } = {}) => {
+    query("INSERT OR IGNORE INTO comms_hub_contacts(id,primary_email,created_at,updated_at) VALUES (?,?,?,?)", [contact, email, observedAt, observedAt]);
     query(`INSERT INTO comms_hub_decision_records(decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,occurred_at)
       VALUES (?,?,'chat','general_enquiry','autonomous','auto_sent',?,?)`, [id, service, risk, observedAt]);
     query("INSERT INTO comms_hub_decision_subject_links VALUES (?,'comms_contact',?,?)", [id, contact, observedAt]);
+    if (sourceLink) query("INSERT INTO comms_hub_decision_subject_links VALUES (?,'source_action',?,?)", [id, `source-${id}`, observedAt]);
     query("INSERT INTO comms_hub_attribution_projection(decision_id,status,updated_at) VALUES (?,?,?)", [id, status, observedAt]);
     query("INSERT INTO comms_hub_outcome_events VALUES (?,?,'resolved',?,'authoritative',?)", [`event-${id}`, id, source, eventAt]);
   };
@@ -41,6 +42,7 @@ test("Real migration fixture suppresses duplicate subjects, proxy, unresolved, r
   add("duplicate", "contact-0");
   add("proxy", "proxy-contact", { source: "proxy" });
   add("pending", "pending-contact", { status: "pending" });
+  add("unlinked-action", "unlinked-action-contact", { sourceLink: false });
   add("outreach", "outreach-contact", { service: "outreach" });
   add("high-risk", "high-contact", { risk: "high" });
   add("late", "late-contact", { eventAt: "2026-12-14T18:00:00.000Z" });
@@ -58,6 +60,16 @@ test("Real migration fixture suppresses duplicate subjects, proxy, unresolved, r
   query("DELETE FROM comms_hub_decision_subject_links WHERE decision_id='fifth'");
   query("INSERT INTO comms_hub_decision_subject_links VALUES ('fifth','comms_contact','contact-4',?)", [observedAt]);
   assert.equal((await readFaqCandidates(context, { at })).state, "no_candidate_above_privacy_floor");
+  for (const [id, field, value] of [["email", "email", "fifth+new@example.test"], ["domain", "domain", "other.test"]]) {
+    const email = id === "email" ? "FIFTH+NEW@EXAMPLE.TEST" : "fifth@Other.Test";
+    add(id, `contact-${id}`, { email });
+    assert.equal((await readFaqCandidates(context, { at })).state, "observed");
+    query("INSERT INTO comms_hub_outreach_suppression(id,email,domain,reason,source,created_at) VALUES (?, '', '', 'opt_out','outreach',?)",
+      [`suppression-${id}`, observedAt]);
+    query(`UPDATE comms_hub_outreach_suppression SET ${field}=? WHERE id=?`, [value, `suppression-${id}`]);
+    assert.equal(query("SELECT 1 FROM comms_hub_decision_subject_links WHERE decision_id=? AND subject_type='comms_contact'", [id]).results.length, 1);
+    assert.equal((await readFaqCandidates(context, { at })).state, "no_candidate_above_privacy_floor");
+  }
   db.close();
 });
 

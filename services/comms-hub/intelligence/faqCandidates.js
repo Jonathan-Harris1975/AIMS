@@ -30,6 +30,10 @@ const CANDIDATES_SQL = `WITH decisions AS MATERIALIZED (
     JOIN comms_hub_decision_subject_links l USING(decision_id)
     JOIN comms_hub_contacts c ON c.id=l.subject_ref
     WHERE p.status='observed' AND l.subject_type='comms_contact'
+      AND EXISTS (SELECT 1 FROM comms_hub_decision_subject_links a WHERE a.decision_id=d.decision_id AND a.subject_type='source_action')
+      AND NOT EXISTS (SELECT 1 FROM comms_hub_outreach_suppression s
+        WHERE (s.email <> '' AND lower(s.email)=lower(trim(c.primary_email)))
+          OR (s.domain <> '' AND instr(c.primary_email,'@')>0 AND lower(s.domain)=lower(trim(substr(c.primary_email,instr(c.primary_email,'@')+1)))))
       AND EXISTS (SELECT 1 FROM comms_hub_outcome_events e WHERE e.decision_id=d.decision_id
         AND e.outcome_code='resolved' AND e.source_class='operator' AND e.trust_level='authoritative' AND e.occurred_at<?)
       AND NOT EXISTS (SELECT 1 FROM comms_hub_outcome_events e WHERE e.decision_id=d.decision_id
