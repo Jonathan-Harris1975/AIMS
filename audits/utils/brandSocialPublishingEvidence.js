@@ -63,6 +63,9 @@ function platformEvidence(result, date, provider, expectedPlatforms, analytics, 
   if (!result || result.dryRun === true || result.rolledBack || result.rollbackFailed) {
     return expectedPlatforms.map(platform => ({ platform, scheduled: "unverified", published: "unverified" }));
   }
+  if (!expectedTime || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(expectedTime)) {
+    return expectedPlatforms.map(platform => ({ platform, scheduled: "unverified", published: "unverified", limitation: "missing-or-invalid-expected-time" }));
+  }
   if (provider === "blotato") {
     const rows = list(result.posts);
     const expectedAt = timestamp(`${date} ${expectedTime || ""}`);
