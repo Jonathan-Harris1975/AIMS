@@ -24,7 +24,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AIMS_OPERATION_FRIDAY_PM_DELAY_MS` | Yes | services/ops/index.js:232 |
 | `AIMS_OPERATION_NEWSLETTER_ENABLED` | Yes | scripts/contentDeliveryDiagnostics.js:234 |
 | `AIMS_OPERATION_OUTREACH_ENABLED` | Yes | services/outreach/services/batchService.js:250 |
-| `AIMS_OPERATION_STALE_AFTER_MS` | Yes | audits/utils/brandSocialPublishingEvidence.js:384<br>audits/utils/brandSocialPublishingEvidence.js:402 |
+| `AIMS_OPERATION_STALE_AFTER_MS` | Yes | audits/utils/brandSocialPublishingEvidence.js:387<br>audits/utils/brandSocialPublishingEvidence.js:405 |
 | `AIMS_OPERATION_TASK_TIMEOUT_MS` | Yes | services/ops/index.js:482 |
 | `AIMS_STARTUP_GRACE_MS` | No | services/shared/utils/lifecycle.js:14 |
 | `AI_MODEL_BLOCKLIST` | Yes | services/shared/utils/ai-service.js:90 |
@@ -116,7 +116,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BLOTATO_BRAND_TRIM_TO_VOICEOVER` | Yes | services/blotato/utils/newsShortsService.js:25 |
 | `BLOTATO_BRAND_VOICE_NAME` | Yes | services/blotato/utils/newsShortsService.js:19 |
 | `BLOTATO_DAILY_PAID_RENDER_CAP` | Yes | scripts/contentDeliveryDiagnostics.js:235<br>scripts/contentDeliveryDiagnostics.js:238 |
-| `BLOTATO_DEFAULT_CHANNELS` | Yes | audits/utils/brandSocialPublishingEvidence.js:134<br>services/blotato/utils/autoPublishService.js:1474 |
+| `BLOTATO_DEFAULT_CHANNELS` | Yes | audits/utils/brandSocialPublishingEvidence.js:137<br>services/blotato/utils/autoPublishService.js:1474 |
 | `BLOTATO_DEFAULT_FOLLOW_CTA` | Yes | services/blotato/utils/newsShortsService.js:242 |
 | `BLOTATO_FACEBOOK_MEDIA_TYPE` | Yes | services/blotato/utils/autoPublishService.js:1059 |
 | `BLOTATO_FACEBOOK_PAGE_ID` | Yes | services/blotato/utils/autoPublishService.js:914<br>services/blotato/utils/autoPublishService.js:1056 |
