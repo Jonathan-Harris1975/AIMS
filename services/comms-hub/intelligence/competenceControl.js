@@ -47,7 +47,10 @@ export function evaluateCompetenceControl({available,rows,truncated,immediateHar
   if (immediateHarm>0) return {...result,state:"degraded",tier:"T0",reason:"recent_trusted_harm",hold:true};
   if (truncated) return {...result,state:"unavailable",tier:"T0",reason:"competence_evidence_truncated",hold:true};
   if ((sufficient && (recent.harmInterval[0]>reference.harmInterval[1] || recent.harmRate>CEILING))
-    || (recent.observations>=MINIMUM && (recent.overrideRate>CEILING || (reference.observations>=MINIMUM && recent.overrideInterval[0]>reference.overrideInterval[1])))) return {...result,state:"degraded",tier:"T0",reason:"statistical_control_breach",hold:true};
+    || (recent.observations>=MINIMUM && (recent.overrideRate>CEILING
+      || (reference.observations>=MINIMUM && recent.overrideInterval[0]>reference.overrideInterval[1])))) {
+    return {...result,state:"degraded",tier:"T0",reason:"statistical_control_breach",hold:true};
+  }
   if (calibration && calibration.expectedCalibrationError>MAX_ECE) {
     return {...result,state:"degraded",tier:"T0",reason:"calibration_drift",hold:true};
   }
