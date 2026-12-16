@@ -4,9 +4,10 @@ import { fileURLToPath } from 'node:url'
 import type { Page } from 'playwright-core'
 import { normaliseDescription } from '../metadataValues.js'
 import { KdpAuthError, KdpClientError } from './kdpClient.ts'
-import { fetchBookMetadata, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
+import { exactSetupStep, fetchBookMetadata, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
 import { kdpGoto } from './kdpHttp.ts'
 import { kdpThrottle } from './kdpRateLimit.ts'
+import { clickExactKindleMetadataAction } from './kdpWizard.ts'
 import { clickKdpActionButton } from './kdpUiHelpers.ts'
 import { ensureReleaseDateScheduled, setReleaseNow } from './kdpCreateTitle.ts'
 import type { KdpCategorySpec } from './kdpCategories.ts'
@@ -302,7 +303,7 @@ export function metadataChangesApplied(book: KdpBookMetadata, changes: KdpMetada
     const expected = normaliseDescription(changes.descriptionHtml)
     const actual = normaliseDescription(book.description)
     if (actual !== expected) return false
-  } else if (changes.description !== undefined && book.description.trim() !== changes.description.trim()) {
+  } else if (changes.description !== undefined && normaliseDescription(book.description) !== normaliseDescription(changes.description)) {
     return false
   }
   if (changes.seriesTitle !== undefined && book.seriesTitle.trim() !== changes.seriesTitle.trim()) return false
@@ -641,6 +642,43 @@ export async function updateBookMetadataOnPage(
   }
 
   return finalizeMetadataSave(page, titleId, format, changes, fillResult)
+}
+
+/** Save just the approved Kindle description/keywords, with no release-setting or recovery mutations. */
+export async function saveGuardedKindleOptimisation(
+  page: Page, titleId: string, changes: KdpMetadataChanges,
+): Promise<KdpMetadataUpdateResult> {
+  if (!exactSetupStep(page.url(), titleId, 'details')) {
+    throw new KdpClientError('The Kindle details editor was not the exact requested title.', 'metadata_details_route_mismatch')
+  }
+  const fill = await fillDetailsPage(page, 'kindle', changes)
+  const expectedFields = Object.keys(changes)
+  if (fill.skipped.length || expectedFields.some((field) => !fill.filled.includes(field))) {
+    throw new KdpClientError('A requested Kindle metadata field could not be filled.', 'metadata_fields_not_filled')
+  }
+  if (changes.keywords) {
+    const slots = await page.evaluate(() => Array.from({ length: 7 }, (_, i) => {
+      const input = document.getElementById(`data-keywords-${i}`) ||
+        document.querySelector(`input[name="data[keywords][${i}]"]`)
+      return input instanceof HTMLInputElement ? input.value : null
+    }))
+    const intended = keywordSlots(changes.keywords)
+    if (!intended || slots.some((value, i) => value === null || value.trim() !== intended[i])) {
+      throw new KdpClientError('Not all seven Kindle keyword slots match the requested edit.', 'metadata_keyword_fill_unverified')
+    }
+  }
+  await clickExactKindleMetadataAction(page, 'save')
+  const parse = await page.context().newPage()
+  let book: KdpBookMetadata | null
+  try {
+    book = await fetchBookMetadata(page, parse, { titleId, format: 'kindle' }, { exactKindleDetails: true })
+  } finally {
+    await parse.close().catch(() => {})
+  }
+  const verified = book && (!changes.keywords || book.kindleKeywordSlots?.length === 7) &&
+    metadataChangesApplied({ ...book, keywords: book.kindleKeywordSlots || book.keywords }, changes)
+  return { titleId, format: 'kindle', dryRun: false, ...fill, saved: Boolean(verified),
+    errors: verified ? [] : ['Signed-in Kindle metadata readback did not match the approved fields.'], book }
 }
 
 export async function saveDetailsOnPage(

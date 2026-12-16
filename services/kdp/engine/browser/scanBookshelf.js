@@ -23,7 +23,18 @@
         const asin = href.match(/^\/amazon-dp-action\/[a-z]+\/dualbookshelf\.marketplacelink\/(B0[A-Z0-9]{8})(?:[/?#]|$)/i)?.[1]
         if (asin) asins.add(asin.toUpperCase())
       }
-      if (rowRefs.size === 1 && rowRefs.has(key) && asins.size === 1) ref.asin = [...asins][0]
+      if (rowRefs.size === 1 && rowRefs.has(key) && asins.size === 1) {
+        ref.asin = [...asins][0]
+        if (ref.format === 'kindle' && typeof row.innerText === 'string') {
+          // Only the provider's exact existing-book update labels in the same
+          // unique title+ASIN row are evidence. Generic In Review is not.
+          const labels = row.innerText.split(/\r?\n/).map((line) =>
+            line.trim().toLowerCase().replace(/\s*[-–—]\s*/g, ' - '))
+          const seen = [...new Set(labels.filter((label) =>
+            label === 'live - updates in review' || label === 'live - updates publishing'))]
+          if (seen.length === 1) ref.bookshelfUpdateStatus = seen[0]
+        }
+      }
       if (asins.size > 1 && rowRefs.size === 1) conflicts.add(key)
     }
     const existing = refs.get(key)
