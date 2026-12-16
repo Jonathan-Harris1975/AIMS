@@ -7,17 +7,17 @@ import { assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser,
 const source = fs.readFileSync(new URL('../services/kdp/engine/browser/scanBookshelf.js', import.meta.url), 'utf8');
 const edit = (id, format = 'kindle') => `/action/dualbookshelf.editkindledetails/en_US/title-setup/${format}/${id}/details`;
 const retail = (asin) => `/amazon-dp-action/uk/dualbookshelf.marketplacelink/${asin}`;
-function fixtureDocument(rowLinks) {
-  const rows = rowLinks.map((hrefs) => {
-    const row = { id: 'GROUPROW123', querySelectorAll: () => links };
+function fixtureDocument(rowLinks, labels = []) {
+  const rows = rowLinks.map((hrefs, index) => {
+    const row = { id: 'GROUPROW123', innerText: labels[index], querySelectorAll: () => links };
     const links = hrefs.map((href) => ({ getAttribute: () => href, closest: () => row }));
     return { row, links };
   });
   const document = { querySelectorAll: (selector) => selector === 'a[href]' ? rows.flatMap((r) => r.links) : rows.map((r) => r.row) };
   return document;
 }
-function scan(rowLinks) {
-  return JSON.parse(JSON.stringify(vm.runInNewContext(`(${source})()`, { document: fixtureDocument(rowLinks) })));
+function scan(rowLinks, labels) {
+  return JSON.parse(JSON.stringify(vm.runInNewContext(`(${source})()`, { document: fixtureDocument(rowLinks, labels) })));
 }
 
 test('bookshelf retains the actual edit ID and its explicitly linked retail ASIN, never a grouping row ID', () => {
@@ -35,6 +35,16 @@ test('ambiguous editions, conflicting retail links and external links cannot sup
   assert.deepEqual(scan([[]]).refs, []);
   assert.equal(scan([[edit('A31ZRJGLFAETHB'), retail('B0DMYF3YH3')],
     [edit('A31ZRJGLFAETHB'), retail('B0DQHSD858')]]).refs[0].asin, undefined);
+});
+
+test('only exact existing-update text on the same unique Kindle row is a submission observation', () => {
+  const links = [edit('A31ZRJGLFAETHB'), retail('B0DMYF3YH3')];
+  assert.equal(scan([links], ['Live – Updates in review']).refs[0].bookshelfUpdateStatus, 'live - updates in review');
+  for (const label of ['Live - with unpublished changes', 'In Review', 'Live - Updates in review - draft', 'Live']) {
+    assert.equal(scan([links], [label]).refs[0].bookshelfUpdateStatus, undefined);
+  }
+  const mixed = scan([[...links, edit('A25YKUAYB2XJF', 'paperback')]], ['Live - Updates publishing']);
+  assert.equal(mixed.refs[0].bookshelfUpdateStatus, undefined);
 });
 
 test('normalisation retains verified associations and clears cross-page conflicts', () => {

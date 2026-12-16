@@ -232,7 +232,7 @@ test('saved approved recovery proposal survives queue failure and publication is
   let stored = legacyBlocked();
   let time = date;
   let calls = 0;
-  let verified = false;
+  let verified = false, legacy = false;
   let queueCalls = 0;
   const key = 'research/updates/2026-11-16/1.json';
   const h = setup({
@@ -247,7 +247,8 @@ test('saved approved recovery proposal survives queue failure and publication is
       return { status: 'prepared', key };
     },
     updateTick: async ({ trackedKeys }) => ({ ok: true, results: trackedKeys.map((tracked) =>
-      ({ key: tracked, status: verified ? 'complete' : 'submission_uncertain' })) }),
+      (legacy ? { key: tracked, status: 'legacy_keyword_evidence_unverified', intentStatus: 'complete', publicationVerified: false } :
+        { key: tracked, status: verified ? 'complete' : 'submission_uncertain' })) }),
   });
   assert.equal((await runResearchTick(h.options)).status, 'optimisation_blocked');
   assert.equal(stored.metadataRecovery[book.ebookId].stage, 'ready_to_queue');
@@ -261,6 +262,12 @@ test('saved approved recovery proposal survives queue failure and publication is
   assert.equal(complete.status, 'already_complete');
   assert.equal(complete.verifiedPublications, 1);
   assert.equal(complete.listingUpdates, 1);
+  legacy = true;
+  const held = await runResearchTick(h.options);
+  assert.equal(held.status, 'optimisation_update_failed');
+  assert.equal(held.verifiedPublications, 0);
+  assert.equal(held.listingUpdates, 0);
+  assert.equal(held.updateFailures, 1);
   assert.equal(calls, 1);
 });
 

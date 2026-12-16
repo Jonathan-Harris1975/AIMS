@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { processOptimisation, queueOptimisation, runOptimisationUpdates } from '../services/kdp/optimisationUpdates.js';
+import { createHash } from 'node:crypto';
+import { setupPageUrl, syncKindleOptimisationMetadata } from '../services/kdp/engine/kdpMetadata.ts';
+import { processOptimisation, queueOptimisation, runOptimisationUpdates, websiteMatchesOptimisation } from '../services/kdp/optimisationUpdates.js';
 const date = new Date('2026-11-10T12:00:00Z');
 const book = { ebookId: 1, asin: 'B012345678', slug: 'test', description: 'Old description', keywords: ['old'] };
 const proposal = { status: 'approved', titleId: 'A123', description: 'New description', keywords: ['new'], prices: {} };
-const intent = () => ({ ...book, titleId: 'A123', status: 'prepared', createdAt: date.toISOString(),
+const intent = () => ({ ...book, titleId: 'A123', changeId: 'change-1', status: 'prepared', createdAt: date.toISOString(),
   previous: { description: book.description, keywords: book.keywords }, details: { description: 'New description', keywords: ['new'] }, prices: {} });
-const meta = { titleId: 'A123', format: 'kindle', asin: book.asin, publishingStatus: 'Live', description: 'New description', keywords: ['new'] };
+const slots = (first) => [first, '', '', '', '', '', ''];
+const meta = { kindleKeywordSlots: slots('new'), titleId: 'A123', format: 'kindle', asin: book.asin, publishingStatus: 'Live', description: 'New description', keywords: ['new'] };
 function deps(extra = {}) { return { now: () => date, save: async () => {}, load: async () => null,
   readBook: async () => ({ ...book, description: 'New description' }), sync: async () => meta, ...extra }; }
 
@@ -32,17 +35,20 @@ test('timed-out submission is persisted and never blindly replayed', async () =>
   const value = intent(); let calls = 0;
   const options = deps({ publish: async () => { calls++; throw Error('timeout'); }, audit: async () => ({ listings: [] }) });
   assert.equal((await processOptimisation('key', value, options)).status, 'submission_uncertain');
-  assert.equal((await processOptimisation('key', value, options)).status, 'awaiting_public_listing');
+  assert.equal((await processOptimisation('key', value, options)).status, 'awaiting_submission_acknowledgement');
   assert.equal(calls, 1);
 });
 
 test('only verified KDP keywords AND live public description permit D1 and website updates', async () => {
-  const value = { ...intent(), status: 'submitted', submissionStartedAt: date.toISOString() };
+  const value = { ...intent(), status: 'submitted', submissionStartedAt: date.toISOString(),
+    submissionAcknowledgement: { version: 1, keywordSlotsDigest: createHash('sha256').update(JSON.stringify(slots('new'))).digest('hex'),
+      source: 'signed_in_bookshelf_update', format: 'kindle', titleId: 'A123',
+      asin: book.asin, changeId: 'change-1', status: 'live - updates in review', observedAt: date.toISOString() } };
   let writes = 0;
   const options = deps({ updateCatalogue: async () => { writes++; return { status: 'updated' }; },
     audit: async () => ({ listings: [{ publicListing: { status: 'captured', data: { asin: book.asin, description: 'New description' } } }] }),
     purge: async () => {}, rebuild: async () => ({ ok: true }), verifyWebsite: async () => true });
-  assert.equal((await processOptimisation('key', value, { ...options, sync: async () => ({ ...meta, keywords: ['wrong'] }) })).status, 'awaiting_keywords');
+  assert.equal((await processOptimisation('key', value, { ...options, sync: async () => ({ ...meta, kindleKeywordSlots: slots('wrong') }) })).status, 'awaiting_keywords');
   assert.equal(writes, 0);
   delete value.nextVerificationAt;
   assert.equal((await processOptimisation('key', value, options)).status, 'complete');
@@ -84,7 +90,7 @@ test('a failed expiry save is retry_pending and does not abort the tick', async 
   const staleKey = 'research/updates/2026-11-02/1.json';
   const secondKey = 'research/updates/2026-11-02/2.json';
   const stale = { ...intent(), createdAt: '2026-11-06T10:00:00.000Z', status: 'prepared' };
-  const second = { ...intent(), status: 'complete' };
+  const second = { ...intent(), details: { description: 'New description' }, status: 'complete' };
   const now = new Date('2026-11-09T12:00:00.000Z'); // Monday, outside the update window.
   let processCalls = 0;
   const result = await runOptimisationUpdates({
@@ -125,13 +131,23 @@ test('keyword-only uncertain submissions cannot be confirmed from saved draft fi
 
 test('acknowledged keyword-only submission advances only after exact signed-in readback and public listing', async () => {
   const value = { ...intent(), details: { keywords: ['new'] }, status: 'submitted',
+    previousKdp: { verifiedKeywordSlots: slots('old') },
     submission: { published: true, errors: [] }, submissionStartedAt: date.toISOString() };
   let catalogueWrites = 0;
   const options = deps({ updateCatalogue: async () => { catalogueWrites++; return { status: 'updated' }; },
     audit: async () => ({ listings: [{ publicListing: { status: 'captured', data: { asin: book.asin } } }] }),
     purge: async () => {}, rebuild: async () => ({ ok: true }), verifyWebsite: async () => true });
+  assert.equal((await processOptimisation('key', value, options)).status, 'awaiting_submission_acknowledgement');
+  assert.equal(catalogueWrites, 0);
+  delete value.nextVerificationAt;
+  const inReview = { ...meta, bookshelfUpdateStatus: 'live - updates in review' };
   assert.equal((await processOptimisation('key', value, { ...options,
-    sync: async () => ({ ...meta, keywords: ['different'] }) })).status, 'awaiting_keywords');
+    sync: async () => inReview })).status, 'awaiting_publication');
+  assert.equal(value.submissionAcknowledgement.changeId, 'change-1');
+  assert.equal(catalogueWrites, 0);
+  delete value.nextVerificationAt;
+  assert.equal((await processOptimisation('key', value, { ...options,
+    sync: async () => ({ ...meta, kindleKeywordSlots: ['', 'new', '', '', '', '', ''] }) })).status, 'awaiting_keywords');
   assert.equal(catalogueWrites, 0);
   delete value.nextVerificationAt;
   assert.equal((await processOptimisation('key', value, options)).status, 'complete');
@@ -186,7 +202,7 @@ test('a slow setup refresh cannot carry submission past the London window', asyn
 });
 
 test('stale queued UK prices below £4.50 royalty floor are refused before publishing', async () => {
-  const value = { ...intent(), prices: { GBP: '6.52' } };
+  const value = { ...intent(), details: {}, prices: { GBP: '6.52' } };
   let published = false;
   const result = await processOptimisation('key', value, deps({
     sync: async () => ({ ...meta, royaltyPlan: '70_PERCENT', fileSizeKb: '1024', prices: { GB: '6.99' } }),
@@ -198,7 +214,7 @@ test('stale queued UK prices below £4.50 royalty floor are refused before publi
 });
 
 test('queued UK price fails closed when delivery size is not verified', async () => {
-  const value = { ...intent(), prices: { GBP: '6.99' } };
+  const value = { ...intent(), details: {}, prices: { GBP: '6.99' } };
   let published = false;
   const result = await processOptimisation('key', value, deps({
     sync: async () => ({ ...meta, royaltyPlan: '70_PERCENT', prices: { GB: '6.99' } }),
@@ -209,18 +225,89 @@ test('queued UK price fails closed when delivery size is not verified', async ()
   assert.equal(published, false);
 });
 
-test('prepared KDP metadata update refreshes exact ASIN without rescanning entire Bookshelf', async () => {
-  const calls = [];
-  const value = intent();
-  const result = await processOptimisation('key', value, deps({
-    sync: async (titleId, format, asin) => {
-      calls.push([titleId, format, asin]);
-      return meta;
+test('metadata-only preflight reads exact Bookshelf identity and actual ordered details fields, never pricing', async () => {
+  const titleId = 'A12345678901';
+  const detailsUrl = setupPageUrl('kindle', titleId, 'details');
+  const row = { titleId, format: 'kindle', asin: book.asin };
+  const parsed = { title: 'Title', subtitle: '', description: 'Old description', keywords: ['old'],
+    kindleKeywordSlots: slots('old'), categories: [], publishingStatus: 'Live' };
+  let shelf = { refs: [row] }, returnedUrl = detailsUrl, publishes = 0;
+  const fetches = [];
+  const action = { request: { get: async url => {
+    fetches.push(url);
+    return { url: () => returnedUrl, ok: () => true, text: async () => 'valid-details-fixture '.repeat(8) };
+  } } };
+  const parse = { setContent: async () => {}, evaluate: async () => parsed };
+  const options = deps({ sync: undefined,
+    syncMetadata: (id, format, asin) => syncKindleOptimisationMetadata(id, format, asin, {
+      usePages: fn => fn({ action, parse }), readShelf: async () => shelf,
+    }),
+    syncPrices: async () => assert.fail('metadata-only preflight opened pricing'),
+    publish: async request => {
+      assert.equal(request.guardedKindleMetadata, true);
+      publishes++;
+      return { published: true, errors: [], steps: [] };
     },
-    publish: async () => ({ published: true, errors: [], steps: [] }),
-  }));
-  assert.equal(result.status, 'submitted');
-  assert.deepEqual(calls, [['A123', 'kindle', 'B012345678']]);
+  });
+  const value = () => ({ ...intent(), titleId });
+  const accepted = value();
+  assert.equal((await processOptimisation('key', accepted, options)).status, 'submitted');
+  assert.deepEqual(fetches, [detailsUrl]);
+  assert.deepEqual(accepted.previousKdp.verifiedKeywordSlots, slots('old'));
+
+  returnedUrl = detailsUrl.replace(titleId, 'B12345678901');
+  assert.deepEqual(await processOptimisation('key', value(), options), {
+    status: 'preflight_failed', errorCode: 'metadata_details_route_mismatch',
+  });
+  shelf = { refs: [row, { ...row, titleId: 'B12345678901' }] };
+  assert.deepEqual(await processOptimisation('key', value(), options), {
+    status: 'preflight_failed', errorCode: 'bookshelf_pricing_identity_unverified',
+  });
+  assert.equal(publishes, 1);
+});
+
+test('a new mixed price and metadata intent is retained without any provider read or mutation', async () => {
+  const value = { ...intent(), prices: { GBP: '6.99' } };
+  let saved;
+  const unused = async () => assert.fail('a new mixed intent must not contact KDP');
+  const outcome = await processOptimisation('key', value, deps({ sync: unused, publish: unused,
+    save: async (_key, next) => { saved = structuredClone(next); } }));
+  assert.deepEqual(outcome, { status: 'needs_attention', reason: 'mixed_metadata_pricing_requires_separate_intents' });
+  assert.deepEqual(saved.details, value.details);
+  assert.deepEqual(saved.prices, { GBP: '6.99' });
+  assert.equal(saved.submissionStartedAt, undefined);
+});
+
+test('legacy mixed keyword verification needs exact acknowledgement, ordered keywords and independent prices', async () => {
+  const make = () => ({ ...intent(), prices: { GBP: '6.99' }, status: 'submitted',
+    submissionStartedAt: date.toISOString(), submission: { published: true } });
+  const ack = { version: 1, keywordSlotsDigest: createHash('sha256').update(JSON.stringify(slots('new'))).digest('hex'),
+    source: 'signed_in_bookshelf_update', format: 'kindle', titleId: 'A123',
+    asin: book.asin, changeId: 'change-1', status: 'live - updates in review', observedAt: date.toISOString() };
+  const freshPrice = { ...meta, prices: { GB: '6.99' } };
+  let writes = 0, priceReads = 0;
+  const options = deps({ sync: undefined, syncMetadata: async () => meta, syncPrices: async () => { priceReads++; return freshPrice; },
+    publish: async () => assert.fail('must not replay a mixed submission'),
+    audit: async (_books, { marketplace }) => ({ listings: [{ publicListing: { status: 'captured',
+      data: { asin: book.asin, description: 'New description', price: marketplace === 'UK' ? '£6.99' : '$8.99',
+        priceSource: 'kindle_price_element' } } }] }),
+    updateCatalogue: async () => { writes++; return { status: 'updated' }; }, verifyWebsite: async () => true });
+  assert.equal((await processOptimisation('key', make(), { ...options,
+    syncMetadata: async () => assert.fail('legacy record has no recoverable prior slot basis') })).status, 'mixed_keyword_evidence_unverified');
+  const awaiting = { ...make(), previousKdp: { verifiedKeywordSlots: slots('old') } };
+  assert.equal((await processOptimisation('key', awaiting, options)).status, 'awaiting_submission_acknowledgement');
+  const observed = () => ({ ...make(), submissionAcknowledgement: ack });
+  assert.equal((await processOptimisation('key', observed(), { ...options,
+    syncMetadata: async () => ({ ...meta, kindleKeywordSlots: undefined }) })).status, 'awaiting_keywords');
+  assert.equal(priceReads, 0);
+  assert.equal((await processOptimisation('key', observed(), { ...options,
+    syncPrices: async () => ({ ...freshPrice, asin: 'B099999999' }) })).status, 'identity_unverified');
+  assert.equal((await processOptimisation('key', observed(), { ...options,
+    syncPrices: async () => ({ ...freshPrice, prices: { GB: '6.50' } }) })).status, 'awaiting_pricing');
+  assert.equal(writes, 0);
+  assert.equal((await processOptimisation('key', observed(), options)).status, 'complete');
+  assert.equal(priceReads, 1);
+  assert.equal(writes, 1);
 });
 
 test('read-only metadata refresh timeout is checkpointed before submission and surfaces to MAST', async () => {
@@ -275,4 +362,89 @@ test('worker exposes the last saved intent stage even when a downstream save fai
   });
   assert.deepEqual(result.results, [{ key, status: 'retry_pending',
     intentStatus: 'publication_verified', publicationVerified: true }]);
+});
+
+
+test('website confirmation reconciles the governed public catalogue and preserves curated detail-page copy', async () => {
+  const row = { id: 1, slug: 'test', asin: book.asin, description: '<p>New description</p>' };
+  const mock = (books, detail = `<html><aside>Different curated copy</aside><meta content="${book.asin}"></html>`) =>
+    async (url, init) => {
+      if (url === 'https://jonathan-harris.online/api/v1/ebooks.json') {
+        assert.equal(init.headers['cache-control'], undefined);
+        return Response.json({ books });
+      }
+      assert.equal(url, 'https://jonathan-harris.online/ebooks/test/');
+      return new Response(detail);
+    };
+  assert.equal(await websiteMatchesOptimisation(intent(), { fetchImpl: mock([row]) }), true);
+  for (const books of [[], [{ ...row, id: 9 }], [{ ...row, description: 'Old description' }],
+    [row, { ...row, slug: 'other' }]]) {
+    assert.equal(await websiteMatchesOptimisation(intent(), { fetchImpl: mock(books) }), false);
+  }
+  assert.equal(await websiteMatchesOptimisation(intent(), { fetchImpl: mock([row], 'wrong detail identity') }), false);
+});
+
+test('already visible catalogue updates do not issue a redundant website rebuild', async () => {
+  const value = { ...intent(), details: { description: 'New description' }, status: 'catalogue_updated' };
+  let hookCalls = 0;
+  const result = await processOptimisation('key', value, deps({
+    verifyWebsite: async () => true, rebuild: async () => { hookCalls++; return { ok: true }; },
+  }));
+  assert.equal(result.status, 'complete');
+  assert.equal(hookCalls, 0);
+});
+
+
+test('legacy keyword stages remain unchanged and never count as verified or restart an external action', async () => {
+  for (const status of ['publication_verified', 'catalogue_updated', 'website_pending', 'complete']) {
+    const value = { ...intent(), status, submission: { published: true }, verifiedAt: date.toISOString() };
+    let effects = 0;
+    const result = await processOptimisation('key', value, deps({ save: async () => { effects++; },
+      publish: async () => { effects++; }, updateCatalogue: async () => { effects++; } }));
+    assert.equal(result.status, 'legacy_keyword_evidence_unverified');
+    assert.equal(value.status, status);
+    assert.equal(effects, 0);
+  }
+  const value = { ...intent(), status: 'complete', verifiedAt: date.toISOString() };
+  const receipt = await runOptimisationUpdates({ now: () => date,
+    list: async () => [{ key: 'legacy' }], trackedKeys: ['legacy'], load: async () => value,
+    claim: async () => ({ claimed: true, lease: { backend: 'r2' } }), release: async () => {} });
+  assert.deepEqual(receipt.results, [{
+    key: 'legacy', status: 'legacy_keyword_evidence_unverified', intentStatus: 'complete', publicationVerified: false,
+  }]);
+});
+
+
+test('a fresh origin or query variant cannot mask the stale canonical public reader response', async () => {
+  const canonical = 'https://jonathan-harris.online/api/v1/ebooks.json';
+  const row = { id: 1, slug: 'test', asin: book.asin, description: 'Old description' };
+  const fetchImpl = async url => {
+    if (!url.includes('/api/')) return new Response(book.asin);
+    return Response.json({ books: [{ ...row, description: url === canonical ? row.description : 'New description' }] });
+  };
+  let purgeCalls = 0, rebuildCalls = 0;
+  const value = { ...intent(), details: { description: 'New description' }, status: 'catalogue_updated' };
+  const options = deps({ verifyWebsite: (entry) => websiteMatchesOptimisation(entry, { fetchImpl }),
+    purge: async ({ files }) => { assert.deepEqual(files, [canonical]); purgeCalls++; },
+    rebuild: async () => { rebuildCalls++; return { ok: true }; } });
+  assert.equal((await processOptimisation('key', value, options)).status, 'website_pending');
+  assert.equal(purgeCalls, 1);
+  assert.equal(rebuildCalls, 1);
+});
+
+
+test('holding a mixed intent does not reserve the normal tick for eligible single-lane work', async () => {
+  const records = { mixed: { ...intent(), prices: { GBP: '6.99' } }, single: intent() };
+  const reservations = [];
+  let publishes = 0;
+  const options = deps({ publish: async () => { publishes++; return { published: true, errors: [], steps: [] }; } });
+  const result = await runOptimisationUpdates({ now: () => date,
+    list: async () => Object.keys(records).map(key => ({ key })), load: async (key) => records[key] || null,
+    save: async (key) => { if (key === 'research/update-control.json') reservations.push(key); },
+    claim: async () => ({ claimed: true, lease: { backend: 'r2' } }), release: async () => {},
+    process: (key, value, overrides) => processOptimisation(key, value, { ...options, ...overrides }) });
+  assert.deepEqual(result.results.map(x => [x.key, x.status, x.reason]),
+    [['mixed', 'needs_attention', 'mixed_metadata_pricing_requires_separate_intents'], ['single', 'submitted', undefined]]);
+  assert.equal(reservations.length, 1);
+  assert.equal(publishes, 1);
 });

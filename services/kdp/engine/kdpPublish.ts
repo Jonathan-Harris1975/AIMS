@@ -11,10 +11,12 @@ import {
   resolveTitleIdAfterSave,
   setReleaseNow,
 } from './kdpCreateTitle.ts'
-import { withKdpPage } from './kdpMetadata.ts'
+import { kdpGoto } from './kdpHttp.ts'
+import { exactSetupStep, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
 import {
   type KdpMetadataChanges,
   saveDetailsOnPage,
+  saveGuardedKindleOptimisation,
   updateBookMetadataOnPage,
 } from './kdpMetadataUpdate.ts'
 import {
@@ -26,6 +28,7 @@ import type { RecoveryAttempt } from './kdpRecovery.ts'
 import { dismissKdpOverlays } from './kdpUiHelpers.ts'
 import {
   clickPublish,
+  clickExactKindleMetadataAction,
   clickSaveAsDraft,
   clickSaveAndContinue,
   collectPageErrors,
@@ -50,6 +53,7 @@ export type PublishBookRequest = {
   /** Click Publish at end — only when dryRun=false and user explicitly opts in */
   publish?: boolean
   details?: KdpMetadataChanges
+  guardedKindleMetadata?: boolean
   categories?: KdpCategorySpec[]
   content?: PublishContentSpec
   pricing?: KdpPricingChanges
@@ -83,9 +87,45 @@ export function publishBlockers(steps: PublishStepResult[], errors: string[]): s
   return [...new Set([...errors.filter(Boolean), ...failed.map((step) => `Step failed: ${step}`)])]
 }
 
+export async function publishGuardedKindleOptimisation(request: PublishBookRequest, {
+  usePage = withKdpPage, navigate = kdpGoto, save = saveGuardedKindleOptimisation, click = clickExactKindleMetadataAction,
+} = {}): Promise<PublishBookResult> {
+  const titleId = request.titleId?.trim() || ''
+  const changes = request.details
+  if (request.format !== 'kindle' || request.create !== false || request.dryRun || !request.publish ||
+      !/^[A-Z0-9]{10,20}$/.test(titleId) || request.pricing || request.categories?.length || request.content ||
+      !changes || !Object.keys(changes).length || Object.keys(changes).some((key) => key !== 'description' && key !== 'keywords')) {
+    throw new KdpClientError('The guarded Kindle path allows an existing title and approved metadata only.')
+  }
+  return usePage(async (page) => {
+    const openExact = async (step: 'details' | 'pricing') => {
+      const response = await navigate(page, setupPageUrl('kindle', titleId, step), {
+        waitUntil: 'domcontentloaded', timeout: 45_000,
+      })
+      if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+      if (!response?.ok() || !exactSetupStep(page.url(), titleId, step)) {
+        throw new KdpClientError('The Kindle form did not match the exact title and step.', 'metadata_setup_route_mismatch')
+      }
+    }
+    await openExact('details')
+    const saved = await save(page, titleId, changes)
+    const steps: PublishStepResult[] = [{ step: 'save-details', success: saved.saved, errors: saved.errors }]
+    if (!saved.saved || saved.errors.length) {
+      return { titleId, format: 'kindle', dryRun: false, published: false, steps, errors: saved.errors }
+    }
+    await openExact('pricing')
+    await click(page, 'publish')
+    // This records only the button action. Reconciliation must observe a
+    // separate signed-in provider transition before accepting changed keywords.
+    steps.push({ step: 'publish', success: true, detail: { action: 'clicked' }, errors: [] })
+    return { titleId, format: 'kindle', dryRun: false, published: true, steps, errors: [] }
+  }, { headless: true })
+}
+
 export async function publishBook(
   request: PublishBookRequest,
 ): Promise<PublishBookResult> {
+  if (request.guardedKindleMetadata) return publishGuardedKindleOptimisation(request)
   const format = request.format
   const dryRun = request.dryRun ?? false
   const shouldCreate = request.create === true || (!request.titleId && request.create !== false)
