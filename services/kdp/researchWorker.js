@@ -86,7 +86,8 @@ function usableMetadata(snapshot, now) {
     stamp <= +now && +now - stamp <= SHARED_METADATA_MAX_AGE_MS;
 }
 const VERIFIED_UPDATE = new Set(["publication_verified", "catalogue_updated", "website_pending", "complete"]);
-const TERMINAL_UPDATE_FAILURE = new Set(["conflict", "expired", "needs_attention", "price_cooldown", "legacy_keyword_evidence_unverified"]);
+const EVIDENCE_HOLDS = new Set(["legacy_keyword_evidence_unverified", "mixed_keyword_evidence_unverified"]);
+const TERMINAL_UPDATE_FAILURE = new Set(["conflict", "expired", "needs_attention", "price_cooldown", ...EVIDENCE_HOLDS]);
 const OBSERVED_UPDATE_STAGES = new Set([...VERIFIED_UPDATE, ...TERMINAL_UPDATE_FAILURE,
   "prepared", "submitting", "submitted", "submission_uncertain"]);
 
@@ -121,10 +122,13 @@ function reconcileUpdateEvidence(state, outcome) {
   for (const result of state.results || []) {
     const row = byKey.get(result.update?.key);
     if (!row) continue;
-    const status = row.status === "legacy_keyword_evidence_unverified" ? row.status : row.intentStatus || row.status;
+    const status = EVIDENCE_HOLDS.has(row.status) ? row.status : row.intentStatus || row.status;
     if (typeof row.publicationVerified === "boolean") result.update.publicationVerified = row.publicationVerified;
     else if (VERIFIED_UPDATE.has(status)) result.update.publicationVerified = true;
     if (OBSERVED_UPDATE_STAGES.has(status)) result.update.observedStatus = status;
+    if (status === "needs_attention" && row.reason === "mixed_metadata_pricing_requires_separate_intents") {
+      result.update.reason = row.reason;
+    }
   }
 }
 

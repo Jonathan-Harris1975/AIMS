@@ -795,12 +795,13 @@ export async function requireExactBookshelfRef(
 /** Exact Kindle metadata observation; pricing-form hydration is not metadata identity evidence. */
 export async function syncKindleOptimisationMetadata(
   titleId: string, format: KdpBookFormat, expectedAsin: string,
+  { usePages = withKdpPages, readShelf = scanCompleteBookshelf } = {},
 ): Promise<KdpBookMetadata> {
   if (format !== 'kindle' || !/^[A-Z0-9]{10,20}$/.test(titleId) || !/^B0[A-Z0-9]{8}$/.test(expectedAsin)) {
     throw new KdpClientError('Invalid exact Kindle metadata identity.', 'metadata_identity_invalid')
   }
-  return withKdpPages(async ({ action, parse }) => {
-    const shelf = await scanCompleteBookshelf(action)
+  return usePages(async ({ action, parse }) => {
+    const shelf = await readShelf(action)
     assertKindleBookshelfIdentity(shelf.refs, titleId, expectedAsin)
     const ref = shelf.refs.find((item) => item.titleId === titleId && item.format === format)!
     const book = await fetchBookMetadata(action, parse, { titleId, format, asin: expectedAsin }, { exactKindleDetails: true })
