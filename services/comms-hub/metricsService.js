@@ -1,3 +1,4 @@
+import { OutreachReplyShadowRepository } from "../outreach/services/replyShadowRepository.js";
 import { buildShadowGovernance } from "../shared/intelligence/shadowGovernance.js";
 import { runCommsHubSafetyReplay } from "./intelligence/replayAdapter.js";
 import { CommsHubError } from './errors.js';
@@ -42,6 +43,17 @@ export class CommsHubMetricsService {
       .map(([status, count]) => `${status}: ${count}`).join(", ");
     return { enabled: true, collection: 'active', ...metrics, attributionSummary };
   }
+  async getOutreachReplyShadow({ from, to }) {
+    const fromMs = Date.parse(from), toMs = Date.parse(to);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || fromMs >= toMs || toMs - fromMs > 90 * 86400000) {
+      throw new CommsHubError(400, "metrics_range_invalid", "Outreach shadow metrics range is invalid.");
+    }
+    if (this.context.config?.outreachIntelligenceLedgerEnabled !== true || this.context.config?.outreachReplyShadowEnabled !== true) {
+      return {mode:"disabled",counts:null,byCategory:[],calibration:"not_established",actualOutcomes:false};
+    }
+    return new OutreachReplyShadowRepository(this.context.d1).summary({from:new Date(fromMs).toISOString(),to:new Date(toMs).toISOString()});
+  }
+
   async getIntelligenceShadow({ from, to }) {
     if (this.context.config?.intelligenceShadowEnabled !== true || this.context.config?.intelligenceLedgerEnabled !== true) {
       return { mode: "disabled", changesApplied: 0 };

@@ -1,3 +1,4 @@
+import { clearRestoredOutreachReplyShadow } from "../outreach/services/replyShadowRepository.js";
 import { overlayGovernedLessonDispositions } from "./intelligence/governedLessons.js";
 import { stableId, sha256Hex } from "./domain/ids.js";
 import { CommsHubError, toCommsHubError } from "./errors.js";
@@ -20,6 +21,7 @@ const OPTIONAL_RESTORE_TABLES = Object.freeze([
   "comms_hub_decision_subject_links",
   "comms_hub_intelligence_subject_tombstones",
   "comms_hub_intelligence_lessons",
+  "outreach_reply_shadow_observations",
 ]);
 
 function dayPrefix(date) {
@@ -259,6 +261,10 @@ export class CommsHubBackupService {
         source:this.context.config.d1DatabaseId,target,targetHasTable:tableNames.has("comms_hub_intelligence_lessons"),
       });
 
+      const outreachShadowObservationsCleared = await clearRestoredOutreachReplyShadow(this.context.backupClient,{
+        source:this.context.config.d1DatabaseId,target,targetHasTable:tableNames.has("outreach_reply_shadow_observations"),
+      });
+
       const recordedObjects = await this.context.aiRepository.getBackupObjects(run.id);
       const manifestObjects = new Map((manifest.linkedObjects || []).map((object) => [object.sourceKey, object]));
       if (manifestObjects.size !== recordedObjects.length) {
@@ -311,6 +317,7 @@ export class CommsHubBackupService {
         linkedObjectsVerified: objectChecks.length,
         privacyTombstonesConsidered,
         lessonDispositionsReapplied,
+        outreachShadowObservationsCleared,
         restoreBucket: this.context.config.r2RestoreBucketName,
       };
       await this.context.aiRepository.updateBackupRun(run.id, {

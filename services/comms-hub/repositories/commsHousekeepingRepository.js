@@ -73,6 +73,11 @@ export class CommsHousekeepingRepository {
   janitorStatements({ at, recordCutoff }) {
     return [
       {
+        key: "outreachReplyShadowDeleted",
+        sql: "DELETE FROM outreach_reply_shadow_observations WHERE observed_at < ? RETURNING message_id",
+        params: [new Date(Date.parse(at) - 90 * 86400000).toISOString()],
+      },
+      {
         key: "replyDraftsRejected",
         sql: `UPDATE comms_hub_reply_drafts
                  SET status = 'rejected', updated_at = ?,
@@ -172,6 +177,8 @@ export class CommsHousekeepingRepository {
 
   async previewDatabaseJanitor({ at, recordCutoff }) {
     const queries = [
+      ["outreachReplyShadowDeleted", "SELECT COUNT(*) AS count FROM outreach_reply_shadow_observations WHERE observed_at < ?",
+        [new Date(Date.parse(at) - 90 * 86400000).toISOString()]],
       ["approvalsExpired", "SELECT COUNT(*) AS count FROM comms_hub_approvals WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?", [at]],
       ["formRequestsExpired", "SELECT COUNT(*) AS count FROM comms_hub_form_requests WHERE status = 'sent' AND expires_at <= ?", [at]],
       ["webhookNoncesDeleted", "SELECT COUNT(*) AS count FROM comms_hub_webhook_nonces WHERE expires_at <= ?", [at]],
