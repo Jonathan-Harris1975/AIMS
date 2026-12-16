@@ -224,6 +224,13 @@ function getOpenRouterProviderOptions({ response_format, routeKey } = {}) {
     if (zdrOnly) provider.zdr = true;
   }
 
+  if (/^commsHubShadow(?:Primary|Backup|Fallback)$/.test(String(routeKey || ""))) {
+    provider.data_collection = "deny";
+    provider.zdr = true;
+    provider.allow_fallbacks = false;
+    provider.require_parameters = true;
+  }
+
   return Object.keys(provider).length ? provider : undefined;
 }
 
