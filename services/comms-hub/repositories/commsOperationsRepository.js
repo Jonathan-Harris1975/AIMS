@@ -1956,7 +1956,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
           WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact') AS subject_ref,
         (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
           AND o.source_class='operator' AND o.trust_level='authoritative'
-          AND o.outcome_code IN ('resolved','wrong_autonomous_action','privacy_incident','policy_breach')
+          AND o.outcome_code IN ('resolved','complaint','wrong_autonomous_action','privacy_incident','policy_breach')
           AND julianday(o.occurred_at) >= julianday(d.occurred_at)
           AND julianday(o.occurred_at) <= julianday(p.due_at)
           ORDER BY CASE WHEN o.outcome_code='resolved' THEN 1 ELSE 0 END,

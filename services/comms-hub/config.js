@@ -682,6 +682,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     monthEndArchivePollMs: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS, 21_600_000, "COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS", { min: 3_600_000, max: 86_400_000 }),
     monthEndArchiveBatchSize: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE, 100, "COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE", { min: 1, max: 500 }),
     autonomousRepliesEnabled: booleanValue(env.COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED, aiEnabled),
+    intelligenceCompetenceGateEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_COMPETENCE_GATE_ENABLED, false),
     intelligenceCircuitBreakerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_CIRCUIT_BREAKER_ENABLED, false),
     intelligenceShadowEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED, false),
     intelligenceLedgerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED, false),

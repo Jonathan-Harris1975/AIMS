@@ -190,3 +190,19 @@ The optional Comms Hub delivery breaker (`COMMS_HUB_INTELLIGENCE_CIRCUIT_BREAKER
 With the existing ledger and shadow flags explicitly enabled, the existing daily housekeeping reflection stage reconciles persisted scope-level candidates. Five distinct training contacts with structured operator corrections in a 90-day window are required. Permanent holdout contacts, repeated corrections from one contact, unlinked/deleted/suppressed subjects, untrusted feedback and Outreach are excluded. Only a code-owned category/template, scope, lifecycle and timestamps are stored by additive migration 0037; evidence and support are resolved live from the existing erasable subject links. No user text is copied into learning memory or prompts. Insufficient evidence hides support immediately and the daily reconciliation retires the candidate. Neither candidate nor retirement changes delivery. No automatic promotion is possible.
 
 Authenticated reviewer/admin `GET /intelligence/lessons` and `GET /intelligence/lessons/:lessonId` expose bounded current candidates and, on inspection only, up to 20 redacted training decision/correction IDs. Administrator `POST /intelligence/lessons/:lessonId/disposition` accepts only `retired` or `deleted` and records audited restrictive dispositions even when learning is paused. Deleted lessons are no longer exposed; their non-personal scope tombstone prevents recreation. Restore validation reapplies the live terminal lifecycle to both newer and older snapshots after checking original manifest counts. No historical archive is rewritten by this change. Rollback: disable shadow collection and revert code; retain migration/tombstones. Monitor candidate support, expiry, disposition, restore overlay and audit evidence. Active lessons, model/prompt injection, canary and live rollout require the separate promotion gate and are not enabled.
+
+The additional `COMMS_HUB_INTELLIGENCE_COMPETENCE_GATE_ENABLED=false` restriction
+requires the existing circuit breaker, ledger and shadow flags. When explicitly
+enabled, the final autonomous delivery boundary evaluates the exact current
+channel/intent/risk/policy-version cell using distinct live linked contacts and
+mature attribution cohorts (14-day lag). Any recent independently trusted harm,
+statistically separated harm or override rate, override ceiling or independently
+labelled holdout calibration drift demotes the affected cell to T0. Unknown,
+truncated or insufficient evidence holds at T0/T1 rather than being a measured
+zero. A result inside control limits is not promotion or permission to send;
+existing policy and critical latch remain authoritative. A stable, content-free
+per-cell alert records the reason. Manual authorised replies are unchanged.
+Authenticated administrator/reviewer `GET /intelligence/competence-control/:channel`
+reads the exact cell using intent, risk and policyVersion query parameters.
+Rollback by disabling the additional flag; no schema or scheduler change.
+Provider/cost anomalies and actual controlled tier promotion remain separate gates.
