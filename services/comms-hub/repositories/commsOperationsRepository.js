@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { log } from "../../../logger.js";
 import { PARAMETER_SET_VERSION } from "../../shared/intelligence/parameterRegistry.js";
+import { inspectGovernedLesson, listGovernedLessons, retireGovernedLesson, syncGovernedLessons } from "../intelligence/governedLessons.js";
 import { recordOperatorAdjudication } from "../intelligence/operatorAdjudication.js";
 import { CommsHubError } from "../errors.js";
 import { sha256Hex, stableId } from "../domain/ids.js";
@@ -1885,6 +1886,11 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         WHEN outcome_code IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END,d.occurred_at DESC,d.decision_id LIMIT ?`, [from,to,safeLimit]));
     return { rows: result, total, eligible, truncated: eligible > result.length };
   }
+
+  syncIntelligenceLessons(options) { return syncGovernedLessons(this.d1,options); }
+  listIntelligenceLessons(options) { return listGovernedLessons(this.d1,options); }
+  inspectIntelligenceLesson(options) { return inspectGovernedLesson(this.d1,options); }
+  retireIntelligenceLesson(options) { return retireGovernedLesson(this.d1,options); }
 
   async intelligenceCriticalHarm({ serviceKey, channel }) {
     // Content-free immutable outcome facts are the durable safety latch.

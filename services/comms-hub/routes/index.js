@@ -1574,6 +1574,58 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/intelligence/lessons", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      res.set("Cache-Control","no-store");
+      if (context.config.intelligenceLedgerEnabled !== true || context.config.intelligenceShadowEnabled !== true) {
+        return res.json({ok:true,enabled:false,lessons:[]});
+      }
+      const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000 || (req.query.offset !== undefined && !/^\d+$/.test(String(req.query.offset)))) {
+        throw new CommsHubError(400,"intelligence_lesson_offset_invalid","Invalid lesson offset.");
+      }
+      return res.json({ok:true,enabled:true,...await context.operationsRepository.listIntelligenceLessons({offset})});
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/lessons/:lessonId", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      const context = contextProvider(), lessonId = boundedId(req.params.lessonId,"les");
+      if (!lessonId) throw new CommsHubError(400,"intelligence_lesson_invalid","Invalid lesson identifier.");
+      if (context.config.intelligenceLedgerEnabled !== true || context.config.intelligenceShadowEnabled !== true) {
+        return res.status(409).json({ok:false,error:"intelligence_learning_disabled"});
+      }
+      const lesson = await context.operationsRepository.inspectIntelligenceLesson({lessonId});
+      if (!lesson) return res.status(404).json({ok:false,error:"intelligence_lesson_not_found"});
+      res.set("Cache-Control","no-store");
+      return res.json({ok:true,lesson});
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/lessons/:lessonId/disposition", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      const context = contextProvider(), lessonId = boundedId(req.params.lessonId,"les");
+      if (req.commsIdentity.role !== "admin") throw new CommsHubError(403,"comms_hub_forbidden","Only an administrator can retire or delete a lesson.");
+      const disposition = req.body?.disposition;
+      if (!lessonId || !["retired","deleted"].includes(disposition) || Object.keys(req.body || {}).some(key => key !== "disposition")) {
+        throw new CommsHubError(400,"intelligence_lesson_disposition_invalid","A fixed lesson disposition is required.");
+      }
+      // Privacy/restriction operations remain available even when learning is paused.
+      await context.auditService.record({
+        actor:req.commsIdentity.actor,role:req.commsIdentity.role,action:"intelligence_lesson_disposition_requested",
+        objectType:"intelligence_lesson",objectId:lessonId,requestId:req.id || null,details:{disposition},
+      });
+      const result = await context.operationsRepository.retireIntelligenceLesson({lessonId,disposition});
+      if (!result) return res.status(404).json({ok:false,error:"intelligence_lesson_not_found"});
+      await context.auditService.record({
+        actor:req.commsIdentity.actor,role:req.commsIdentity.role,action:"intelligence_lesson_disposition_recorded",
+        objectType:"intelligence_lesson",objectId:lessonId,requestId:req.id || null,details:{disposition,changed:result.changed},
+      });
+      return res.json({ok:true,lesson:result});
+    } catch (error) { next(error); }
+  });
+
   router.get("/intelligence/circuit-breakers/:channel", permit("manage_autonomy"), async (req, res, next) => {
     try {
       const context = contextProvider(), channel = req.params.channel;

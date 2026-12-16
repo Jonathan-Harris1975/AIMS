@@ -35,6 +35,7 @@ export const COMMS_HUB_REQUIRED_MIGRATIONS = Object.freeze([
   "0034_intelligence_subject_deletion_tombstones",
   "0035_intelligence_reflection_reports",
   "0036_intelligence_confidence_score",
+  "0037_intelligence_governed_lessons",
 ]);
 
 export default COMMS_HUB_REQUIRED_MIGRATIONS;

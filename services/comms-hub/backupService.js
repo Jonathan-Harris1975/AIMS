@@ -1,3 +1,4 @@
+import { overlayGovernedLessonDispositions } from "./intelligence/governedLessons.js";
 import { stableId, sha256Hex } from "./domain/ids.js";
 import { CommsHubError, toCommsHubError } from "./errors.js";
 import { redactDiagnosticText } from "./domain/redaction.js";
@@ -18,6 +19,7 @@ const OPTIONAL_RESTORE_TABLES = Object.freeze([
   "comms_hub_operator_corrections",
   "comms_hub_decision_subject_links",
   "comms_hub_intelligence_subject_tombstones",
+  "comms_hub_intelligence_lessons",
 ]);
 
 function dayPrefix(date) {
@@ -253,6 +255,10 @@ export class CommsHubBackupService {
         }
       }
 
+      const lessonDispositionsReapplied = await overlayGovernedLessonDispositions(this.context.backupClient,{
+        source:this.context.config.d1DatabaseId,target,targetHasTable:tableNames.has("comms_hub_intelligence_lessons"),
+      });
+
       const recordedObjects = await this.context.aiRepository.getBackupObjects(run.id);
       const manifestObjects = new Map((manifest.linkedObjects || []).map((object) => [object.sourceKey, object]));
       if (manifestObjects.size !== recordedObjects.length) {
@@ -304,6 +310,7 @@ export class CommsHubBackupService {
         importedQueries: importResult?.result?.num_queries || importResult?.num_queries || null,
         linkedObjectsVerified: objectChecks.length,
         privacyTombstonesConsidered,
+        lessonDispositionsReapplied,
         restoreBucket: this.context.config.r2RestoreBucketName,
       };
       await this.context.aiRepository.updateBackupRun(run.id, {
