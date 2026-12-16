@@ -230,3 +230,18 @@ Authenticated administrator/reviewer `GET /intelligence/competence-control/:chan
 reads the exact cell using intent, risk and policyVersion query parameters.
 Rollback by disabling the additional flag; no schema or scheduler change.
 Provider/cost anomalies and actual controlled tier promotion remain separate gates.
+
+#### FAQ candidate observations
+
+Reviewer/admin `GET /intelligence/faq-candidates` provides a shadow-only editorial
+input. Enable `COMMS_HUB_INTELLIGENCE_FAQ_CANDIDATES_ENABLED` only alongside the
+existing ledger and shadow flags; all default off. The fixed four completed UTC
+weeks are limited to low-risk autonomous Comms Hub decisions with independently
+verified resolutions. Harm, corrections, ambiguous contact links and erased
+subjects are excluded. At least five distinct contacts support a fixed FAQ topic
+before it appears, and only a support band is exposed. Disabled, unavailable and
+no candidate above the privacy floor are distinct. Bounded or unavailable reads
+cannot generate recommendations. No new persistence, model, scheduler, source
+text, outbound action, campaign action or automatic editorial intake is added.
+Rollback by disabling the dedicated flag. Watch unavailable reads and candidate
+stability against independent editorial review before any content integration.
