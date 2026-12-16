@@ -1,4 +1,5 @@
 import express from "express";
+import { ADJUDICATED_OUTCOMES } from "../intelligence/operatorAdjudication.js";
 import { log } from "../../../logger.js";
 import { buildCapabilityRegistry, buildIntelligenceState, calculateCompetenceCells } from "../../shared/intelligence/selfModel.js";
 import { recordProviderOutcome } from "../../shared/utils/operationalExcellence.js";
@@ -82,7 +83,7 @@ async function readIntelligenceSelfModel(active, { from, to }) {
   const competence = enabled
     ? await active.operationsRepository.intelligenceCompetenceRows({ from, to })
     : { rows: [], total: 0, truncated: false };
-  const competenceCells = calculateCompetenceCells(competence.rows);
+  const competenceCells = calculateCompetenceCells(competence.rows, { truncated: competence.truncated });
   const configuredChannels = [];
   if (active.config?.chatEnabled === true) configuredChannels.push("chat");
   if (active.config?.emailEnabled === true) configuredChannels.push("email");
@@ -1543,6 +1544,32 @@ export function createCommsHubRouter({
       });
       if (!correction) return res.status(404).json({ ok: false, error: "intelligence_decision_not_found", message: "Decision is unavailable for correction." });
       return res.status(201).json({ ok: true, correction: { id: correction.correction_id, decisionId, category, correctionType } });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/decisions/:decisionId/outcomes", permit("decide_approval"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      if (context.config?.intelligenceLedgerEnabled !== true || context.config?.intelligenceShadowEnabled !== true) {
+        return res.status(409).json({ ok: false, error: "intelligence_capture_disabled" });
+      }
+      const decisionId = boundedId(req.params.decisionId, "dec");
+      const outcome = req.body?.outcome;
+      if (!decisionId || !ADJUDICATED_OUTCOMES.includes(outcome) || req.body?.independentEvidenceConfirmed !== true
+          || Object.keys(req.body || {}).some(key => !["outcome", "independentEvidenceConfirmed"].includes(key))) {
+        throw new CommsHubError(400, "intelligence_outcome_invalid", "An independently verified outcome is required.");
+      }
+      // Record the authenticated attempt before writing outcome evidence. The
+      // append-only outcome event distinguishes a successful adjudication.
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "intelligence_outcome_adjudication_requested",
+        objectType: "intelligence_decision", objectId: decisionId, requestId: req.id || null,
+        details: { outcome, independentEvidenceConfirmed: true },
+      });
+      const result = await context.operationsRepository.recordOperatorAdjudication({ decisionId, outcome });
+      if (result.state === "unavailable") return res.status(404).json({ ok: false, error: "intelligence_decision_not_found" });
+      if (result.state !== "recorded") return res.status(409).json({ ok: false, error: "intelligence_outcome_not_attributable" });
+      return res.status(result.duplicate ? 200 : 201).json({ ok: true, duplicate: result.duplicate, outcome });
     } catch (error) { next(error); }
   });
 

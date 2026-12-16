@@ -1,3 +1,4 @@
+import { evaluateIndependentCalibration } from "./calibrationEvaluation.js";
 import { describeParameters, validateShadowParameter } from "./parameterRegistry.js";
 
 const POSITIVE = new Set(["resolved", "published", "converted"]);
@@ -16,7 +17,7 @@ function interval(successes, total) {
 
 // No inference from acceptance, silence, recipient praise or self-review.
 // Rows are produced by an internal bounded query, never an operator payload.
-export function buildShadowGovernance({ rows = [], correctionRows = [], config = {}, truncated = false, replay = null } = {}) {
+export function buildShadowGovernance({ rows = [], correctionRows = [], calibrationRows = [], calibrationTruncated = false, config = {}, truncated = false, replay = null } = {}) {
   const cells = new Map();
   for (const row of rows) {
     const band = BANDS.includes(row.confidence_band) ? row.confidence_band : "unknown";
@@ -46,6 +47,7 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], config =
     freezeRecommended: cell.critical > 0,
   }));
   const replayPassed = replay?.total > 0 && replay.failed === 0 && replay.passed === replay.total;
+  const exact = evaluateIndependentCalibration(calibrationRows, { truncated: truncated || calibrationTruncated });
   const parameters = describeParameters(config);
   const recommendations = [];
   for (const parameter of parameters) {
@@ -65,8 +67,8 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], config =
   });
   return {
     version: 1, mode: "shadow_only", dataTruncated: truncated === true,
-    calibration: { state: segments.some(s => s.labelled) ? "band_reliability_only" : "insufficient_data",
-      exactConfidenceAvailable: false, minimumSamples: MINIMUM_SAMPLES, segments },
+    calibration: { state: exact.exactLabelledCount ? "exact_score_evaluation" : segments.some(s => s.labelled) ? "band_reliability_only" : "insufficient_data",
+      exactConfidenceAvailable: exact.exactLabelledCount > 0, minimumSamples: MINIMUM_SAMPLES, segments, exact },
     parameters, recommendations, lessons,
     autonomy: { effective: "existing_policy", promotionEligible: false,
       freezeRecommended: segments.some(segment => segment.freezeRecommended),

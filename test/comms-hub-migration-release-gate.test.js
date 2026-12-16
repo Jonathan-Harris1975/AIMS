@@ -196,7 +196,7 @@ test("clean Comms Hub migration initialisation is complete and idempotent", asyn
   const heartbeatColumns = adapter.db.prepare("PRAGMA table_info(comms_hub_worker_heartbeats)").all();
   assert.ok(heartbeatColumns.length > 0, "worker heartbeat schema remains present");
   const decisionColumns = adapter.db.prepare("PRAGMA table_info(comms_hub_decision_records)").all();
-  assert.ok(decisionColumns.length > 0, "latest migration must create the decision ledger schema");
+  assert.ok(decisionColumns.some(column => column.name === "confidence_score" && column.type === "REAL"), "latest migration must add nullable exact confidence");
   const subjectLinkColumns = adapter.db.prepare("PRAGMA table_info(comms_hub_decision_subject_links)").all();
   assert.ok(subjectLinkColumns.length > 0, "latest migration must create the erasable subject-link schema");
   const tombstoneColumns = adapter.db.prepare("PRAGMA table_info(comms_hub_intelligence_subject_tombstones)").all();
@@ -230,6 +230,7 @@ test("upgrade from migration 0020 preserves communication state and backfills pe
     "0033_intelligence_attribution_deadlines",
     "0034_intelligence_subject_deletion_tombstones",
     "0035_intelligence_reflection_reports",
+    "0036_intelligence_confidence_score",
   ]);
 
   const message = adapter.db.prepare(
@@ -298,6 +299,7 @@ test("attested legacy 0013 checksum does not block forward production migrations
     "0033_intelligence_attribution_deadlines",
     "0034_intelligence_subject_deletion_tombstones",
     "0035_intelligence_reflection_reports",
+    "0036_intelligence_confidence_score",
   ]);
   assert.equal(
     adapter.db.prepare("SELECT checksum FROM comms_hub_schema_migrations WHERE version = ?")
@@ -366,6 +368,7 @@ test("a failed migration is not recorded and a retry resumes from the last commi
     "0033_intelligence_attribution_deadlines",
     "0034_intelligence_subject_deletion_tombstones",
     "0035_intelligence_reflection_reports",
+    "0036_intelligence_confidence_score",
   ]);
 
   const finalPass = await runCommsHubMigrations({ env: migrationEnv(), d1: adapter });
@@ -380,7 +383,8 @@ test("production migration runner restores the missing default autonomy policies
   const result = await runCommsHubMigrations({ env: migrationEnv(), d1: adapter });
   assert.deepEqual(result.appliedVersions, ["0027_restore_missing_autonomy_policies", "0028_book_feature_outreach",
     "0029_guest_article_run_ledger", "0030_outreach_production_controls", "0031_guest_article_controlled_outbox",
-    "0032_intelligence_decision_ledger", "0033_intelligence_attribution_deadlines", "0034_intelligence_subject_deletion_tombstones", "0035_intelligence_reflection_reports"]);
+    "0032_intelligence_decision_ledger", "0033_intelligence_attribution_deadlines", "0034_intelligence_subject_deletion_tombstones",
+    "0035_intelligence_reflection_reports", "0036_intelligence_confidence_score"]);
   const rows = adapter.db.prepare("SELECT policy_key, status FROM comms_hub_autonomous_reply_policies ORDER BY policy_key").all();
   assert.equal(rows.length, 4);
   assert.equal(rows.every((row) => row.status === "active"), true);

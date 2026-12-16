@@ -997,6 +997,11 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
               responseIntelligence: {
                 answerability: responseIntelligence.answerability,
                 confidenceBand: responseIntelligence.confidenceBand,
+                ...(this.context.config.intelligenceShadowEnabled === true ? {
+                  confidence: responseIntelligence.confidence,
+                  version: responseIntelligence.version,
+                  intentCode: intent?.intent,
+                } : {}),
                 clarificationRequired: responseIntelligence.clarificationRequired,
                 humanReviewRequired: responseIntelligence.humanReviewRequired,
                 autonomousEligible: responseIntelligence.autonomousEligible,
@@ -1034,7 +1039,8 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
       if (holdReason) await this.context.operationsRepository?.recordAutonomyOutcome?.({ conversationId, channel: conversation.channel,
         outcome: 'held_for_review', reason: holdReason, ledgerEnabled: this.context.config.intelligenceLedgerEnabled === true,
         sourceRef: stableId("src", "comms-autonomy", conversationId, run.id, holdReason), intentCode: intent?.intent,
-        confidenceBand: responseIntelligence.confidenceBand });
+        confidenceBand: responseIntelligence.confidenceBand, policyVersion: responseIntelligence.version,
+        confidenceScore: this.context.config.intelligenceShadowEnabled === true ? responseIntelligence.confidence : null });
       return {
         runId: run.id,
         conversationId,

@@ -313,7 +313,7 @@ export class CommsHubHousekeepingService {
       this.context.operationsRepository.intelligenceCompetenceRows({ from: ninetyDaysAgo, to: at.toISOString() }),
       this.context.operationsRepository.intelligenceCorrectionCount({ from: window.start, to: window.end }),
     ]);
-    const competenceCells = calculateCompetenceCells(competence.rows);
+    const competenceCells = calculateCompetenceCells(competence.rows, { truncated: competence.truncated });
     const scorecard = runCommsHubSafetyReplay();
     const report = buildReflectionReport({
       periodStart: window.start,

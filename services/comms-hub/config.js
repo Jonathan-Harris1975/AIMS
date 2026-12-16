@@ -1,3 +1,4 @@
+import { PARAMETER_REGISTRY } from "../shared/intelligence/parameterRegistry.js";
 import { CommsHubError } from "./errors.js";
 
 export const COMMS_HUB_FORM_ROUTES = Object.freeze({
@@ -472,7 +473,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     jotformApiBaseUrl: normaliseBaseUrl(env.JOTFORM_API_BASE_URL, "https://api.jotform.com"),
     jotformForms,
     smartResponseEnabled: booleanValue(env.COMMS_HUB_SMART_RESPONSE_ENABLED, true),
-    smartResponseMinimumConfidence: decimalValue(env.COMMS_HUB_SMART_RESPONSE_MIN_CONFIDENCE, 0.86, "COMMS_HUB_SMART_RESPONSE_MIN_CONFIDENCE"),
+    smartResponseMinimumConfidence: decimalValue(env.COMMS_HUB_SMART_RESPONSE_MIN_CONFIDENCE, PARAMETER_REGISTRY.smartResponseMinimumConfidence.baseline, "COMMS_HUB_SMART_RESPONSE_MIN_CONFIDENCE"),
     formOrchestrationEnabled: booleanValue(env.COMMS_HUB_FORM_ORCHESTRATION_ENABLED, true),
     formSmartProcessingEnabled: booleanValue(env.COMMS_HUB_FORM_SMART_PROCESSING_ENABLED, true),
     autoSendEnabled: booleanValue(env.COMMS_HUB_AUTO_SEND_ENABLED, aiEnabled),
@@ -681,6 +682,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     monthEndArchivePollMs: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS, 21_600_000, "COMMS_HUB_MONTH_END_ARCHIVE_POLL_MS", { min: 3_600_000, max: 86_400_000 }),
     monthEndArchiveBatchSize: positiveInteger(env.COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE, 100, "COMMS_HUB_MONTH_END_ARCHIVE_BATCH_SIZE", { min: 1, max: 500 }),
     autonomousRepliesEnabled: booleanValue(env.COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED, aiEnabled),
+    intelligenceShadowEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED, false),
     intelligenceLedgerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_LEDGER_ENABLED, false),
     outreachIntelligenceLedgerEnabled: booleanValue(env.OUTREACH_INTELLIGENCE_LEDGER_ENABLED, false),
     outreachEnabled: booleanValue(env.AIMS_OPERATION_OUTREACH_ENABLED, false),
