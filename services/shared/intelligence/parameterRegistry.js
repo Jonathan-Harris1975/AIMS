@@ -11,7 +11,7 @@ export function validateShadowParameter(key, value, current) {
   const spec = Object.hasOwn(PARAMETER_REGISTRY, key) && PARAMETER_REGISTRY[key];
   if (!spec || !Number.isFinite(value) || !Number.isFinite(current)) return false;
   return current >= spec.floor && current <= spec.ceiling
-    && value >= current && value <= spec.ceiling
+    && value > current && value <= spec.ceiling
     && value - current <= spec.step + 1e-10
     && (key !== "outreachQualificationThreshold" || Number.isInteger(value));
 }
