@@ -204,3 +204,90 @@ test('the only submission click is never retried after an ambiguous result', asy
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
   assert.equal(clicks, 1)
 })
+
+test('guarded primary pricing fills and blurs exactly one editable UK Kindle input', async () => {
+  const p = guardedPage()
+  const stubFill = p.deps.fill
+  delete p.deps.fill
+  const originalUsePage = p.deps.usePage
+  const actions = []
+  p.deps.usePage = fn => originalUsePage(page => {
+    page.locator = selector => {
+      assert.equal(selector, 'input[name="data[digital][channels][amazon][UK][price_vat_inclusive]"]')
+      return {
+        count: async () => 1, isVisible: async () => true, isEditable: async () => true,
+        fill: async (value, options) => {
+          assert.equal(options.timeout, 6_000)
+          actions.push('fill')
+          await stubFill(page, 'kindle', { prices: { GBP: value } })
+        },
+        blur: async () => { actions.push('blur') },
+      }
+    }
+    return fn(page)
+  })
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.deepEqual(actions, ['fill', 'blur'])
+  assert.equal(p.clicks(), 1)
+})
+
+test('guarded pricing refuses ambiguous, hidden or readonly exact UK input', async () => {
+  for (const [count, visible, editable] of [[2, true, true], [1, false, true], [1, true, false]]) {
+    const p = guardedPage()
+    delete p.deps.fill
+    const originalUsePage = p.deps.usePage
+    p.deps.usePage = fn => originalUsePage(page => {
+      page.locator = () => ({
+        count: async () => count, isVisible: async () => visible, isEditable: async () => editable,
+        fill: async () => { assert.fail('must not fill') },
+      })
+      return fn(page)
+    })
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+      error => error.code === 'pricing_field_fill_failed')
+    assert.equal(p.clicks(), 0)
+  }
+})
+
+function priceReadback(p, transform) {
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async () => transform(await originalEvaluate(), p.fills())
+    return fn(page)
+  })
+}
+
+test('price formatting change alone is not a foreign marketplace price change', async () => {
+  const p = guardedPage()
+  priceReadback(p, (pricing, changed) => {
+    pricing.prices.DE = changed ? ' 6,49 ' : '6.49'
+    pricing.prices.JP = changed ? '150.00' : '150'
+    return pricing
+  })
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.equal(p.clicks(), 1)
+})
+
+test('price guard reports redacted drift, including changed rights or missing foreign fields', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  priceReadback(p, (pricing, changed) => {
+    if (changed) delete pricing.prices.US
+    pricing.territory = changed ? 'individual' : 'worldwide'
+    return pricing
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+    assert.equal(error.code, 'pricing_other_marketplace_changed')
+    assert.deepEqual(error.fieldDrift, { marketFields: ['DE', 'US'], nonPriceFields: ['territory'] })
+    return true
+  })
+  assert.equal(p.clicks(), 0)
+})
+
+test('price guard rejects a conflicting UK alias before any edit', async () => {
+  const p = guardedPage()
+  priceReadback(p, pricing => { pricing.prices.GBP = '0.99'; return pricing })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => error.code === 'pricing_basis_changed')
+  assert.equal(p.fills(), 0)
+  assert.equal(p.clicks(), 0)
+})
