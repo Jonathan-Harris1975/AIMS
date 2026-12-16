@@ -65,6 +65,27 @@ export async function clickSaveAndContinue(page: Page): Promise<string> {
   })
 }
 
+/** Existing Kindle metadata path: acknowledge no overlays and never force the click. */
+export async function clickExactKindleMetadataAction(page: Page, kind: 'save' | 'publish'): Promise<string> {
+  const labels = kind === 'save'
+    ? [/^Save as Draft$/i, /^Save Changes$/i, /^Save$/i, /^Save and Continue$/i]
+    : [/^(?:Publish|Save and Publish|Publish Your Kindle eBook)$/i]
+  for (const label of labels) {
+    const options = page.getByRole('button', { name: label })
+    const eligible: number[] = []
+    for (let i = 0, count = await options.count(); i < count; i++) {
+      const button = options.nth(i)
+      if (await button.isVisible() && await button.isEnabled()) eligible.push(i)
+    }
+    if (eligible.length > 1) break
+    if (eligible.length === 1) {
+      await options.nth(eligible[0]).click({ timeout: 15_000 })
+      return kind
+    }
+  }
+  throw new KdpClientError('An unambiguous Kindle metadata action is not available.', 'metadata_action_ambiguous')
+}
+
 export async function clickPublish(page: Page): Promise<string> {
   return clickKdpActionButton(page, {
     buttonIds: [],

@@ -29,6 +29,8 @@ export type KdpBookMetadata = {
   seriesNumber: string
   categories: string[]
   keywords: string[]
+  kindleKeywordSlots?: string[]
+  bookshelfUpdateStatus?: string
   readingInterestAgeMin: string
   readingInterestAgeMax: string
   homeMarketplace: string

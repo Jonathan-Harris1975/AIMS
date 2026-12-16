@@ -60,6 +60,7 @@ type ParsedDetails = {
   isAdultContent: boolean
   largePrint: boolean
   keywords: string[]
+  kindleKeywordSlots?: string[]
   categories: string[]
   contributors: Array<{ role: string; firstName: string; lastName: string }>
 }
@@ -92,12 +93,13 @@ type TitleFormatRef = {
   asin?: string
   asinConflict?: boolean
   title?: string
+  bookshelfUpdateStatus?: string
 }
 
 type BookshelfPageScan = {
   bookshelfRows: number
   titleIds: string[]
-  refs: Array<{ titleId: string; format: string; asin?: string; asinConflict?: boolean }>
+  refs: Array<{ titleId: string; format: string; asin?: string; asinConflict?: boolean; bookshelfUpdateStatus?: string }>
 }
 
 type BookshelfScan = {
@@ -433,7 +435,7 @@ export async function collectBookshelfRefsViaBrowser(page: Page, {
   throw new KdpClientError('KDP Bookshelf scan did not complete.')
 }
 
-export function normalizeRefs(raw: Array<{ titleId: string; format: string; asin?: string; asinConflict?: boolean }>): TitleFormatRef[] {
+export function normalizeRefs(raw: Array<{ titleId: string; format: string; asin?: string; asinConflict?: boolean; bookshelfUpdateStatus?: string }>): TitleFormatRef[] {
   const map = new Map<string, TitleFormatRef>()
   const conflicts = new Set<string>()
   for (const ref of raw) {
@@ -446,7 +448,11 @@ export function normalizeRefs(raw: Array<{ titleId: string; format: string; asin
     if (ref.asinConflict) conflicts.add(key)
     const asin = verifiedRefAsin('', ref.asin)
     if (existing?.asin && asin && existing.asin !== asin) conflicts.add(key)
-    map.set(key, { titleId: ref.titleId, format, asin: asin || existing?.asin })
+    const priorStatus = existing?.bookshelfUpdateStatus
+    const observedStatus = ref.bookshelfUpdateStatus
+    const bookshelfUpdateStatus = priorStatus && observedStatus && priorStatus !== observedStatus
+      ? undefined : observedStatus || priorStatus
+    map.set(key, { titleId: ref.titleId, format, asin: asin || existing?.asin, ...(bookshelfUpdateStatus ? { bookshelfUpdateStatus } : {}) })
   }
   return [...map.entries()].map(([key, ref]) => conflicts.has(key) ? { ...ref, asin: undefined, asinConflict: true } : ref).sort((a, b) => {
     const titleCmp = a.titleId.localeCompare(b.titleId)
@@ -465,7 +471,7 @@ export function setupPageUrl(
   return `https://kdp.amazon.com/en_US/${setupPath}/${format}/${titleId}/${step}`
 }
 
-function exactSetupStep(actual: string, titleId: string, step: 'details' | 'content' | 'pricing'): boolean {
+export function exactSetupStep(actual: string, titleId: string, step: 'details' | 'content' | 'pricing'): boolean {
   try {
     const url = new URL(actual)
     const expected = new URL(setupPageUrl('kindle', titleId, step))
@@ -531,14 +537,23 @@ export async function fetchBookMetadata(
   requestPage: Page,
   parsePage: Page,
   ref: TitleFormatRef,
-  options: { requireFreshPricingAsin?: boolean } = {},
+  options: { requireFreshPricingAsin?: boolean; exactKindleDetails?: boolean } = {},
 ): Promise<KdpBookMetadata | null> {
-  const details = await fetchAndParseKdpHtml<ParsedDetails>(
-    requestPage,
-    parsePage,
-    setupPageUrl(ref.format, ref.titleId, 'details'),
-    PARSE_DETAILS_FN,
-  )
+  const detailsUrl = setupPageUrl(ref.format, ref.titleId, 'details')
+  let details: ParsedDetails | null
+  if (options.exactKindleDetails) {
+    const response = await kdpFetchHtml(requestPage, detailsUrl)
+    if (!response.ok) {
+      if (response.reason === 'auth') throw new KdpAuthError()
+      return null
+    }
+    if (!exactSetupStep(response.url, ref.titleId, 'details')) {
+      throw new KdpClientError('The authenticated Kindle details route did not match.', 'metadata_details_route_mismatch')
+    }
+    details = await parseKdpHtml<ParsedDetails>(parsePage, response.html, PARSE_DETAILS_FN)
+  } else {
+    details = await fetchAndParseKdpHtml<ParsedDetails>(requestPage, parsePage, detailsUrl, PARSE_DETAILS_FN)
+  }
   if (!details) {
     return null
   }
@@ -568,7 +583,7 @@ export async function fetchBookMetadata(
     manuscriptStatus: '',
     coverStatus: '',
   }
-  const parsedContent = await fetchAndParseKdpHtml<ParsedContent>(
+  const parsedContent = options.exactKindleDetails ? null : await fetchAndParseKdpHtml<ParsedContent>(
     requestPage,
     parsePage,
     setupPageUrl(ref.format, ref.titleId, 'content'),
@@ -587,7 +602,7 @@ export async function fetchBookMetadata(
     fileSizeKb: '',
     kdpSelect: false,
   }
-  const parsedPricing = await fetchAndParseKdpHtml<ParsedPricing>(
+  const parsedPricing = options.exactKindleDetails ? null : await fetchAndParseKdpHtml<ParsedPricing>(
     requestPage,
     parsePage,
     setupPageUrl(ref.format, ref.titleId, 'pricing'),
@@ -600,7 +615,7 @@ export async function fetchBookMetadata(
   // KDP's price form can select the royalty_rate radio after client-side
   // hydration. Server HTML alone omits it for some existing LIVE books.
   // Read the actual authenticated pricing form rather than assuming 70%.
-  if (ref.format === 'kindle' &&
+  if (ref.format === 'kindle' && !options.exactKindleDetails &&
       (!/^(?:35|70)(?:_PERCENT)?$/.test(pricing.royaltyPlan) ||
         (options.requireFreshPricingAsin && !/^B0[A-Z0-9]{8}$/i.test(pricing.asin)))) {
     const response = await kdpGoto(requestPage, setupPageUrl(ref.format, ref.titleId, 'pricing'), {
@@ -676,6 +691,7 @@ export async function fetchBookMetadata(
     seriesNumber: details.seriesNumber,
     categories: details.categories,
     keywords: details.keywords,
+    ...(options.exactKindleDetails ? { kindleKeywordSlots: details.kindleKeywordSlots } : {}),
     readingInterestAgeMin: details.readingInterestAgeMin,
     readingInterestAgeMax: details.readingInterestAgeMax,
     homeMarketplace: details.homeMarketplace,
@@ -774,6 +790,26 @@ export async function requireExactBookshelfRef(
   if (!ref && scan.pagesScanned <= 1) ref = exact((await completeScan()).refs)
   if (!ref) throw new KdpClientError(`KDP Bookshelf has no exact ${format} record for ${titleId}.`)
   return ref
+}
+
+/** Exact Kindle metadata observation; pricing-form hydration is not metadata identity evidence. */
+export async function syncKindleOptimisationMetadata(
+  titleId: string, format: KdpBookFormat, expectedAsin: string,
+): Promise<KdpBookMetadata> {
+  if (format !== 'kindle' || !/^[A-Z0-9]{10,20}$/.test(titleId) || !/^B0[A-Z0-9]{8}$/.test(expectedAsin)) {
+    throw new KdpClientError('Invalid exact Kindle metadata identity.', 'metadata_identity_invalid')
+  }
+  return withKdpPages(async ({ action, parse }) => {
+    const shelf = await scanCompleteBookshelf(action)
+    assertKindleBookshelfIdentity(shelf.refs, titleId, expectedAsin)
+    const ref = shelf.refs.find((item) => item.titleId === titleId && item.format === format)!
+    const book = await fetchBookMetadata(action, parse, { titleId, format, asin: expectedAsin }, { exactKindleDetails: true })
+    if (!book || book.asin !== expectedAsin) {
+      throw new KdpClientError('Exact Kindle metadata readback was unavailable.', 'metadata_readback_unverified')
+    }
+    // Keep the label and the seven raw slot positions on the fresh observation, not the cached fallback.
+    return { ...book, bookshelfUpdateStatus: ref.bookshelfUpdateStatus }
+  })
 }
 
 /** Refresh metadata for a single title/format and patch the local cache. */

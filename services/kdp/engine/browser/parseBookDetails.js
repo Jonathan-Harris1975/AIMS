@@ -132,6 +132,13 @@
     'data[print_book][publishing_status]',
   ])
 
+  const kindleInputs = Array.from({ length: 7 }, (_, i) =>
+    document.getElementById(`data-keywords-${i}`) ||
+    document.querySelector(`input[name="data[keywords][${i}]"]`))
+  const kindleKeywordSlots = kindleInputs.every((input) => typeof input?.value === 'string')
+    ? kindleInputs.map((input) => input.value.trim())
+    : undefined
+
   const keywords = []
   for (let i = 0; i < 7; i++) {
     const value =
@@ -221,6 +228,7 @@
     ]),
     largePrint: readBool(['data[print_book][large_print]']),
     keywords,
+    kindleKeywordSlots,
     categories,
     contributors,
   }

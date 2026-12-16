@@ -2,7 +2,7 @@ import { normaliseDescription, currentKdpPrice } from './metadataValues.js';
 import { createHash } from 'node:crypto';
 import { getObjectAsText, putPrivateJson, listObjects } from '../shared/utils/r2-client.js';
 import { claimDurableLease, releaseDurableLease } from '../shared/utils/durableLease.js';
-import { syncBookMetadata } from './engine/kdpMetadata.ts';
+import { syncBookMetadata, syncKindleOptimisationMetadata } from './engine/kdpMetadata.ts';
 import { publishBook } from './engine/kdpPublish.ts';
 import { auditPublicCatalogue } from './publicListingAudit.js';
 import { getKdpEbookById, updateKdpEbookMetadata } from './catalogue.js';
@@ -19,6 +19,34 @@ function submissionDelayMs() {
 
 const PREFIX = 'research/updates/';
 const norm = normaliseDescription;
+const KDP_SUBMITTED_UPDATE_STATES = new Set(['live - updates in review', 'live - updates publishing']);
+
+function keywordSlots(values, requireAll = false) {
+  if (!Array.isArray(values) || values.length > 7 || (requireAll && values.length !== 7) ||
+      values.some((value) => typeof value !== 'string')) return null;
+  return Array.from({ length: 7 }, (_, index) => (values[index] || '').trim().normalize('NFKC').toLowerCase());
+}
+
+function sameSlots(actual, expected) {
+  return Boolean(actual && expected && actual.every((value, index) => value === expected[index]));
+}
+
+function keywordEvidenceDigest(values) {
+  const slots = keywordSlots(values);
+  return slots ? createHash('sha256').update(JSON.stringify(slots)).digest('hex') : null;
+}
+
+function exactAcknowledgement(intent, now) {
+  const evidence = intent.submissionAcknowledgement;
+  const at = Date.parse(evidence?.observedAt);
+  const started = Date.parse(intent.submissionStartedAt);
+  return evidence?.source === 'signed_in_bookshelf_update' && KDP_SUBMITTED_UPDATE_STATES.has(evidence.status) &&
+    evidence.titleId === intent.titleId && evidence.asin === intent.asin && evidence.changeId === intent.changeId &&
+    evidence.format === 'kindle' && evidence.version === 1 && Boolean(evidence.keywordSlotsDigest) &&
+    evidence.keywordSlotsDigest === keywordEvidenceDigest(intent.details?.keywords) &&
+    Number.isFinite(started) && Number.isFinite(at) && at >= started && at <= +now;
+}
+
 const missing = (error) => error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404;
 const read = async (key) => { try { return JSON.parse(await getObjectAsText('kdp', key)); } catch (e) { if (missing(e)) return null; throw e; } };
 const write = (key, value) => putPrivateJson('kdp', key, value);
@@ -43,11 +71,15 @@ export async function queueOptimisation(week, book, proposal, { load = read, sav
 
 /** Submission uncertainty is never automatically replayed. Verification runs independently of submission windows. */
 export async function processOptimisation(key, intent, {
-  now = () => new Date(), save = write, load = read, readBook = getKdpEbookById, sync = syncBookMetadata, publish = publishBook,
+  now = () => new Date(), save = write, load = read, readBook = getKdpEbookById, sync, publish = publishBook,
   audit = auditPublicCatalogue, updateCatalogue = updateKdpEbookMetadata, rebuild = triggerRebuild,
   purge = purgeCloudflareCache, verifyWebsite = websiteMatchesOptimisation,
 } = {}) {
+  if (intent.details?.keywords && ['complete', 'publication_verified', 'catalogue_updated', 'website_pending'].includes(intent.status) &&
+      !exactAcknowledgement(intent, now())) return { status: 'legacy_keyword_evidence_unverified' };
   if (['complete', 'conflict', 'expired', 'needs_attention'].includes(intent.status)) return { status: intent.status };
+  const metadataOnly = Object.keys(intent.prices).length === 0 && Object.keys(intent.details).length > 0;
+  const refresh = sync || (metadataOnly ? syncKindleOptimisationMetadata : syncBookMetadata);
   const persist = async () => { intent.updatedAt = now().toISOString(); await save(key, intent); };
   const book = await readBook(intent.ebookId);
   if (book.asin.toUpperCase() !== intent.asin) { intent.status = 'conflict'; await persist(); return { status: intent.status }; }
@@ -55,7 +87,7 @@ export async function processOptimisation(key, intent, {
     if (!inWeeklyWindow(now(), 'update')) return { status: 'outside_window' };
     if (+now() - Date.parse(intent.createdAt) > 48 * 3600000) { intent.status = 'expired'; await persist(); return { status: intent.status }; }
     let current;
-    try { current = await sync(intent.titleId, 'kindle', intent.asin); }
+    try { current = await refresh(intent.titleId, 'kindle', intent.asin); }
     catch (error) {
       // A failure reading the signed-in page precedes all KDP side effects.
       // Retain a bounded retry and expose the cause to MAST; never mark this
@@ -70,8 +102,14 @@ export async function processOptimisation(key, intent, {
     if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') {
       intent.nextAttemptAt = new Date(+now() + 4 * 3600000).toISOString(); await persist(); return { status: 'identity_unverified' };
     }
-    if (!/^live$/i.test(current.publishingStatus || '')) {
+    if (!/^live$/i.test(current.publishingStatus || '') || KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus)) {
       intent.nextAttemptAt = new Date(+now() + 4 * 3600000).toISOString(); await persist(); return { status: 'waiting_for_live_status' };
+    }
+    const expectedKeywords = keywordSlots(intent.details.keywords);
+    const observedKeywords = keywordSlots(current.kindleKeywordSlots, true);
+    if (metadataOnly && intent.details.keywords && (!expectedKeywords || !observedKeywords)) {
+      intent.nextAttemptAt = new Date(+now() + 4 * 3600000).toISOString(); await persist();
+      return { status: 'keyword_slots_unverified' };
     }
     const basis = intent.proposal?.basis;
     if (basis && ((intent.details.description && norm(current.description) !== norm(basis.description)) ||
@@ -103,37 +141,47 @@ export async function processOptimisation(key, intent, {
     if (!inWeeklyWindow(now(), 'update')) return { status: 'outside_window' };
     // Keep original KDP fields as well as D1 values for the audit trail.
     intent.previousKdp = { description: current.description, keywords: current.keywords, prices: current.prices, listPriceUsd: current.listPriceUsd };
+    if (metadataOnly && intent.details.keywords) intent.previousKdp.verifiedKeywordSlots = observedKeywords;
     intent.status = 'submitting'; intent.submissionStartedAt = now().toISOString(); await persist();
     try {
       const result = await publish({ titleId: intent.titleId, format: 'kindle', create: false, dryRun: false, publish: true,
+        ...(metadataOnly ? { guardedKindleMetadata: true } : {}),
         ...(Object.keys(intent.details).length ? { details: intent.details } : {}),
         ...(Object.keys(intent.prices).length ? { pricing: { prices: intent.prices } } : {}) });
       intent.submission = { published: result.published, errors: result.errors, steps: result.steps };
-      intent.nextVerificationAt = new Date(+now() + 4 * 3600000).toISOString();
+      const observationDelay = metadataOnly && intent.details.keywords ? 5 * 60000 : 4 * 3600000;
+      intent.nextVerificationAt = new Date(+now() + observationDelay).toISOString();
       intent.status = result.published && !result.errors?.length ? 'submitted' : 'submission_uncertain';
     } catch { intent.status = 'submission_uncertain'; }
     await persist();
     return { status: intent.status };
   }
   if (['submitting', 'submitted', 'submission_uncertain'].includes(intent.status)) {
-    // A successful button click is submission evidence, not proof of publication.
+    // A button click is only an attempted action, not provider acceptance.
     if (intent.nextVerificationAt && +now() < Date.parse(intent.nextVerificationAt)) return { status: 'verification_delayed' };
     if (+now() - Date.parse(intent.submissionStartedAt) > 5 * 86400000) {
       intent.status = 'needs_attention'; await persist(); return { status: intent.status };
     }
     intent.nextVerificationAt = new Date(+now() + 4 * 3600000).toISOString(); await persist();
-    const current = await sync(intent.titleId, 'kindle', intent.asin);
+    const current = await refresh(intent.titleId, 'kindle', intent.asin);
     if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
-    if (!/^live$/i.test(current.publishingStatus || '')) {
+    const observed = keywordSlots(current.kindleKeywordSlots, true);
+    const expected = keywordSlots(intent.details.keywords);
+    const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
+    const transition = KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus);
+    if (intent.details.keywords && transition && !exactAcknowledgement(intent, now()) &&
+        intent.submission?.published && !intent.submission.errors?.length && intent.changeId &&
+        previous && !sameSlots(previous, expected) && sameSlots(observed, expected) &&
+        (!intent.details.description || norm(current.description) === norm(intent.details.description))) {
+      intent.submissionAcknowledgement = { version: 1, keywordSlotsDigest: keywordEvidenceDigest(intent.details.keywords), source: 'signed_in_bookshelf_update', status: current.bookshelfUpdateStatus,
+        observedAt: now().toISOString(), titleId: intent.titleId, asin: intent.asin, format: 'kindle', changeId: intent.changeId };
+      await persist();
       return { status: 'awaiting_publication' };
     }
-    // A successful publish response is the submission acknowledgement; exact
-    // signed-in keyword readback below then proves the private fields persisted.
-    // An uncertain publish with keyword-only fields still needs stronger evidence.
-    if (!intent.submission?.published && !intent.details.description && !Object.keys(intent.prices).length)
-      return { status: 'awaiting_submission_acknowledgement' };
+    if (!/^live$/i.test(current.publishingStatus || '') || transition) return { status: 'awaiting_publication' };
+    if (intent.details.keywords && !exactAcknowledgement(intent, now())) return { status: 'awaiting_submission_acknowledgement' };
     if (intent.details.description && norm(current.description) !== norm(intent.details.description)) return { status: 'awaiting_metadata' };
-    if (intent.details.keywords && JSON.stringify((current.keywords || []).map(norm).filter(Boolean)) !== JSON.stringify(intent.details.keywords.map(norm))) return { status: 'awaiting_keywords' };
+    if (intent.details.keywords && !sameSlots(observed, expected)) return { status: 'awaiting_keywords' };
     for (const [currency, value] of Object.entries(intent.prices)) {
       const actual = currentKdpPrice(current, currency);
       if (parseKdpPriceMinorUnits(actual || '') !== parseKdpPriceMinorUnits(value)) return { status: 'awaiting_pricing' };
@@ -157,8 +205,14 @@ export async function processOptimisation(key, intent, {
     intent.status = 'catalogue_updated'; await persist();
   }
   if (intent.status === 'catalogue_updated') {
+    // The public D1 route may already reflect the update. Do not rebuild merely
+    // because the title page deliberately renders separate editorial copy.
+    if (await verifyWebsite(intent)) {
+      intent.status = 'complete'; await persist(); return { status: intent.status };
+    }
     await purge({ files: ['https://jonathan-harris.online/api/v1/ebooks.json'] });
-    if (!(await rebuild()).ok) return { status: 'website_rebuild_pending' };
+    const outcome = await rebuild();
+    if (!outcome.ok) return { status: 'website_rebuild_pending', reason: outcome.reason || 'website_rebuild_hook_failed' };
     intent.status = 'website_pending'; intent.rebuildAt = now().toISOString(); await persist();
   }
   if (intent.status === 'website_pending') {
@@ -172,14 +226,27 @@ export async function processOptimisation(key, intent, {
 }
 
 export async function websiteMatchesOptimisation(intent, { fetchImpl = fetch } = {}) {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(intent.slug || '')) return false;
-  const response = await fetchImpl(`https://jonathan-harris.online/ebooks/${intent.slug}/?metadata-check=${Date.now()}`, { redirect: 'manual', signal: AbortSignal.timeout(12000),
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(intent.slug || '') ||
+      !/^B0[A-Z0-9]{8}$/.test(intent.asin || '') || !Number.isSafeInteger(intent.ebookId)) return false;
+  const origin = 'https://jonathan-harris.online';
+  const fresh = `metadata-check=${Date.now()}`;
+  const options = () => ({ redirect: 'manual', signal: AbortSignal.timeout(12000),
     headers: { 'cache-control': 'no-cache' } });
-  if (!response.ok) return false;
-  const html = await response.text();
-  // Price and KDP search keywords are retained in the private record; the site
-  // is verified for the public description, without assuming a price schema.
-  return html.includes(intent.asin) && (!intent.details.description || norm(html).includes(norm(intent.details.description)));
+  try {
+    const [page, catalogue] = await Promise.all([
+      fetchImpl(`${origin}/ebooks/${intent.slug}/?${fresh}`, options()),
+      fetchImpl(`${origin}/api/v1/ebooks.json?${fresh}`, options()),
+    ]);
+    if (!page.ok || !catalogue.ok || !(await page.text()).includes(intent.asin)) return false;
+    const payload = await catalogue.json();
+    if (!Array.isArray(payload?.books)) return false;
+    const matching = payload.books.filter((row) =>
+      row?.id === intent.ebookId || row?.asin === intent.asin || row?.slug === intent.slug);
+    if (matching.length !== 1) return false;
+    const [row] = matching;
+    return row.id === intent.ebookId && row.asin === intent.asin && row.slug === intent.slug &&
+      (!intent.details.description || norm(row.description) === norm(intent.details.description));
+  } catch { return false; }
 }
 
 export async function runOptimisationUpdates({ now = () => new Date(), list = () => listObjects('kdp', PREFIX), load = read, save = write, trackedKeys = [],
@@ -197,9 +264,14 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
       const intent = await load(object.key);
       if (!intent) continue;
       const evidence = (value) => ({ intentStatus: value.status,
-        publicationVerified: Number.isFinite(Date.parse(value.verifiedAt)) });
+        publicationVerified: Number.isFinite(Date.parse(value.verifiedAt)) &&
+          (!value.details?.keywords || exactAcknowledgement(value, now())) });
       if (['complete', 'expired'].includes(intent.status)) {
-        if (tracked.has(object.key)) results.push({ key: object.key, status: intent.status, ...evidence(intent) });
+        if (tracked.has(object.key)) {
+          const durable = evidence(intent);
+          const legacy = intent.status === 'complete' && intent.details?.keywords && !durable.publicationVerified;
+          results.push({ key: object.key, status: legacy ? 'legacy_keyword_evidence_unverified' : intent.status, ...durable });
+        }
         continue;
       }
       if (['conflict', 'needs_attention'].includes(intent.status)) {
@@ -247,7 +319,7 @@ export async function runOptimisationUpdates({ now = () => new Date(), list = ()
     }
     const failures = new Set([
       'preflight_failed', 'preflight_retry_waiting', 'retry_pending',
-      'needs_attention', 'conflict', 'submission_uncertain',
+      'needs_attention', 'conflict', 'submission_uncertain', 'keyword_slots_unverified', 'website_rebuild_pending', 'legacy_keyword_evidence_unverified',
     ]);
     return { ok: !results.some((r) => failures.has(r.status)), status: 'processed', results };
   } finally { await release(acquired.lease); }
