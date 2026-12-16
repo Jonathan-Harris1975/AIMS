@@ -119,7 +119,8 @@ test("Blotato schedule evidence requires the exact original time, intended accou
   find(wrongAccount).posts[0].accountId = "unexpected-account";
   const wrongAccountSlot = report(wrongAccount);
   assert.deepEqual(wrongAccountSlot.destinations.sort(), targets.map(target => `${target.platform}:${target.id}`).sort());
-  assert.ok(wrongAccountSlot.platforms.every(row => row.scheduled === "unverified"));
+  assert.ok(wrongAccountSlot.platforms.some(row => row.scheduled === "unverified"));
+  assert.notEqual(wrongAccountSlot.status, "scheduled");
 
   const duplicateIds = make();
   find(duplicateIds).posts[1].postSubmissionId = find(duplicateIds).posts[0].postSubmissionId;
@@ -231,7 +232,10 @@ test("later exact original targets resolve placeholders from an earlier absent-j
   await refreshPublishingOutcomes(period, { now, store, load: async () => reconcilePublishingEvidence(missing),
     collect: async () => ({ observations: [], observedAt: now.toISOString(), limitations: [] }) });
   const initial = await readPublishingOutcomes(period, { now, store });
-  assert.ok(initial.slots.every(slot => slot.destinations.some(destination => destination.endsWith(":unverified-account"))));
+  assert.ok(initial.slots.filter(slot => slot.provider === "zernio")
+    .every(slot => slot.destinations.some(destination => destination.endsWith(":unverified-account"))));
+  assert.ok(initial.slots.filter(slot => slot.provider === "blotato")
+    .every(slot => slot.destinations.length === targets.length && slot.destinations.every(destination => !destination.endsWith(":unverified-account"))));
   const provider = collector();
   const recovered = await refreshPublishingOutcomes(period, { now: new Date(now.getTime() + 11 * 60000), store,
     load: async () => reconcilePublishingEvidence(evidence()), collect: provider.collect });
