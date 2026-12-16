@@ -232,6 +232,7 @@ test("upgrade from migration 0020 preserves communication state and backfills pe
     "0035_intelligence_reflection_reports",
     "0036_intelligence_confidence_score",
     "0037_intelligence_governed_lessons",
+    "0038_outreach_reply_shadow_observations",
   ]);
 
   const message = adapter.db.prepare(
@@ -302,6 +303,7 @@ test("attested legacy 0013 checksum does not block forward production migrations
     "0035_intelligence_reflection_reports",
     "0036_intelligence_confidence_score",
     "0037_intelligence_governed_lessons",
+    "0038_outreach_reply_shadow_observations",
   ]);
   assert.equal(
     adapter.db.prepare("SELECT checksum FROM comms_hub_schema_migrations WHERE version = ?")
@@ -372,6 +374,7 @@ test("a failed migration is not recorded and a retry resumes from the last commi
     "0035_intelligence_reflection_reports",
     "0036_intelligence_confidence_score",
     "0037_intelligence_governed_lessons",
+    "0038_outreach_reply_shadow_observations",
   ]);
 
   const finalPass = await runCommsHubMigrations({ env: migrationEnv(), d1: adapter });
@@ -387,7 +390,8 @@ test("production migration runner restores the missing default autonomy policies
   assert.deepEqual(result.appliedVersions, ["0027_restore_missing_autonomy_policies", "0028_book_feature_outreach",
     "0029_guest_article_run_ledger", "0030_outreach_production_controls", "0031_guest_article_controlled_outbox",
     "0032_intelligence_decision_ledger", "0033_intelligence_attribution_deadlines", "0034_intelligence_subject_deletion_tombstones",
-    "0035_intelligence_reflection_reports", "0036_intelligence_confidence_score", "0037_intelligence_governed_lessons"]);
+    "0035_intelligence_reflection_reports", "0036_intelligence_confidence_score", "0037_intelligence_governed_lessons",
+    "0038_outreach_reply_shadow_observations"]);
   const rows = adapter.db.prepare("SELECT policy_key, status FROM comms_hub_autonomous_reply_policies ORDER BY policy_key").all();
   assert.equal(rows.length, 4);
   assert.equal(rows.every((row) => row.status === "active"), true);

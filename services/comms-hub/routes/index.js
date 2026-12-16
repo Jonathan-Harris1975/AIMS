@@ -1444,6 +1444,15 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/intelligence/outreach-reply-shadow", permit("read_metrics"), async (req,res,next) => {
+    try {
+      const to = req.query.to || new Date().toISOString();
+      const from = req.query.from || new Date(Date.parse(to)-30*86400000).toISOString();
+      res.set("Cache-Control","no-store");
+      return res.json({ok:true,observations:await contextProvider().metricsService.getOutreachReplyShadow({from,to})});
+    } catch(error) { next(error); }
+  });
+
   router.get("/intelligence/metrics", permit("read_metrics"), async (req, res, next) => {
     try {
       const to = req.query.to || new Date().toISOString();

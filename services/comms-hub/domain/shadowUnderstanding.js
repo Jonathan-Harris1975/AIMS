@@ -59,7 +59,7 @@ function family(model) {
   return match && match[1].toLowerCase() !== "openrouter" ? match[1].toLowerCase() : null;
 }
 
-function eligibleSlots(diagnostics) {
+export function eligibleSlots(diagnostics) {
   return slots.flatMap((route) => {
     try {
       const providers = diagnostics(route).configuredProviders;
@@ -71,7 +71,7 @@ function eligibleSlots(diagnostics) {
   });
 }
 
-async function boundedFreeRequest(request, target, system, payload, maxTokens) {
+export async function boundedFreeRequest(request, target, system, payload, maxTokens, canAttempt = null) {
   let attempts = 0;
   const signal = AbortSignal.timeout(8000);
   const result = await request(target.route, {
@@ -83,10 +83,11 @@ async function boundedFreeRequest(request, target, system, payload, maxTokens) {
     returnMetadata: true, signal, timeoutMs: 8000, maxRetries: 0,
     // Reject any paid, changed, fallback or second network attempt. Existing
     // Comms Hub routes retain their privacy and provider restrictions.
-    beforeProviderAttempt({ providerId, model }) {
+    async beforeProviderAttempt({ providerId, model }) {
       if (++attempts !== 1 || providerId !== target.providerId || model !== target.model || !model.endsWith(":free")) {
         throw new Error("Shadow model attempt denied");
       }
+      if (canAttempt && !await canAttempt()) throw new Error("Shadow observation no longer eligible");
     },
   });
   if (attempts !== 1 || result?.providerId !== target.providerId || result?.model !== target.model) return null;
