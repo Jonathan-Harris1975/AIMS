@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import vm from 'node:vm'
 import { KdpGuardedPricePreflightError, pricingApplied, publishGuardedUkKindlePrice } from '../services/kdp/engine/kdpPricingUpdate.ts'
 import { normalizeBookMetadata } from '../services/kdp/engine/metadataStore.ts'
 
@@ -338,4 +339,60 @@ test('guarded pricing refuses unavailable, generic or blocked publication action
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
     error => error.code === 'pricing_preflight_timeout')
   assert.deepEqual(actions, [{ trial: true, timeout: 6_000 }])
+})
+
+test('drift probe observes exact storefronts without treating control state as automatic conversion', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  const control = (market, flags = {}) => ({
+    name: `data[digital][channels][amazon][${market}][price_vat_inclusive]`,
+    type: flags.hidden ? 'hidden' : 'text',
+    value: 'must never be retained',
+    getClientRects: () => flags.hidden ? [] : [{}],
+    matches: selector => { assert.equal(selector, ':disabled'); return flags.disabled === true },
+    readOnly: flags.readOnly === true,
+  })
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script !== 'function') return originalEvaluate(script)
+      const rows = [control('DE', { disabled: true }), control('US'), control('UK'), control('UK', { hidden: true }),
+        { ...control('FR'), name: 'other-input-name' }]
+      return vm.runInNewContext(`(${script})()`, {
+        document: { querySelectorAll: () => rows },
+        getComputedStyle: () => ({ visibility: 'visible' }),
+      })
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+    assert.equal(error.code, 'pricing_other_marketplace_changed')
+    assert.deepEqual(JSON.parse(JSON.stringify(error.storefrontPriceProbe)), [
+      { marketplace: 'DE', count: 1, visible: true, editable: false, disabled: true, providerPricingMode: 'unverified',
+        beforeMinor: 649, afterMinor: 689 },
+      { marketplace: 'UK', count: 2, visible: true, editable: false, disabled: false, providerPricingMode: 'unverified',
+        beforeMinor: 499, afterMinor: 647 },
+      { marketplace: 'US', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: 'unverified',
+        beforeMinor: 799, afterMinor: 799 },
+    ])
+    assert.doesNotMatch(JSON.stringify(error.storefrontPriceProbe), /must never be retained|other-input-name/)
+    return true
+  })
+  assert.equal(p.clicks(), 0)
+})
+
+test('unavailable drift probe cannot mask the guarded price failure', async () => {
+  const p = guardedPage({ changeOtherPrice: true })
+  const originalUsePage = p.deps.usePage
+  p.deps.usePage = fn => originalUsePage(page => {
+    const originalEvaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script === 'function') throw new Error('diagnostic unavailable')
+      return originalEvaluate(script)
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_other_marketplace_changed' && error.storefrontPriceProbe === undefined)
+  assert.equal(p.clicks(), 0)
 })

@@ -281,8 +281,10 @@ test('guarded pricing reason codes persist without provider text or a KDP write'
 
 test('blocked preview retains only guarded marketplace and field codes in private pricing evidence', async () => {
   const fieldDrift = { marketFields: ['DE'], nonPriceFields: ['territory'] };
+  const probe = [{ marketplace: 'DE', count: 1, visible: true, editable: false, disabled: true,
+    providerPricingMode: 'unverified', beforeMinor: 649, afterMinor: 689 }];
   const h = harness({ publishResult: () => {
-    throw new KdpGuardedPricePreflightError('sensitive provider detail', 'pricing_other_marketplace_changed', fieldDrift);
+    throw new KdpGuardedPricePreflightError('sensitive provider detail', 'pricing_other_marketplace_changed', fieldDrift, probe);
   } });
   const report = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
   assert.equal(report.kdpWriteAttempted, false);
@@ -291,5 +293,7 @@ test('blocked preview retains only guarded marketplace and field codes in privat
     reason: 'guarded_pricing_preflight_failed', errorCode: 'pricing_other_marketplace_changed', fieldDrift });
   const ledger = h.saved.get('pricing/royalty-floor/ledger.json');
   assert.deepEqual(ledger.entries[titleId].fieldDrift, fieldDrift);
+  assert.deepEqual(ledger.entries[titleId].storefrontPriceProbe, probe);
+  assert.equal(report.results[0].storefrontPriceProbe, undefined);
   assert.doesNotMatch(JSON.stringify({ report, ledger }), /sensitive provider detail/);
 });

@@ -63,15 +63,24 @@ type ExactUkPriceIntent = {
 }
 
 type PricingFieldDrift = { marketFields: string[]; nonPriceFields: string[] }
+type StorefrontPriceControl = {
+  marketplace: string; count: number; visible: boolean; editable: boolean; disabled: boolean
+}
+type StorefrontPriceProbe = StorefrontPriceControl & {
+  beforeMinor: number | null; afterMinor: number | null; providerPricingMode: 'unverified'
+}
 
 export class KdpGuardedPricePreflightError extends KdpClientError {
   readonly fieldDrift?: PricingFieldDrift
+  readonly storefrontPriceProbe?: StorefrontPriceProbe[]
 
-  constructor(message: string, code = 'pricing_preflight_unverified', fieldDrift?: PricingFieldDrift) {
+  constructor(message: string, code = 'pricing_preflight_unverified',
+    fieldDrift?: PricingFieldDrift, storefrontPriceProbe?: StorefrontPriceProbe[]) {
     const stableCode = String(code || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)
     super(message, stableCode || 'pricing_preflight_unverified')
     this.name = 'KdpGuardedPricePreflightError'
     this.fieldDrift = fieldDrift
+    this.storefrontPriceProbe = storefrontPriceProbe
   }
 }
 
@@ -87,15 +96,44 @@ type GuardedPricingPage = {
 const UK_PRICE_KEYS = new Set(['UK', 'GB', 'GBP'])
 const GUARDED_UK_PRICE_FIELD = 'input[name="data[digital][channels][amazon][UK][price_vat_inclusive]"]'
 
-function priceFieldEqual(before: string | undefined, after: string | undefined): boolean {
-  if (before === after) return true
-  if (before === undefined || after === undefined) return false
+function readComparablePriceMinor(value: string | undefined): number | null {
   // Only canonicalise plain provider input amounts, never currency signs,
   // groupings, placeholders or a missing field.
-  const parse = (value: string) => /^\d+(?:[.,]\d{1,2})?$/.test(value.trim())
-    ? parseKdpPriceMinorUnits(value.trim()) : null
-  const a = parse(before), b = parse(after)
-  return a !== null && Number.isSafeInteger(a) && a === b
+  if (typeof value !== 'string' || !/^\d+(?:[.,]\d{1,2})?$/.test(value.trim())) return null
+  const amount = parseKdpPriceMinorUnits(value.trim())
+  return Number.isSafeInteger(amount) ? amount : null
+}
+
+function priceFieldEqual(before: string | undefined, after: string | undefined): boolean {
+  if (before === after) return true
+  const a = readComparablePriceMinor(before), b = readComparablePriceMinor(after)
+  return a !== null && a === b
+}
+
+async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPriceControl[]> {
+  const rows = await page.evaluate(() => {
+    // Observe only exact Kindle storefront controls already used by the
+    // production parser. Control availability is not a pricing-mode signal.
+    const found: Record<string, StorefrontPriceControl> = Object.create(null)
+    const inputs = document.querySelectorAll<HTMLInputElement>('input[name^="data[digital][channels][amazon]"]')
+    for (const el of inputs) {
+      const marketplace = el.name.match(/^data\[digital\]\[channels\]\[amazon\]\[([A-Z]{2})\]\[price_vat_inclusive\]$/)?.[1]
+      if (!marketplace) continue
+      const row = found[marketplace] ?? (found[marketplace] = { marketplace, count: 0, visible: false, editable: false, disabled: false })
+      const visible = el.type !== 'hidden' && Boolean(el.getClientRects().length) && getComputedStyle(el).visibility === 'visible'
+      const disabled = el.matches(':disabled')
+      row.count++
+      row.visible ||= visible
+      row.disabled ||= disabled
+      row.editable ||= visible && !disabled && !el.readOnly
+    }
+    return Object.values(found)
+  })
+  if (!Array.isArray(rows)) return []
+  return rows.filter(row => /^[A-Z]{2}$/.test(row?.marketplace) && Number.isSafeInteger(row?.count) && row.count > 0)
+    .sort((a, b) => a.marketplace.localeCompare(b.marketplace)).slice(0, 32)
+    .map(row => ({ marketplace: row.marketplace, count: row.count, visible: row.visible === true,
+      editable: row.count === 1 && row.editable === true, disabled: row.disabled === true }))
 }
 
 function changedGuardedPricingFields(before: GuardedPricingPage, after: GuardedPricingPage): PricingFieldDrift {
@@ -218,10 +256,18 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       })
       const drift = changedGuardedPricingFields(signedIn, afterFill)
       if (drift.marketFields.length || drift.nonPriceFields.length) {
+        // Best-effort read-only evidence on the same verified form. It is
+        // private and can never convert this decision into permission to click.
+        const controls = exactPricingUrl(page.url(), intent.titleId)
+          ? await inspectStorefrontPriceControls(page).catch(() => []) : []
+        const probe = controls.map(row => ({ ...row, providerPricingMode: 'unverified' as const,
+          beforeMinor: readComparablePriceMinor(signedIn.prices[row.marketplace]),
+          afterMinor: readComparablePriceMinor(afterFill.prices[row.marketplace]) }))
         throw new KdpGuardedPricePreflightError(
           'UK price entry changed pricing fields outside the intended marketplace.',
           'pricing_other_marketplace_changed',
           drift,
+          probe.length ? probe : undefined,
         )
       }
       submissionStarted = true

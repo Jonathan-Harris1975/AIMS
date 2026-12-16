@@ -263,6 +263,8 @@ export async function reconcileRoyaltyFloor({
               entry.status = 'blocked';
               entry.reason = 'guarded_pricing_preflight_failed';
               if (error.fieldDrift) entry.fieldDrift = error.fieldDrift;
+              // The matched per-storefront amounts stay in the private ledger.
+              if (error.storefrontPriceProbe?.length) entry.storefrontPriceProbe = error.storefrontPriceProbe;
               entry.nextAttemptAt = new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString();
               ledger.lastSubmissionAt = previousSubmissionAt;
               blocked = true;
