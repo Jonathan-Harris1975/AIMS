@@ -324,7 +324,8 @@ test("AI analysis persists intent, priority, evidence, summary, draft, approval 
   });
   };
   const context = {
-    config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: 0.2, aiApprovalPriorityScore: 60 },
+    config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: 0.2, aiApprovalPriorityScore: 60,
+      intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true, intelligenceCritiqueShadowEnabled: true },
     repository,
     aiRepository,
     aiSearch: {
@@ -357,6 +358,9 @@ test("AI analysis persists intent, priority, evidence, summary, draft, approval 
 
   const state = await aiRepository.getConversationAiState(conversationId);
   assert.equal(state.state.intent, "podcast_contribution");
+  assert.equal(state.runs[0].metadata.shadowUnderstanding.rawConfidence, 0.96);
+  assert.deepEqual(state.runs[0].metadata.shadowCritique, { status: "ineligible" });
+  assert.equal(requestedRoutes.some((route) => route.startsWith("commsHubShadow")), false);
   assert.equal(state.evidence.length, 1);
   assert.equal(state.drafts.length, 1);
   assert.equal(state.approvals.length, 1);

@@ -355,6 +355,10 @@ export const aiConfig = {
     // This prevents a retired or rate-limited global free alias from silently becoming a Comms Hub dependency.
     commsHubTriage: routeChain(commsRoutineProviderIds, []),
     commsHubModeration: routeChain(commsRoutineProviderIds, []),
+    // Experimental critique: one configured free slot per route, no paid fallback.
+    commsHubShadowPrimary: routeChain(["commsFreePrimary"], []),
+    commsHubShadowBackup: routeChain(["commsFreeBackup"], []),
+    commsHubShadowFallback: routeChain(["commsFreeFallback"], []),
     commsHubSummary: routeChain(commsRoutineProviderIds, []),
     commsHubDraft: routeChain(commsRoutineProviderIds, []),
     commsHubDraftContact: routeChain(commsRoutineProviderIds, []),

@@ -26,6 +26,7 @@ import { buildConversationalIntelligence, conversationalIntelligencePromptGuidan
 import { decideConversationJotform, formPromptGuidance } from "./formOrchestrationService.js";
 import { formProcessingForAi, formProcessingPromptGuidance, isSubmissionOnlyPodcastAssessment } from "./formProcessingService.js";
 import { primaryHoldReason } from "./domain/autonomyOutcome.js";
+import { observeUnderstanding, observeDraftCritique } from "./domain/shadowUnderstanding.js";
 import {
   assessConversationConduct,
   conductPromptGuidance,
@@ -950,6 +951,32 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
           failureClass: "recoverable",
           publicMessage: "The AI response was blocked by security validation.",
         });
+      }
+      if (this.context.config.intelligenceLedgerEnabled === true && this.context.config.intelligenceShadowEnabled === true) {
+        run.metadata.shadowUnderstanding = observeUnderstanding({
+          rawIntent: triage.parsed, routing, conversation: conversationalIntelligence,
+          response: responseIntelligence, evidenceCount: usedEvidence.length,
+        });
+        if (this.context.config.intelligenceCritiqueShadowEnabled === true) {
+          const { getProviderDiagnosticsForRoute } = await import("../shared/utils/ai-service.js");
+          const latest = transcript.findLast((message) => message.direction === "inbound");
+          run.metadata.shadowCritique = await observeDraftCritique({
+            enabled: true,
+            blocked: Boolean(draftCall || spamSuppressed || approvalPolicy.required || securityReviewRequired || conductReviewRequired
+              || smartEscalationRequired || strategyReviewRequired || routing.mismatch),
+            writerModel: resolvedDraftCall.result.model, body: bodyText, latest: latest?.body,
+            evidence: evidencePrompt(usedEvidence), request: aiRequest, diagnostics: getProviderDiagnosticsForRoute,
+            validateRevision: (candidate) => {
+              const references = candidate.evidenceSourceReferences;
+              if (references.some((reference) => typeof reference !== "string" || !citedReferences.includes(reference))) return false;
+              const revisionBody = applyBritishEnglishReplacements(normaliseCogniPalBrandIdentity(validateDraft(candidate,
+                draftValidationPolicy, references), brandGrounding));
+              return !scanModelOutputSecurity(revisionBody).detected && !scanOutboundLanguagePolicy(revisionBody).detected
+                && validateOutboundUrls(revisionBody, { allowedUrls: allowedOutboundUrls }).valid
+                && !(smartContext.memory?.linkPreference === "no_links" && extractHttpsUrls(revisionBody).length > 0);
+            },
+          });
+        }
       }
       await this.context.aiRepository.persistAnalysisBundle({
         run,

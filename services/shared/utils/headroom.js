@@ -66,7 +66,10 @@ const DEFAULT_ROUTES = Object.freeze([
 ]);
 
 // KDP draft grounding uses exact quotations from the supplied book and source text.
-const HARD_BYPASS_ROUTES = new Set(["artworkVisualQa", "blotatoVisualQa", "blotatoAudioQa", "artworkImage", "kdpResearchDraft", "kdpResearchCritic", "kdpResearchPaidFallback"]);
+// Shadow critique contains private correspondence; never send it to compression,
+// even when an operator explicitly enables the route in HEADROOM_ROUTES.
+const HARD_BYPASS_ROUTES = new Set(["artworkVisualQa", "blotatoVisualQa", "blotatoAudioQa", "artworkImage", "kdpResearchDraft",
+  "kdpResearchCritic", "kdpResearchPaidFallback", "commsHubShadowPrimary", "commsHubShadowBackup", "commsHubShadowFallback"]);
 let warnedMissingBaseUrl = false;
 let consecutiveFailures = 0;
 let circuitOpenUntil = 0;
