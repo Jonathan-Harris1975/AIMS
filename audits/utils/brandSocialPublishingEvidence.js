@@ -59,15 +59,32 @@ function publicationReceipts(result, provider, expectedPlatforms, analytics) {
   return receipts;
 }
 
-function platformEvidence(result, date, provider, expectedPlatforms, analytics) {
+function platformEvidence(result, date, provider, expectedPlatforms, analytics, expectedTime) {
   if (!result || result.dryRun === true || result.rolledBack || result.rollbackFailed) {
     return expectedPlatforms.map(platform => ({ platform, scheduled: "unverified", published: "unverified" }));
   }
+  if (!expectedTime || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(expectedTime)) {
+    return expectedPlatforms.map(platform => ({ platform, scheduled: "unverified", published: "unverified", limitation: "missing-or-invalid-expected-time" }));
+  }
   if (provider === "blotato") {
+    const rows = list(result.posts);
+    const expectedAt = timestamp(`${date} ${expectedTime || ""}`);
+    const exactSlotTime = Number.isFinite(expectedAt) && timestamp(result.scheduledTime) === expectedAt;
+    const exactPlatformSet = rows.length === expectedPlatforms.length &&
+      new Set(rows.map(row => row?.platform).filter(hasId)).size === expectedPlatforms.length &&
+      expectedPlatforms.every(platform => rows.some(row => row?.platform === platform));
+    const uniqueIds = key => {
+      const values = rows.map(row => row?.[key]);
+      return values.every(hasId) && new Set(values).size === rows.length;
+    };
+    const completeReceipts = exactSlotTime && exactPlatformSet && uniqueIds("postSubmissionId") && uniqueIds("scheduleId");
     return expectedPlatforms.map(platform => {
-      const proof = onDate(result.scheduledTime, date) && list(result.posts).find(post => post.platform === platform && post.confirmed === true &&
-        hasId(post.confirmationSource) && (hasId(post.scheduleId) || hasId(post.postSubmissionId)) &&
-        ["scheduled", "published"].includes(post.status));
+      const matching = rows.filter(row => row?.platform === platform);
+      const intendedAccount = String(process.env[`BLOTATO_${platform.toUpperCase()}_ACCOUNT_ID`] || "").trim();
+      const receipt = matching.length === 1 ? matching[0] : null;
+      const proof = completeReceipts && hasId(intendedAccount) && receipt?.accountId === intendedAccount &&
+        receipt.confirmed === true && hasId(receipt.confirmationSource) &&
+        ["scheduled", "published"].includes(String(receipt.status || "").toLowerCase());
       return { platform, scheduled: proof ? "confirmed" : "unverified", published: "unverified" };
     });
   }
@@ -75,9 +92,12 @@ function platformEvidence(result, date, provider, expectedPlatforms, analytics) 
   const post = response?.post || response?.existingPost || response?.item || response?.data?.post || response?.data?.existingPost || response?.data || response;
   const providerId = post?._id || post?.id || post?.postId;
   const providerTime = post?.scheduledFor || post?.scheduledAt || response?.scheduledFor;
-  const expectedTime = result.scheduledDateTime;
-  const accepted = hasId(providerId) && onDate(providerTime, date) && onDate(expectedTime, date) &&
-    timestamp(providerTime) === timestamp(expectedTime) && ["scheduled", "published"].includes(String(post?.status || post?.state || post?.publishStatus).toLowerCase());
+  const providerScheduledTime = result.scheduledDateTime;
+  const originalSlotTime = timestamp(`${date} ${expectedTime || ""}`);
+  const requestedOriginalTime = Number.isFinite(originalSlotTime) && timestamp(providerScheduledTime) === originalSlotTime;
+  const accepted = hasId(providerId) && Number.isFinite(originalSlotTime) && onDate(providerTime, date) &&
+    timestamp(providerTime) === originalSlotTime && requestedOriginalTime &&
+    ["scheduled", "published"].includes(String(post?.status || post?.state || post?.publishStatus).toLowerCase());
   const targets = list(result.targeting?.targetedAccounts);
   return expectedPlatforms.map(platform => {
     const accountIds = targets.filter(target => target.platform === platform).map(target => target.id || target.accountId).filter(hasId);
@@ -117,13 +137,15 @@ function inspectSlot({ slot, date, expectedTime, result }, preparationDate, anal
     (process.env.BLOTATO_DEFAULT_CHANNELS || "instagram,youtube,tiktok,facebook").split(",").map(name => name.trim()) :
     getZernioRequiredPlatforms();
   const expectedPlatforms = [...new Set([...configuredPlatforms, ...receiptPlatforms].filter(hasId))];
-  const platforms = platformEvidence(result, date, provider, expectedPlatforms, analytics);
+  const platforms = platformEvidence(result, date, provider, expectedPlatforms, analytics, expectedTime);
   const rendered = matches && (provider === "blotato" ? hasId(result.visualId) && hasId(result.mediaUrl) : hasId(result.post?.content)) &&
     result?.dryRun !== true && result?.duplicatePrevented !== true;
   const targets = provider === "blotato" ? list(result?.posts).map(post => ({ platform: post.platform, id: post.accountId })) :
     list(result?.targeting?.targetedAccounts);
   const destinations = expectedPlatforms.flatMap(platform => {
-    const ids = targets.filter(target => target.platform === platform).map(target => target.id || target.accountId).filter(hasId);
+    const ids = provider === "blotato"
+      ? [String(process.env[`BLOTATO_${platform.toUpperCase()}_ACCOUNT_ID`] || "").trim()].filter(hasId)
+      : targets.filter(target => target.platform === platform).map(target => target.id || target.accountId).filter(hasId);
     return ids.length ? [...new Set(ids)].map(id => `${platform}:${id}`) : [`${platform}:unverified-account`];
   });
   const scheduledAt = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(expectedTime || "") ? zonedDateTimeToUtcDate(`${date} ${expectedTime}`, ZONE).toISOString() : null;

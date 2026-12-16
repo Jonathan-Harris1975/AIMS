@@ -11,6 +11,7 @@ function configure(t) {
   const before = { ...process.env };
   process.env.BLOTATO_DEFAULT_CHANNELS = platforms.join(",");
   process.env.ZERNIO_REQUIRED_PLATFORMS = platforms.join(",");
+  for (const target of targets) process.env[`BLOTATO_${target.platform.toUpperCase()}_ACCOUNT_ID`] = target.id;
   for (const day of ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]) {
     process.env[`BLOTATO_SCHEDULE_${day}_AM`] = "09:00";
     process.env[`BLOTATO_SCHEDULE_${day}_PM`] = "17:00";
@@ -33,7 +34,7 @@ function evidence() {
   const blotato = slot => ({ scheduledTime: `2026-12-13T${slot === "am" ? "09" : "17"}:00:00Z`,
     defaults: { channels: platforms }, visualId: `visual-${slot}`, mediaUrl: "https://media.test/original.mp4",
     posts: targets.map(target => ({ platform: target.platform, accountId: target.id, postSubmissionId: `${slot}-${target.platform}`,
-      confirmed: true, confirmationSource: "original-provider-readback", status: "scheduled" })) });
+      scheduleId: `${slot}-${target.platform}-schedule`, confirmed: true, confirmationSource: "original-provider-readback", status: "scheduled" })) });
   return { period, now, mast: {}, jobs: {}, zernio: {}, operations: { receipts: [{ id: "2026-12-11:friday-am", attempt: 1, results: [
     { name: "zernio-sunday", path: "/zernio/daily/sunday", sessionId: "original-zernio-job", result: zernio },
     ...["am", "pm"].map(slot => ({ name: `blotato-sunday-${slot}`, path: `/blotato/weekend/sunday/${slot}/schedule`,
@@ -97,6 +98,54 @@ test("one missing account, late, duplicate, repeated, invalid and future publica
   assert.equal(evaluatePublishingSlots([], now).meetsObservedTarget, null);
   assert.equal(evaluatePublishingSlots([{ ...slot, scheduledAt: null }], now).denominatorComplete, false);
   assert.equal(evaluatePublishingSlots([{ ...slot, scheduledAt: null }], now).meetsObservedTarget, null);
+});
+
+test("Blotato schedule evidence requires the exact original time, intended account, and distinct per-platform receipts", t => {
+  configure(t);
+  const make = () => evidence();
+  const find = input => input.operations.receipts[0].results.find(row => row.name === "blotato-sunday-am").result;
+  const report = input => reconcilePublishingEvidence(input).slots.find(row => row.slot === "blotato-sunday-am");
+  const baseline = make();
+  assert.equal(report(baseline).status, "scheduled");
+  assert.deepEqual(report(baseline).destinations.sort(), targets.map(target => `${target.platform}:${target.id}`).sort());
+
+  const wrongTime = make();
+  find(wrongTime).scheduledTime = "2026-12-13T09:15:00Z";
+  const wrongTimeSlot = report(wrongTime);
+  assert.equal(wrongTimeSlot.timing, "different-from-configured-slot");
+  assert.ok(wrongTimeSlot.platforms.every(row => row.scheduled === "unverified"));
+
+  const wrongAccount = make();
+  find(wrongAccount).posts[0].accountId = "unexpected-account";
+  const wrongAccountSlot = report(wrongAccount);
+  assert.deepEqual(wrongAccountSlot.destinations.sort(), targets.map(target => `${target.platform}:${target.id}`).sort());
+  assert.ok(wrongAccountSlot.platforms.some(row => row.scheduled === "unverified"));
+  assert.notEqual(wrongAccountSlot.status, "scheduled");
+
+  const duplicateIds = make();
+  find(duplicateIds).posts[1].postSubmissionId = find(duplicateIds).posts[0].postSubmissionId;
+  const duplicateScheduleIds = make();
+  find(duplicateScheduleIds).posts[1].scheduleId = find(duplicateScheduleIds).posts[0].scheduleId;
+  const missingId = make();
+  delete find(missingId).posts[0].scheduleId;
+  const duplicatePlatform = make();
+  find(duplicatePlatform).posts.push({ ...find(duplicatePlatform).posts[0] });
+  for (const invalid of [duplicateIds, duplicateScheduleIds, missingId, duplicatePlatform]) {
+    const slot = report(invalid);
+    assert.ok(slot.platforms.every(row => row.scheduled === "unverified"));
+    assert.notEqual(slot.status, "scheduled");
+  }
+});
+
+test("Zernio scheduled acknowledgement only confirms the configured original London slot", t => {
+  configure(t);
+  const input = evidence();
+  const result = input.operations.receipts[0].results.find(row => row.name === "zernio-sunday").result;
+  result.scheduledDateTime = "2026-12-13 18:15";
+  result.zernioResponse.post.scheduledFor = "2026-12-13T18:15:00Z";
+  const slot = reconcilePublishingEvidence(input).slots.find(row => row.provider === "zernio");
+  assert.equal(slot.timing, "different-from-configured-slot");
+  assert.ok(slot.platforms.every(row => row.scheduled === "unverified"));
 });
 
 test("provider outage and wrong account, identity or timestamp never promote partial receipts", async t => {
@@ -183,7 +232,10 @@ test("later exact original targets resolve placeholders from an earlier absent-j
   await refreshPublishingOutcomes(period, { now, store, load: async () => reconcilePublishingEvidence(missing),
     collect: async () => ({ observations: [], observedAt: now.toISOString(), limitations: [] }) });
   const initial = await readPublishingOutcomes(period, { now, store });
-  assert.ok(initial.slots.every(slot => slot.destinations.some(destination => destination.endsWith(":unverified-account"))));
+  assert.ok(initial.slots.filter(slot => slot.provider === "zernio")
+    .every(slot => slot.destinations.some(destination => destination.endsWith(":unverified-account"))));
+  assert.ok(initial.slots.filter(slot => slot.provider === "blotato")
+    .every(slot => slot.destinations.length === targets.length && slot.destinations.every(destination => !destination.endsWith(":unverified-account"))));
   const provider = collector();
   const recovered = await refreshPublishingOutcomes(period, { now: new Date(now.getTime() + 11 * 60000), store,
     load: async () => reconcilePublishingEvidence(evidence()), collect: provider.collect });
