@@ -303,8 +303,9 @@ export class CommsHubHousekeepingService {
     ];
   }
 
-  async runIntelligenceReflection({ at = new Date() } = {}) {
+  async runIntelligenceReflection({ at = new Date(), dryRun = false } = {}) {
     if (this.context.config.intelligenceLedgerEnabled !== true) return { generated: false, reason: "ledger_disabled" };
+    if (dryRun) return { dryRun: true, generated: false, reason: "dry_run" };
     if (this.context.config.intelligenceShadowEnabled === true) {
       const lessons = await this.context.operationsRepository.syncIntelligenceLessons({at:at.toISOString()});
       if (lessons.changed > 0) await this.context.auditService.record({
@@ -344,7 +345,10 @@ export class CommsHubHousekeepingService {
   async executeStage(name, input) {
     if (name === "retention_policy_health") return this.retentionPolicyHealth(input);
     if (name === "database_janitor") return this.databaseJanitor(input);
-    if (name === "intelligence_attribution_expiry") return this.context.operationsRepository.expireIntelligenceAttributions({ now: input.at.toISOString() });
+    if (name === "intelligence_attribution_expiry") {
+      if (input.dryRun) return { dryRun: true, skipped: true, expired: 0, reason: "dry_run" };
+      return this.context.operationsRepository.expireIntelligenceAttributions({ now: input.at.toISOString() });
+    }
     if (name === "weekly_intelligence_reflection") return this.runIntelligenceReflection(input);
     if (name === "quarantine_review") return this.quarantineReview(input);
     if (name === "private_storage_reconciliation") return this.reconcilePrivateStorage(input);

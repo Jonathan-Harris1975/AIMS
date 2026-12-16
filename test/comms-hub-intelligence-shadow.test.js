@@ -12,10 +12,11 @@ const sample = (outcome, attribution_status = "observed") => ({
   attribution_status, trusted_outcome: outcome,
 });
 
-test("parameter governor rejects unknown keys, loosening, oversize changes and non-numeric values", () => {
+test("parameter governor rejects unknown keys, no-ops, loosening, oversize changes and non-numeric values", () => {
   assert.equal(validateShadowParameter("suppression", 1, 0), false);
   assert.equal(validateShadowParameter("constructor", 1, 0), false);
   const key = "smartResponseMinimumConfidence";
+  assert.equal(validateShadowParameter(key, 0.86, 0.86), false);
   assert.equal(validateShadowParameter(key, 0.85, 0.86), false);
   assert.equal(validateShadowParameter(key, 0.9, 0.86), false);
   assert.equal(validateShadowParameter(key, "0.88", 0.86), false);
@@ -50,6 +51,20 @@ test("critical trusted harm recommends immediate demotion, never changes active 
   assert.equal(report.calibration.segments[0].recommendedTier, "T0");
   assert.ok(report.recommendations.every(r => r.promotionEligible === false));
   assert.deepEqual(report.lessons, [{ category: "tone", count: 5, status: "candidate", active: false }]);
+});
+
+test("trusted harm at the score ceiling still freezes without a no-op recommendation", () => {
+  const config = { smartResponseMinimumConfidence: 1, smartResponseChatMinimumConfidence: 1 };
+  const atCeiling = buildShadowGovernance({ rows: [sample("privacy_incident")], config });
+  assert.deepEqual(atCeiling.recommendations, []);
+  assert.equal(atCeiling.autonomy.freezeRecommended, true);
+  assert.equal(atCeiling.autonomy.demotionRecommended, true);
+  assert.equal(atCeiling.changesApplied, 0);
+
+  const belowCeiling = buildShadowGovernance({ rows: [sample("privacy_incident")],
+    config: { ...config, smartResponseMinimumConfidence: 0.99 } });
+  assert.deepEqual(belowCeiling.recommendations.map(({ key, current, proposed }) => ({ key, current, proposed })),
+    [{ key: "smartResponseMinimumConfidence", current: 0.99, proposed: 1 }]);
 });
 
 test("feature off returns disabled without querying data, even if ledger is on", async () => {
