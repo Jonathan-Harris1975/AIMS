@@ -191,6 +191,30 @@ With the existing ledger and shadow flags explicitly enabled, the existing daily
 
 Authenticated reviewer/admin `GET /intelligence/lessons` and `GET /intelligence/lessons/:lessonId` expose bounded current candidates and, on inspection only, up to 20 redacted training decision/correction IDs. Administrator `POST /intelligence/lessons/:lessonId/disposition` accepts only `retired` or `deleted` and records audited restrictive dispositions even when learning is paused. Deleted lessons are no longer exposed; their non-personal scope tombstone prevents recreation. Restore validation reapplies the live terminal lifecycle to both newer and older snapshots after checking original manifest counts. No historical archive is rewritten by this change. Rollback: disable shadow collection and revert code; retain migration/tombstones. Monitor candidate support, expiry, disposition, restore overlay and audit evidence. Active lessons, model/prompt injection, canary and live rollout require the separate promotion gate and are not enabled.
 
+#### Shadow conversation understanding and counterfactual critique
+
+With both intelligence ledger and shadow flags enabled, AI runs retain only
+bounded hybrid understanding signals: raw model intent/confidence (distinguishing
+missing from zero), deterministic clarification/context evidence, approved evidence
+count and disagreement codes. These observations do not change routing, priority,
+autonomy, approvals or delivery. Conversation deletion removes the linked AI run.
+
+An additional opt-in `COMMS_HUB_INTELLIGENCE_CRITIQUE_SHADOW_ENABLED` defaults to
+false. Only validated, non-deterministic, non-held replies are eligible. The
+existing privacy router selects at most one independently namespaced, explicitly
+configured free critic and, for a strict revision verdict, at most one free
+original-writer attempt. Each request has an eight-second deadline, no paid
+fallback, and mandatory denial of data collection and zero-data-retention.
+Unavailable independent capacity is recorded, not interpreted as a pass. A
+hypothetical revision must pass length, approved evidence, URL, language, security
+and explicit no-link checks; its text is never persisted or used to deliver a
+reply. Only bounded verdict/defect/revision-status codes are stored. Disable the
+additional flag to stop model work; disable the shadow flag to stop hybrid capture.
+No schema change or activation is required. Controlled evaluation, validated
+quality uplift and production readiness remain separate gates.
+
+#### Evidence-gated competence restriction
+
 The additional `COMMS_HUB_INTELLIGENCE_COMPETENCE_GATE_ENABLED=false` restriction
 requires the existing circuit breaker, ledger and shadow flags. When explicitly
 enabled, the final autonomous delivery boundary evaluates the exact current
