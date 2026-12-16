@@ -153,6 +153,42 @@ test('acknowledged keyword-only submission advances only after exact signed-in r
   assert.equal(catalogueWrites, 1);
 });
 
+test('price plus keyword intent writes verifiedKeywordSlots from the signed-in readback at submission', async () => {
+  const value = { ...intent(), details: { keywords: ['new'] }, prices: { USD: '6.50' }, status: 'prepared',
+    createdAt: date.toISOString() };
+  let published = false;
+  let syncReads = 0;
+  const result = await processOptimisation('key', value, deps({
+    sync: async () => {
+      syncReads++;
+      return { ...meta, listPriceUsd: '6.00', kindleKeywordSlots: slots('old') };
+    },
+    publish: async () => { published = true; return { published: true, errors: [], steps: [] }; },
+  }));
+  assert.equal(result.status, 'submitted');
+  assert.equal(published, true);
+  assert.equal(syncReads, 1);
+  assert.deepEqual(value.previousKdp.verifiedKeywordSlots, slots('old'));
+});
+
+test('price plus keyword submission completes through slot acknowledgement instead of deadlocking', async () => {
+  const value = { ...intent(), details: { keywords: ['new'] }, prices: { USD: '6.50' }, status: 'submitted',
+    previousKdp: { verifiedKeywordSlots: slots('old') },
+    submission: { published: true, errors: [] }, submissionStartedAt: date.toISOString() };
+  let catalogueWrites = 0;
+  const options = deps({ updateCatalogue: async () => { catalogueWrites++; return { status: 'updated' }; },
+    audit: async () => ({ listings: [{ publicListing: { status: 'captured', data: { asin: book.asin, priceSource: 'kindle_price_element', price: '$6.50' } } }] }),
+    purge: async () => {}, rebuild: async () => ({ ok: true }), verifyWebsite: async () => true });
+  const inReview = { ...meta, bookshelfUpdateStatus: 'live - updates in review' };
+  assert.equal((await processOptimisation('key', value, { ...options,
+    sync: async () => inReview })).status, 'awaiting_publication');
+  assert.equal(value.submissionAcknowledgement.changeId, 'change-1');
+  delete value.nextVerificationAt;
+  assert.equal((await processOptimisation('key', value, { ...options,
+    sync: async () => ({ ...meta, listPriceUsd: '6.50' }) })).status, 'complete');
+  assert.equal(catalogueWrites, 1);
+});
+
 test('description comparisons decode quotes, numeric entities and typographic characters', async () => {
   const { normaliseDescription, currentKdpPrice } = await import('../services/kdp/metadataValues.js');
   assert.equal(normaliseDescription('<p>A &quot;useful&quot; guide&#39;s scope&nbsp;— AI.</p>'), 'A "useful" guide\'s scope — AI.');
@@ -236,6 +272,14 @@ test('prepared KDP metadata update passes exact identity to the signed-in refres
   }));
   assert.equal(result.status, 'submitted');
   assert.deepEqual(calls, [['A123', 'kindle', 'B012345678']]);
+  // The exact readback matters: dropping kindleKeywordSlots from a metadata-only
+  // refresh must block submission, not merely record the call shape.
+  const valueNoSlots = intent();
+  const resultNoSlots = await processOptimisation('key', valueNoSlots, deps({
+    sync: async () => ({ ...meta, kindleKeywordSlots: undefined }),
+    publish: async () => ({ published: true, errors: [], steps: [] }),
+  }));
+  assert.equal(resultNoSlots.status, 'keyword_slots_unverified');
 });
 
 test('read-only metadata refresh timeout is checkpointed before submission and surfaces to MAST', async () => {
@@ -311,6 +355,7 @@ test('already visible catalogue updates do not issue a redundant website rebuild
   let hookCalls = 0;
   const result = await processOptimisation('key', value, deps({
     verifyWebsite: async () => true, rebuild: async () => { hookCalls++; return { ok: true }; },
+    purge: async () => {},
   }));
   assert.equal(result.status, 'complete');
   assert.equal(hookCalls, 0);

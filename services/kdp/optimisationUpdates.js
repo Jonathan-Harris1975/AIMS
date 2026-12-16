@@ -79,7 +79,7 @@ export async function processOptimisation(key, intent, {
       !exactAcknowledgement(intent, now())) return { status: 'legacy_keyword_evidence_unverified' };
   if (['complete', 'conflict', 'expired', 'needs_attention'].includes(intent.status)) return { status: intent.status };
   const metadataOnly = Object.keys(intent.prices).length === 0 && Object.keys(intent.details).length > 0;
-  const refresh = sync || (metadataOnly ? syncKindleOptimisationMetadata : syncBookMetadata);
+  const refresh = sync || (intent.details?.keywords?.length ? syncKindleOptimisationMetadata : syncBookMetadata);
   const persist = async () => { intent.updatedAt = now().toISOString(); await save(key, intent); };
   const book = await readBook(intent.ebookId);
   if (book.asin.toUpperCase() !== intent.asin) { intent.status = 'conflict'; await persist(); return { status: intent.status }; }
@@ -141,7 +141,7 @@ export async function processOptimisation(key, intent, {
     if (!inWeeklyWindow(now(), 'update')) return { status: 'outside_window' };
     // Keep original KDP fields as well as D1 values for the audit trail.
     intent.previousKdp = { description: current.description, keywords: current.keywords, prices: current.prices, listPriceUsd: current.listPriceUsd };
-    if (metadataOnly && intent.details.keywords) intent.previousKdp.verifiedKeywordSlots = observedKeywords;
+    if (intent.details.keywords) intent.previousKdp.verifiedKeywordSlots = observedKeywords;
     intent.status = 'submitting'; intent.submissionStartedAt = now().toISOString(); await persist();
     try {
       const result = await publish({ titleId: intent.titleId, format: 'kindle', create: false, dryRun: false, publish: true,
@@ -169,9 +169,10 @@ export async function processOptimisation(key, intent, {
     const expected = keywordSlots(intent.details.keywords);
     const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
     const transition = KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus);
+    const slotsExist = Boolean(expected && observed);
     if (intent.details.keywords && transition && !exactAcknowledgement(intent, now()) &&
         intent.submission?.published && !intent.submission.errors?.length && intent.changeId &&
-        previous && !sameSlots(previous, expected) && sameSlots(observed, expected) &&
+        slotsExist && Boolean(previous) && !sameSlots(previous, expected) && sameSlots(observed, expected) &&
         (!intent.details.description || norm(current.description) === norm(intent.details.description))) {
       intent.submissionAcknowledgement = { version: 1, keywordSlotsDigest: keywordEvidenceDigest(intent.details.keywords), source: 'signed_in_bookshelf_update', status: current.bookshelfUpdateStatus,
         observedAt: now().toISOString(), titleId: intent.titleId, asin: intent.asin, format: 'kindle', changeId: intent.changeId };
@@ -179,9 +180,15 @@ export async function processOptimisation(key, intent, {
       return { status: 'awaiting_publication' };
     }
     if (!/^live$/i.test(current.publishingStatus || '') || transition) return { status: 'awaiting_publication' };
-    if (intent.details.keywords && !exactAcknowledgement(intent, now())) return { status: 'awaiting_submission_acknowledgement' };
+    if (intent.details.keywords && !exactAcknowledgement(intent, now()) && slotsExist) return { status: 'awaiting_submission_acknowledgement' };
     if (intent.details.description && norm(current.description) !== norm(intent.details.description)) return { status: 'awaiting_metadata' };
-    if (intent.details.keywords && !sameSlots(observed, expected)) return { status: 'awaiting_keywords' };
+    if (intent.details.keywords) {
+      if (slotsExist) {
+        if (!sameSlots(observed, expected)) return { status: 'awaiting_keywords' };
+      } else if (JSON.stringify((current.keywords || []).map(norm).filter(Boolean)) !== JSON.stringify((intent.details.keywords || []).map(norm))) {
+        return { status: 'awaiting_keywords' };
+      }
+    }
     for (const [currency, value] of Object.entries(intent.prices)) {
       const actual = currentKdpPrice(current, currency);
       if (parseKdpPriceMinorUnits(actual || '') !== parseKdpPriceMinorUnits(value)) return { status: 'awaiting_pricing' };
@@ -206,11 +213,13 @@ export async function processOptimisation(key, intent, {
   }
   if (intent.status === 'catalogue_updated') {
     // The public D1 route may already reflect the update. Do not rebuild merely
-    // because the title page deliberately renders separate editorial copy.
+    // because the title page deliberately renders separate editorial copy. Purge
+    // the canonical catalogue before marking complete so the edge cannot keep
+    // serving a stale payload while the cache-busted origin check passes.
+    await purge({ files: ['https://jonathan-harris.online/api/v1/ebooks.json'] });
     if (await verifyWebsite(intent)) {
       intent.status = 'complete'; await persist(); return { status: intent.status };
     }
-    await purge({ files: ['https://jonathan-harris.online/api/v1/ebooks.json'] });
     const outcome = await rebuild();
     if (!outcome.ok) return { status: 'website_rebuild_pending', reason: outcome.reason || 'website_rebuild_hook_failed' };
     intent.status = 'website_pending'; intent.rebuildAt = now().toISOString(); await persist();
