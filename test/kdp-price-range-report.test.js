@@ -60,3 +60,15 @@ test("duplicate signed-in ASIN blocks an untrustworthy report", async () => {
     /duplicated signed-in Kindle ASIN/,
   );
 });
+
+test("unpublished drafts do not suppress signed-in Kindle storefront coverage", async () => {
+  const current = await snapshot();
+  current.books[0].publishingStatus = "live";
+  current.books.push({ format: "kindle", publishingStatus: "DRAFT", asin: "" });
+  const report = await previewKdpFormatPriceRanges({ catalogue, snapshot: async () => current });
+  const preview = report.rows[0].kindle.storefrontPricing;
+  assert.equal(preview.status, "unverified_storefront_inventory");
+  assert.equal(preview.storefrontCount, 13);
+  assert.equal(preview.eligibleForPublication, false);
+  assert.equal(report.kdpWritesPerformed, false);
+});
