@@ -177,6 +177,7 @@ test("shadow metrics disclose exact offline fixture replay without validating pr
   const service = new CommsHubMetricsService({ context });
   const report = await service.getIntelligenceShadow({ from: "2026-12-01", to: "2026-12-16" });
   const candidate = report.recommendations.find(row => row.key === "smartResponseMinimumConfidence");
+  assert.ok(candidate, "smartResponseMinimumConfidence recommendation present");
   const replay = candidate.offlineFixtureReplay;
   assert.equal(replay.mode, "offline_synthetic");
   assert.deepEqual(replay.parameter, { key: candidate.key, baseline: 0.86, candidate: 0.88 });

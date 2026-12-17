@@ -45,7 +45,7 @@ export function withOfflineConfidenceReplay(report) {
       observed.push({ id: item.id, ...result, passed: matches });
       return { matches };
     }, { baselineId: CORPUS });
-    const guardrails = summary.perCategory.guardrail;
+    const guardrails = summary.perCategory.guardrail || { total: 0, passed: 0 };
     return { ...item, offlineFixtureReplay: {
       mode: "offline_synthetic",
       parameter: { key: PARAMETER, baseline: BASELINE, candidate: CANDIDATE },
