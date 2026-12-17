@@ -249,6 +249,23 @@ text, outbound action, campaign action or automatic editorial intake is added.
 Rollback by disabling the dedicated flag. Watch unavailable reads and candidate
 stability against independent editorial review before any content integration.
 
+#### Shadow institutional playbooks
+
+Reviewer/admin `GET /intelligence/playbook-candidates` uses the existing
+default-off FAQ, ledger and shadow flags. The four closed UTC weeks consider
+only distinct non-holdout contacts with an intact action, an independently
+adjudicated resolution within a closed attribution deadline, and no recorded
+harm, correction, suppression or deletion. Each above-floor topic maps to a
+fixed, versioned procedure with required evidence and British-English wording
+guidance. The procedure may suggest a clarification or compare a grounded
+response pattern; ambiguity and hard gates retain the original hold. Reviewers
+can retain or withhold the exact version and closed period through the audited
+shadow review route; a review no longer applies if evidence disappears or the
+period advances. No raw user wording, references, new tables, model work, live
+action or promotion.
+Disable the FAQ observation flag to withdraw the view. Monitor availability
+and independent reviewer agreement, not sent volume or outcome improvement.
+
 #### CogniPal handoff observations
 
 Reviewer/admin `GET /intelligence/chat-handoff-observations` reads existing
