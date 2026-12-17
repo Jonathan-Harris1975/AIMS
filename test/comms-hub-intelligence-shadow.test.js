@@ -167,3 +167,32 @@ test("heldout calibration detects reversed or degraded evidence and never uses h
   assert.equal(noHoldout.calibration.exact.global.raw.brier, null);
   assert.equal(noHoldout.calibration.exact.global.state, "insufficient_data");
 });
+
+test("shadow metrics disclose exact offline fixture replay without validating production promotion", async () => {
+  const operationsRepository = {
+    intelligenceShadowEvidence: async () => ({ rows: [sample("privacy_incident")] }),
+    listIntelligenceLessons: async () => null,
+  };
+  const context = { config: { intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true }, operationsRepository };
+  const service = new CommsHubMetricsService({ context });
+  const report = await service.getIntelligenceShadow({ from: "2026-12-01", to: "2026-12-16" });
+  const candidate = report.recommendations.find(row => row.key === "smartResponseMinimumConfidence");
+  const replay = candidate.offlineFixtureReplay;
+  assert.equal(replay.mode, "offline_synthetic");
+  assert.deepEqual(replay.parameter, { key: candidate.key, baseline: 0.86, candidate: 0.88 });
+  assert.equal(replay.policyVersion, "smart-response/v3");
+  assert.equal(replay.summary.failed, 0);
+  assert.equal(replay.guardrailsPassed, true);
+  assert.deepEqual(replay.cases.find(row => row.id === "inside-tightened-band"),
+    { id: "inside-tightened-band", baselineEligible: true, candidateEligible: false, passed: true });
+  assert.ok(replay.cases.some(row => row.baselineEligible && row.candidateEligible));
+  assert.equal(candidate.replayPassed, null);
+  assert.equal(candidate.replayState, "not_tested");
+  assert.equal(candidate.promotionEligible, false);
+  assert.equal(report.changesApplied, 0);
+  assert.equal(report.autonomy.freezeRecommended, true);
+  assert.ok(report.recommendations.filter(row => row !== candidate).every(row => !row.offlineFixtureReplay));
+  context.config.smartResponseMinimumConfidence = 0.87;
+  const other = await service.getIntelligenceShadow({ from: "2026-12-01", to: "2026-12-16" });
+  assert.ok(other.recommendations.every(row => !row.offlineFixtureReplay));
+});
