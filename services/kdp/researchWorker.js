@@ -8,7 +8,7 @@ import { isCompleteKdpMetadataSnapshot } from "./engine/metadataStore.ts";
 import { discoverBookResearch } from "./researchDiscovery.js";
 import { captureCompetitorEvidence } from "./researchEvidence.js";
 import { draftOptimisation } from "./optimisationProposal.js";
-import { inWeeklyWindow, londonTime, selectWeeklyBatch } from "./weeklyResearch.js";
+import { inWeeklyWindow, isMondayClosureWindow, londonTime, selectWeeklyBatch } from "./weeklyResearch.js";
 
 import { queueOptimisation, runOptimisationUpdates } from "./optimisationUpdates.js";
 
@@ -537,4 +537,27 @@ export async function runResearchBatch({ tick = runResearchTick, pause = (ms) =>
     // fail the MAST terminal check. Calling that a successful skip hid failures.
     return { ...result, ok: false };
   }
+}
+
+/** Reuse the existing verification slots for the owner-authorised Monday only.
+ * One normal research tick, not a new schedule or an unbounded batch.
+ * All existing Monday audit, approval, session, lease and submission guards apply.
+ */
+export async function runScheduledOptimisationUpdates({ now = () => new Date(),
+  research = runResearchTick, update = runOptimisationUpdates } = {}) {
+  if (!isMondayClosureWindow(now())) return update({ now });
+  const updateRuns = [];
+  const updateTick = async (options = {}) => {
+    const result = await update({ ...options, now });
+    updateRuns.push(result);
+    return result;
+  };
+  const researchResult = await research({ now, updateTick });
+  // Research can stop before its own update tick, e.g. due to unavailable
+  // configuration or an occupied research lease. Verification is independent.
+  if (!updateRuns.length) await updateTick();
+  const healthyResearch = ['pending', 'complete', 'already_complete', 'optimisation_verification_pending', 'no_eligible_books', 'already_running']
+    .includes(researchResult.status) && !researchResult.lastTechnicalFailure && !(researchResult.technicalFailures > 0);
+  return { ok: healthyResearch && updateRuns.every(run => run.ok === true),
+    status: 'monday_closure_tick', research: researchResult, updateRuns };
 }
