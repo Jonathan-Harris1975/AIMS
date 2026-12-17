@@ -512,8 +512,7 @@ export class CommsHubChatService {
     if (['takeover_requested', 'human'].includes(mode)) {
       const handoff = humanHandoffStatus(this.context.config, this.context.now ? new Date(this.context.now()) : new Date());
       if (!handoff.available) throw new CommsHubError(409, 'chat_handoff_outside_business_hours', 'Human hand-off is available only during configured business hours.', {
-        publicMessage: `Jonathan is available for live hand-off Monday to Friday between 09:00 and 17:00 UK time. Outside those hours, please use the Contact Me form:\
- ${this.context.config.jotformForms?.contact?.url || 'https://jonathan-harris.online/'}`,
+        publicMessage: humanContactOffer({ available: false, contactUrl: this.context.config.jotformForms?.contact?.url || '' }),
         details: { nextAvailableAt: handoff.nextAvailableAt, timeZone: handoff.timeZone },
       });
     }
