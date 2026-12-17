@@ -142,3 +142,25 @@ No provider lookup, payload, recipient, message identifier, storage change,
 pacing, retry, cap, route, campaign change or activation is introduced.
 Rollback by disabling the dedicated readout flag. Monitor reconciliation and
 conflict counts only; controlled receipts do not prove real prospect delivery.
+
+### Exact reply attribution (G4 evidence groundwork)
+
+Reviewer/admin `GET /comms-hub/intelligence/outreach-reply-attribution` requires
+the existing Outreach ledger flag and
+`OUTREACH_INTELLIGENCE_REPLY_ATTRIBUTION_ENABLED`, both default-off. Fixed four
+completed UTC weeks, no-store, and no caller-defined targeting or filters.
+It reads exact signed Book Feature controlled inbound evidence, Guest Article
+controlled outbox reply events and separately correlated mailbox replies to a
+Guest Article follow-up. A controlled pitch needs a retained handoff and an exact
+hash-addressed pitch/QA revision. Legacy Book Feature mailbox events do not retain
+competing original references and are not promoted to exact attribution.
+A follow-up uses the already durable SHA-256 send request and exact follow-up
+idempotency key; its single completed provider action and outbound message must
+match the verified sender's direct In-Reply-To, not a References fallback.
+Counts are aggregate diagnostic events, not labels, sentiment, consent,
+verified acceptance, conversion, or training data. Missing, ambiguous,
+suppressed or erased linked follow-up evidence cannot be a match; missing
+control pitch send evidence is not inferred. No new data store, migration,
+replay, sending, routing or provider access. Disable the dedicated flag to
+roll back the readout; monitor unsupported and ambiguous evidence rather than
+using them as negative outcomes.
