@@ -1,3 +1,4 @@
+import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
 import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
@@ -1441,6 +1442,23 @@ export function createCommsHubRouter({
       try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null, shadowGovernance: await readIntelligenceShadow(active, { from: modelFrom, to }) });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/faq-candidates", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "intelligence_faq_query_invalid", "The FAQ candidate period is fixed.");
+      }
+      const context = contextProvider();
+      res.set("Cache-Control", "no-store");
+      const result = await readFaqCandidates(context);
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "intelligence_faq_candidates_read",
+        objectType: "intelligence_faq_candidates", objectId: "current", requestId: req.id || null,
+        details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
     } catch (error) { next(error); }
   });
 
