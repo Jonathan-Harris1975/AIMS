@@ -86,3 +86,50 @@ test("entity analysis distinguishes evidence, provider and output failures", asy
   await assert.rejects(analyseCandidateContext(candidates, { request: async () => ({ content: "{invalid" }) }),
     { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID" });
 });
+
+
+test("entity output diagnostics distinguish invalid batch and row fields without exposing content", async () => {
+  const secret = "SYNTHETIC-SENSITIVE-SENTINEL";
+  const twoCandidates = [...candidates, { ...candidates[0], name: "Beta Group" }];
+  const scenarios = [
+    ["invalid_json", null, () => `${secret} not JSON`],
+    ["candidate_count", null, rows => ({ entities: rows.slice(0, 1) })],
+    ["invalid_row", 2, rows => ({ entities: [rows[0], null] })],
+    ["unknown_candidate_id", 2, rows => ({ entities: [rows[0], { ...rows[1], id: secret }] })],
+    ["duplicate_candidate_id", 2, rows => ({ entities: [rows[0], { ...rows[1], id: rows[0].id }] })],
+    ["invalid_entity_type", 2, rows => ({ entities: [rows[0], { ...rows[1], entityType: secret }] })],
+    ["invalid_sentiment", 2, rows => ({ entities: [rows[0], { ...rows[1], sentiment: secret }] })],
+    ["invalid_mention_type", 2, rows => ({ entities: [rows[0], { ...rows[1], mentionType: secret }] })],
+    ["invalid_confidence", 2, rows => ({ entities: [rows[0], { ...rows[1], confidence: secret }] })],
+    ["invalid_rationale", 2, rows => ({ entities: [rows[0], { ...rows[1], rationale: secret.repeat(20) }] })],
+  ];
+  for (const [reason, rowOrdinal, response] of scenarios) {
+    await assert.rejects(analyseCandidateContext(twoCandidates, { request: async (_route, options) => {
+      const { entities } = JSON.parse(options.messages[1].content);
+      return { content: response(entities.map(({ id }) => ({ id, entityType: "company", sentiment: "neutral",
+        mentionType: "mentioned", confidence: 75, rationale: "Supported classification." }))) };
+    } }), error => {
+      assert.equal(error.code, "BOOK_FEATURE_ENTITY_OUTPUT_INVALID");
+      assert.equal(error.reason, reason);
+      assert.equal(error.batchOrdinal, 1);
+      assert.equal(error.rowOrdinal, rowOrdinal);
+      assert.ok(error.message.includes(`reason=${reason}, batch=1${rowOrdinal ? `, row=${rowOrdinal}` : ""}`));
+      assert.ok(!error.message.includes("SYNTHETIC-"));
+      assert.ok(!error.cause);
+      return true;
+    });
+  }
+});
+
+test("malformed later entity batch keeps bounded attempts and reports the batch ordinal", async () => {
+  const many = Array.from({ length: 25 }, (_, index) => ({ ...candidates[0], name: `Synthetic Company ${index}` }));
+  let calls = 0;
+  await assert.rejects(analyseCandidateContext(many, { request: async (_route, options) => {
+    calls++;
+    assert.equal(options.maxRetries, 0);
+    const { entities } = JSON.parse(options.messages[1].content);
+    return { content: calls === 2 ? null : { entities: entities.map(({ id }) => ({ id, entityType: "company",
+      sentiment: "neutral", mentionType: "mentioned", confidence: 75, rationale: "Supported classification." })) } };
+  } }), { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID", reason: "invalid_json", batchOrdinal: 2, rowOrdinal: null });
+  assert.equal(calls, 2);
+});
