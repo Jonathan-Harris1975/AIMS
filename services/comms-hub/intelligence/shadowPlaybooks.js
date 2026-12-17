@@ -76,13 +76,13 @@ export async function recordShadowPlaybookReview(context, { topic, input, identi
     throw new CommsHubError(403, "comms_hub_forbidden", "Only a reviewer or administrator may review a shadow playbook.");
   }
   if (!Object.hasOwn(REGISTRY,topic) || !input || typeof input !== "object" || Array.isArray(input)
-    || Object.keys(input).sort().join(",") !== "disposition,periodTo" || !reviewStates.includes(input.disposition)
-    || typeof input.periodTo !== "string") {
+    || Object.keys(input).sort().join(",") !== "disposition,periodTo,playbookId" || !reviewStates.includes(input.disposition)
+    || typeof input.periodTo !== "string" || typeof input.playbookId !== "string") {
     throw new CommsHubError(400, "intelligence_playbook_review_invalid", "Provide an exact playbook, closed evidence period and review disposition.");
   }
   const evidence = await readShadowPlaybooks(context, { at, includeReviewStates: false });
   const candidate = evidence.playbooks.find(row => row.topic === topic);
-  if (!candidate || evidence.period?.to !== input.periodTo) {
+  if (!candidate || candidate.id !== input.playbookId || evidence.period?.to !== input.periodTo) {
     throw new CommsHubError(409, "intelligence_playbook_review_stale", "The playbook does not have current reviewable shadow evidence.");
   }
   await context.auditService.record({ actor:identity.actor, role:identity.role, action:REVIEW_ACTION, objectType:REVIEW_OBJECT,

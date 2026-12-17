@@ -98,9 +98,11 @@ test("Reviewer route exposes only fixed candidate patterns and audits state with
   assert.equal(res.body.playbooks[0].reviewState,"not_reviewed");
   assert.deepEqual(audits.filter(event=>event.action==="intelligence_playbook_candidates_read").map(event=>event.details),[{state:"observed"}]);
   const reviewPath=`${path}/general_enquiries/review`;
-  const body={periodTo:res.body.period.to,disposition:"withhold_shadow_candidate"};
+  const disposition={periodTo:res.body.period.to,disposition:"withhold_shadow_candidate"};
+  const body={...disposition,playbookId:res.body.playbooks[0].id};
   assert.equal((await request(app).post(reviewPath).send({...body,disposition:"activate"})).status,400);
   assert.equal((await request(app).post(reviewPath).send({...body,periodTo:"2020-01-01T00:00:00.000Z"})).status,409);
+  assert.equal((await request(app).post(reviewPath).send({...body,playbookId:"general-enquiry/v0"})).status,409);
   context.config.suiteRole="operator";
   assert.equal((await request(app).post(reviewPath).send(body)).status,403);
   context.config.suiteRole="reviewer";
@@ -108,7 +110,7 @@ test("Reviewer route exposes only fixed candidate patterns and audits state with
   assert.equal(validReview.status,200);
   assert.equal(validReview.body.review.liveAction,false);
   assert.equal((await request(app).get(path)).body.playbooks[0].reviewState,"withhold_shadow_candidate");
-  assert.deepEqual(audits.filter(event=>event.action==="intelligence_playbook_review_recorded").map(event=>event.details),[body]);
+  assert.deepEqual(audits.filter(event=>event.action==="intelligence_playbook_review_recorded").map(event=>event.details),[disposition]);
   context.config.intelligenceFaqCandidatesEnabled=false;
   assert.equal((await request(app).get(path)).body.state,"disabled");
   assert.equal((await request(app).post(reviewPath).send(body)).status,409);
