@@ -1,3 +1,4 @@
+import { ControlledOutreachDispatchWorker } from "../services/outreach/services/controlledDispatchWorker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -212,26 +213,54 @@ test("suppression removes erasable identity links while keeping anonymous facts"
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_decision_records").results[0].count, 1);
 });
 
-test("Outreach dispatch ledger uses a separate service key and opaque stable references", async () => {
+test("Unknown Outreach handoff provenance cannot create a decision, pending attribution or authoritative outcome", async () => {
   const d1 = new SqliteD1();
   const repository = new CommsOperationsRepository(d1);
-  const decision = await repository.recordIntelligenceDecision({
+  const event = {
     serviceKey: "outreach", sourceRef: stableId("src", "outreach", "opaque"), channel: "email", intentCode: "outreach_pitch",
     actionClass: "outreach_send", decisionCode: "accepted", at: "2026-12-01T10:00:00.000Z",
+  };
+  for (const claim of [event, { ...event, controlledTest: false }, { ...event, controlledTest: "true" },
+    { ...event, controlledTest: true, channel: "chat" }, { ...event, controlledTest: true, actionClass: "autonomous" },
+    { ...event, controlledTest: true, intentCode: "outreach_reply" }]) {
+    assert.deepEqual(await repository.recordIntelligenceDecision(claim), { recorded: false });
+  }
+  for (const table of ["comms_hub_decision_records", "comms_hub_attribution_projection", "comms_hub_outcome_events"]) {
+    assert.equal(d1.query(`SELECT count(*) AS total FROM ${table}`).results[0].total, 0);
+  }
+  const ordinary = await repository.recordIntelligenceDecision({
+    ...event, serviceKey: "comms_hub", intentCode: "general_enquiry", actionClass: "autonomous",
   });
-  assert.equal(decision.recorded, true);
-  assert.equal(d1.query("SELECT service_key FROM comms_hub_decision_records").results[0].service_key, "outreach");
-  assert.equal(d1.query("SELECT subject_ref FROM comms_hub_decision_subject_links").results[0].subject_ref, stableId("src", "outreach", "opaque"));
-  assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_decision_records WHERE decision_code='person@example.com'").results[0].count, 0);
-  assert.equal(d1.query("SELECT due_at FROM comms_hub_attribution_projection WHERE decision_id=?", [decision.decisionId]).results[0].due_at,"2026-12-15T10:00:00.000Z");
-  const controlled = await repository.recordIntelligenceDecision({
-    serviceKey:"outreach",sourceRef:stableId("src","outreach","controlled"),channel:"email",intentCode:"outreach_pitch",
-    actionClass:"outreach_send",decisionCode:"accepted",controlledTest:true,at:"2026-12-01T10:00:00.000Z",
+  assert.equal(ordinary.recorded, true);
+  assert.deepEqual({ ...d1.query("SELECT status,due_at FROM comms_hub_attribution_projection").results[0] },
+    { status: "pending", due_at: "2026-12-15T10:00:00.000Z" });
+});
+
+test("Controlled Outreach keeps the service and opaque reference separate and never creates prospect attribution", async () => {
+  const d1 = new SqliteD1();
+  const repository = new CommsOperationsRepository(d1);
+  const outboxId = "a".repeat(64);
+  const now = () => new Date("2026-12-07T09:05:00.000Z");
+  const worker = new ControlledOutreachDispatchWorker({
+    context: { config: { emailEnabled: true, outreachIntelligenceLedgerEnabled: true },
+      operationsRepository: repository, emailService: { send() { assert.fail("no provider calls in ledger fixture"); } } },
+    now,
+    repository: { async mode() { return { effective: "controlled_test", version: 4, killSwitch: false, approvalActor: "reviewer",
+      perRunCap: 1, dailyCap: 1, testRecipients: ["controlled@example.test"] }; } },
+    guest: { async runOnce() { return { processed: true, status: "accepted", outboxId }; } }, book: {},
   });
-  const attribution = d1.query("SELECT status,due_at FROM comms_hub_attribution_projection WHERE decision_id=?", [controlled.decisionId]).results[0];
-  assert.equal(attribution.status,"confounded");
-  assert.equal(attribution.due_at,null);
-  assert.equal(d1.query("SELECT reason_code FROM comms_hub_attribution_status_events WHERE decision_id=?", [controlled.decisionId]).results[0].reason_code,"controlled_test_no_prospect_attribution");
+  await worker.runOnce();
+  await worker.runOnce(); // Same completion evidence cannot produce another row.
+  const sourceRef = stableId("src", "outreach-dispatch", "guest_article", outboxId);
+  assert.deepEqual(d1.query("SELECT service_key,decision_code FROM comms_hub_decision_records").results.map(row => ({ ...row })),
+    [{ service_key: "outreach", decision_code: "accepted" }]);
+  assert.equal(d1.query("SELECT subject_ref FROM comms_hub_decision_subject_links").results[0].subject_ref, sourceRef);
+  assert.deepEqual({ ...d1.query("SELECT status,due_at FROM comms_hub_attribution_projection").results[0] }, { status: "confounded", due_at: null });
+  assert.equal(d1.query("SELECT reason_code FROM comms_hub_attribution_status_events").results[0].reason_code,
+    "controlled_test_no_prospect_attribution");
+  assert.deepEqual(await repository.recordIntelligenceDecision({
+    serviceKey: "outreach", sourceRef, channel: "email", intentCode: "outreach_pitch", actionClass: "outreach_send", decisionCode: "accepted",
+  }), { recorded: false });
 });
 
 test("an already suppressed contact is not added to the learning ledger", async () => {
