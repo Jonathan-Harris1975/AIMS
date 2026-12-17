@@ -235,7 +235,7 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
       const stored = contentGap ? await storage.put(key, record, { ifAbsent: true }) : await storage.put(key, record);
       return { key, record, stored };
     } catch (error) {
-      if (contentGap && isPreconditionFailure(error)) return { skipped: true, reason: "content_gap_handoff_reconciliation_required", lane: selectedLane };
+      if (contentGap) return { skipped: true, reason: "content_gap_handoff_reconciliation_required", lane: selectedLane };
       throw error;
     }
   }

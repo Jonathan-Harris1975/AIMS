@@ -198,3 +198,36 @@ test("Reviewed exact brief uses existing claim contract only with both gates and
   assert.equal((await handoffReviewedContentGapBrief(context, { approval, queue, at })).reason, "content_gap_already_reserved");
   assert.equal(objects.has(first.key), false);
 });
+
+test("An uncertain reviewed content-gap handoff cannot be replayed", async t => {
+  const f = fixture(t);
+  for (let i = 0; i < 5; i++) f.add(`uncertain-${i}`);
+  const { brief, fingerprint } = await f.read();
+  const context = { config: { ...flags, intelligenceContentGapEnqueueEnabled: true }, d1: { query: f.query } };
+  const confirm = { role: "admin", approved: true, briefId: brief.id, fingerprint };
+  for (const accepted of [false, true]) {
+    const objects = new Set();
+    let attempts = 0;
+    const queue = createContentAutomationQueue({
+      env: { COMMS_HUB_CONTENT_AUTOMATION_ENABLED: "true", COMMS_HUB_INTELLIGENCE_CONTENT_GAP_ENQUEUE_ENABLED: "true" },
+      now: () => at,
+      validateReviewedContentGap: createContentGapClaimValidator(context, { now: () => at }),
+      storage: { list: async () => [], get: async () => null, delete: async () => false, async put(key) {
+        if (objects.has(key)) throw Object.assign(new Error("Precondition failed"), { statusCode: 412 });
+        if (key.includes("/pending/")) {
+          attempts++;
+          if (accepted) objects.add(key);
+          throw Object.assign(new Error("Storage response unavailable"), { statusCode: 503 });
+        }
+        objects.add(key);
+        return true;
+      } },
+    });
+    assert.equal((await handoffReviewedContentGapBrief(context, { approval: confirm, queue, at })).reason,
+      "content_gap_handoff_reconciliation_required");
+    assert.equal((await handoffReviewedContentGapBrief(context, { approval: confirm, queue, at })).reason,
+      "content_gap_already_reserved");
+    assert.equal(attempts, 1);
+    assert.equal([...objects].filter(key => key.includes("/pending/")).length, Number(accepted));
+  }
+});
