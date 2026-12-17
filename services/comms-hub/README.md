@@ -265,3 +265,33 @@ Out-of-hours form offers are not treated as live requests. There is no chat
 routing, model, scheduling, capture or notification change. Disable the
 dedicated flag to roll the view back; monitor unavailable reads and evidence
 coverage rather than interpreting an absent cohort as a quality outcome.
+
+
+#### Weekly shadow content-gap brief
+
+Reviewer/admin `GET /intelligence/content-gap-brief/latest` recomputes the last
+closed UTC week with the intelligence ledger, shadow and
+`COMMS_HUB_INTELLIGENCE_CONTENT_GAP_BRIEF_ENABLED` flags enabled. All remain off
+by default. The fixed topic and signal vocabulary ranks coarse support bands,
+severity and editorial business value; each displayed signal requires five
+distinct, unambiguous live training contacts. Suppressed and erased subjects
+cannot contribute. Expired is explicitly no attributed signal, not failure;
+repeated decisions do not prove semantic repetition. Factual corrections and
+staff handoffs are review leads, not automatically verified first-party
+contradictions, rewritten answers or changes to grounding. No raw inbound
+content, contact identifiers or exact group counts are read or returned.
+An oversized or unverifiable read reports unavailable rather than zero.
+
+The result previews the existing editorial brief envelope and fingerprint.
+A default-off internal adapter can re-read the same closed week after an
+authenticated, audited administrator decision and verify the exact fingerprint
+before invoking the existing blog queue contract. The queue independently
+rejects unapproved, stale-status or disabled shadow briefs and atomically
+reserves each reviewed week before any pending write. A failed or uncertain
+handoff is never replayed without reconciliation. Pickup also requires a
+consumer binding that rechecks the fixed week and privacy floor; the existing
+production queue does not opt in and will fail closed. No live endpoint or worker
+invokes the adapter and there is no automatic publish, enqueue or scheduler.
+Roll back by leaving the enqueue flag off or disabling the observation flag.
+Monitor unavailable reads and which topics cross the floor; the read audit
+contains status only.

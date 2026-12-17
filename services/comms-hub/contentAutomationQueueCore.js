@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 const ROOT = "content-automation";
+export const SHADOW_CONTENT_GAP_FORM = "intelligence_content_gap_shadow";
 const ALLOWED_LANES = new Set(["blog", "social", "podcast", "blotato_video", "zernio_mini_series"]);
 const LANE_ENV_KEYS = Object.freeze({
   blog: "BLOG",
@@ -143,7 +144,7 @@ export function editorialBriefPromptContext(entries = [], { maxChars } = {}) {
   return rendered.slice(0, maximum).trim();
 }
 
-export function createContentAutomationQueue({ storage, logger = {}, env = process.env, now = () => new Date() } = {}) {
+export function createContentAutomationQueue({ storage, logger = {}, env = process.env, now = () => new Date(), validateReviewedContentGap = null } = {}) {
   if (!storage?.list || !storage?.get || !storage?.put || !storage?.delete) {
     throw new Error("Content automation queue requires list, get, put and delete storage functions.");
   }
@@ -184,10 +185,44 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
     }
   }
 
-  async function enqueueEditorialBrief({ lane, brief }) {
+  function reviewedContentGapEnqueueEnabled() {
+    return String(env.COMMS_HUB_INTELLIGENCE_CONTENT_GAP_ENQUEUE_ENABLED ?? "").trim().toLowerCase() === "true";
+  }
+
+  async function reviewedContentGapClaimable(brief, lane) {
+    if (brief.source?.formKey !== SHADOW_CONTENT_GAP_FORM) return true;
+    if (!reviewedContentGapEnqueueEnabled() || typeof validateReviewedContentGap !== "function") return false;
+    const fingerprint = editorialBriefFingerprint([{ brief }]);
+    const receipt = await readOptional(`${ROOT}/${lane}/reviewed-content-gap/${safeId(brief.id)}.json`);
+    if (receipt?.briefId !== brief.id || receipt.fingerprint !== fingerprint) return false;
+    return await validateReviewedContentGap({ briefId: brief.id, fingerprint }) === true;
+  }
+
+  async function enqueueEditorialBrief({ lane, brief, reviewedContentGapApproval }) {
     const selectedLane = laneName(lane);
+    const contentGap = brief?.source?.formKey === SHADOW_CONTENT_GAP_FORM;
+    const review = reviewedContentGapApproval;
+    if (contentGap || brief?.status === "shadow_only") {
+      if (!reviewedContentGapEnqueueEnabled() || typeof validateReviewedContentGap !== "function" || !contentGap || selectedLane !== "blog" || brief.status !== "shadow_only"
+        || review?.role !== "admin" || review?.approved !== true
+        || !/^comms-gap-\d{4}-\d{2}-\d{2}$/.test(brief.id) || review.briefId !== brief.id
+        || review.fingerprint !== editorialBriefFingerprint([{ brief }])) {
+        return { skipped: true, reason: "shadow_brief_not_publishable", lane: selectedLane };
+      }
+    }
     if (!laneEnabled(selectedLane)) return { skipped: true, reason: "content_automation_lane_disabled", lane: selectedLane };
     const timestamp = currentIso();
+    if (contentGap) {
+      // Reserve once for the fixed week, even after publication removes the
+      // pending object. An uncertain handoff is deliberately not replayed.
+      const receipt = `${ROOT}/${selectedLane}/reviewed-content-gap/${safeId(brief.id)}.json`;
+      try {
+        await storage.put(receipt, { briefId: brief.id, fingerprint: review.fingerprint, createdAt: timestamp }, { ifAbsent: true });
+      } catch (error) {
+        if (isPreconditionFailure(error)) return { skipped: true, reason: "content_gap_already_reserved", lane: selectedLane };
+        throw error;
+      }
+    }
     const record = Object.freeze({
       ...brief,
       lane: selectedLane,
@@ -196,8 +231,13 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
       updatedAt: timestamp,
     });
     const key = pendingKeyFor(selectedLane, brief?.id);
-    const stored = await storage.put(key, record);
-    return { key, record, stored };
+    try {
+      const stored = contentGap ? await storage.put(key, record, { ifAbsent: true }) : await storage.put(key, record);
+      return { key, record, stored };
+    } catch (error) {
+      if (contentGap) return { skipped: true, reason: "content_gap_handoff_reconciliation_required", lane: selectedLane };
+      throw error;
+    }
   }
 
   async function listPendingRecords(lane, { limit = 3, strict = false } = {}) {
@@ -222,6 +262,7 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
       try {
         const parsed = await storage.get(object.key);
         if (parsed?.status !== "pending" || parsed?.lane !== selectedLane) continue;
+        if (!await reviewedContentGapClaimable(parsed, selectedLane)) continue;
         pending.push({ key: object.key, brief: parsed, lastModified: object.lastModified || null });
       } catch (error) {
         if (isNotFound(error)) continue;
@@ -365,6 +406,7 @@ export function createContentAutomationQueue({ storage, logger = {}, env = proce
         throw error;
       }
       if (brief?.status !== "pending" || brief?.lane !== selectedLane) continue;
+      if (!await reviewedContentGapClaimable(brief, selectedLane)) continue;
       const entry = { key: object.key, brief, lastModified: object.lastModified || null };
       const createdMs = Date.parse(brief.createdAt || object.lastModified || 0);
       if (Number.isFinite(createdMs) && nowMs - createdMs > effectiveMaxAgeHours * 3_600_000) {
