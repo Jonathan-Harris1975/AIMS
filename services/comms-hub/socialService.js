@@ -158,7 +158,7 @@ export async function handleSocialDmHumanContact(event, context) {
     : null;
   if (conversation?.messages?.some((message) => message.id === event.messageId && message.direction === "outbound")) return;
   const priorMessages = (conversation?.messages || []).slice(0, -1);
-  const priorOffer = priorMessages.some((message) => message?.direction === 'outbound' && /contact me form|available for (?:a )?(?:live )?hand-off/i.test(String(message?.body_text || '')));
+  const priorOffer = priorMessages.some((message) => message?.direction === 'outbound' && /contact me form|available for (?:a )?(?:live )?hand-off|flag this conversation for Jonathan/i.test(String(message?.body_text || '')));
   const requested = humanContactRequested(event.bodyText);
   if (!requested) return;
 
