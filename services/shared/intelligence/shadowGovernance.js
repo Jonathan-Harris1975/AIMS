@@ -47,7 +47,9 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], calibrat
     recommendedTier: cell.harms ? "T0" : "T1",
     freezeRecommended: cell.critical > 0,
   }));
-  const replayPassed = replay?.total > 0 && replay.failed === 0 && replay.passed === replay.total;
+  // This corpus evaluates the current safety baseline, not the proposed parameter values.
+  const baselineReplayPassed = Number.isSafeInteger(replay?.total)
+    && replay.total > 0 && replay.failed === 0 && replay.passed === replay.total;
   const exact = evaluateIndependentCalibration(calibrationRows, { truncated: truncated || calibrationTruncated });
   const parameters = describeParameters(config);
   const recommendations = [];
@@ -57,7 +59,7 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], calibrat
     const value = Math.min(parameter.ceiling, Number((parameter.effective + parameter.step).toFixed(4)));
     if (validateShadowParameter(parameter.key, value, parameter.effective)) {
       recommendations.push({ key: parameter.key, current: parameter.effective, proposed: value,
-        reason: "trusted_harm_detected", state: "shadow_only", replayPassed: Boolean(replayPassed), promotionEligible: false });
+        reason: "trusted_harm_detected", state: "shadow_only", replayState: "not_tested", replayPassed: null, promotionEligible: false });
     }
   }
   // Correction categories are gold evidence of a requested change, NOT proof
@@ -77,6 +79,6 @@ export function buildShadowGovernance({ rows = [], correctionRows = [], calibrat
       circuitBreaker: { enabled: config.intelligenceCircuitBreakerEnabled === true, historicalCriticalChannels: criticalChannels },
       freezeRecommended: criticalChannels.length > 0 || segments.some(segment => segment.freezeRecommended),
       demotionRecommended: segments.some(segment => segment.harms > 0) },
-    replayPassed: Boolean(replayPassed), changesApplied: 0,
+    baselineReplayPassed, replayPassed: baselineReplayPassed, changesApplied: 0,
   };
 }

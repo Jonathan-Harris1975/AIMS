@@ -53,6 +53,37 @@ test("critical trusted harm recommends immediate demotion, never changes active 
   assert.deepEqual(report.lessons, [{ category: "tone", count: 5, status: "candidate", active: false }]);
 });
 
+test("green baseline safety replay does not validate an individual threshold candidate", async () => {
+  const operationsRepository = {
+    intelligenceShadowEvidence: async () => ({ rows: [sample("privacy_incident")] }),
+    listIntelligenceLessons: async () => null,
+  };
+  const service = new CommsHubMetricsService({ context: {
+    config: { intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true }, operationsRepository,
+  } });
+  const report = await service.getIntelligenceShadow({ from: "2026-12-01", to: "2026-12-16" });
+  assert.equal(report.baselineReplayPassed, true);
+  assert.equal(report.replayPassed, true);
+  assert.ok(report.recommendations.length > 0);
+  for (const candidate of report.recommendations) {
+    assert.equal(candidate.replayState, "not_tested");
+    assert.equal(candidate.replayPassed, null);
+    assert.equal(candidate.promotionEligible, false);
+  }
+  assert.equal(report.autonomy.freezeRecommended, true);
+  assert.equal(report.changesApplied, 0);
+});
+
+test("malformed or cross-candidate evidence cannot be presented as a tested recommendation", () => {
+  const report = buildShadowGovernance({ rows: [sample("privacy_incident")],
+    replay: { total: "5", failed: 0, passed: "5",
+      candidate: { key: "outreachQualificationThreshold", proposed: 77, policyVersion: "other-policy" } } });
+  assert.equal(report.baselineReplayPassed, false);
+  assert.equal(report.replayPassed, false);
+  assert.ok(report.recommendations.length > 0);
+  assert.ok(report.recommendations.every(candidate => candidate.replayState === "not_tested" && candidate.replayPassed === null));
+});
+
 test("trusted harm at the score ceiling still freezes without a no-op recommendation", () => {
   const config = { smartResponseMinimumConfidence: 1, smartResponseChatMinimumConfidence: 1 };
   const atCeiling = buildShadowGovernance({ rows: [sample("privacy_incident")], config });
