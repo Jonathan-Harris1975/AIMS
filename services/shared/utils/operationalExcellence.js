@@ -78,10 +78,17 @@ export async function flushOperationalEventOutbox({ now = new Date() } = {}) {
   return outboxFlush;
 }
 
-export async function sendOperationalEvent(event) {
+export async function sendOperationalEvent(event, { verifyPersistence = false } = {}) {
   const url = cleanEnv("OPS_ALERT_WEBHOOK_URL");
   const token = cleanEnv("OPS_ALERT_WEBHOOK_TOKEN");
   if (!url || !token) return { ok: false, skipped: true };
+  if (verifyPersistence) {
+    try {
+      const target = new URL(url);
+      if (target.protocol !== "https:" || target.pathname !== "/v1/ops/events"
+          || target.username || target.password || target.search || target.hash) return { ok: false, skipped: true };
+    } catch { return { ok: false, skipped: true }; }
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
   try {
@@ -95,9 +102,30 @@ export async function sendOperationalEvent(event) {
         occurred_at: new Date().toISOString(),
         ...event,
       }),
+      ...(verifyPersistence ? { redirect: "error" } : {}),
       signal: controller.signal,
     });
-    return { ok: response.ok, status: response.status };
+    if (!verifyPersistence) return { ok: response.ok, status: response.status };
+    if (response.status !== 202 || !response.body) return { ok: false, status: response.status };
+    // HIVE's bounded event response may contain the redacted payload. Accept
+    // only the exact durable acknowledgement; HTTP 202 by itself is not proof.
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let bytes = 0, body = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 24_576) {
+        await reader.cancel();
+        return { ok: false, status: response.status };
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    const ack = JSON.parse(body + decoder.decode());
+    const persisted = ack?.ok === true && ack.accepted === true && ack.persisted === true
+      && ack.event?.event_id === event.event_id;
+    return { ok: persisted, persisted, status: response.status };
   } catch (error) {
     warn("ops.alert.delivery.fail", { errorName: error?.name || "Error" });
     return { ok: false, error: error?.name || "Error" };

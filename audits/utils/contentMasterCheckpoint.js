@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { validateCommsAdvisory } from "./contentMasterCommsAdvisory.js";
 import { getObjectAsTextWithMetadata, putPrivateJson } from "../../services/shared/utils/r2-client.js";
 import { auditKeyFromPublicUrl, readAuditJson } from "./publishAuditArtifacts.js";
 import { safeMonthlyAuditSession } from "./monthlyAuditRecovery.js";
@@ -43,7 +44,7 @@ export const contentFinalisationStore = {
 };
 
 export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
-  mediaEvidence, generatedAt, capturedAt = new Date().toISOString() }) {
+  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory }) {
   contentFinalisationKeys(sessionId, auditMonth);
   const references = [];
   for (const name of SOURCE_NAMES) {
@@ -64,7 +65,8 @@ export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sour
   }
   const value = { schemaVersion: "content-source-snapshot/v1", validationPolicy: CONTENT_FINALISATION_POLICY.version,
     reportSchema: CONTENT_FINALISATION_POLICY.reportSchema, sessionId, auditMonth, generatedAt, capturedAt,
-    sourceSessions, references, sources, podcastGrowth, visualQuality, mediaEvidence };
+    sourceSessions, references, sources, podcastGrowth, visualQuality, mediaEvidence,
+    ...(commsAdvisory === undefined ? {} : { commsAdvisory: validateCommsAdvisory(commsAdvisory, capturedAt) }) };
   return { ...value, digest: contentEvidenceDigest(value) };
 }
 

@@ -1,3 +1,4 @@
+import { deliverOperationsGovernanceHandoff } from "./intelligence/operationsGovernanceHandoff.js";
 import { buildShadowGovernance } from "../shared/intelligence/shadowGovernance.js";
 import { weeklyConfidencePromotionCheckpoint } from "./intelligence/confidenceCandidateReplay.js";
 import { sha256Hex, stableId } from "./domain/ids.js";
@@ -472,7 +473,16 @@ export class CommsHubHousekeepingService {
       const failedStages = stages.filter((stage) => !stage.ok).map((stage) => stage.name);
       const status = failedStages.length ? "partial" : "complete";
       const completedAt = new Date().toISOString();
-      await this.context.housekeepingRepository.finishRun({ id, status, stages, completedAt });
+      const retainedRun = await this.context.housekeepingRepository.finishRun({ id, status, stages, completedAt });
+      let governanceHandoff = null;
+      if (runType === "daily" && !dryRun && this.context.config.intelligenceGovernanceHandoffEnabled === true
+          && this.context.config.intelligenceLedgerEnabled === true && retainedRun?.id === id) {
+        const telemetry = stages.find(s => s.name === "telemetry" && s.ok === true && s.reused !== true);
+        if (telemetry?.operations?.state === "observed") {
+          governanceHandoff = await deliverOperationsGovernanceHandoff(telemetry.operations, { occurredAt: completedAt })
+            .catch(() => ({ state: "unverified" }));
+        }
+      }
       await this.context.auditService.record({
         actor,
         role: "admin",
@@ -480,7 +490,8 @@ export class CommsHubHousekeepingService {
         objectType: "housekeeping_run",
         objectId: id,
         outcome: failedStages.length ? "failed" : "success",
-        details: { runType, windowKey: key, dryRun, resumed: Boolean(begun.resumed), failedStages },
+        details: { runType, windowKey: key, dryRun, resumed: Boolean(begun.resumed), failedStages,
+          ...(governanceHandoff ? { governanceHandoff } : {}) },
       }).catch(() => null);
       return {
         ok: failedStages.length === 0,
@@ -492,6 +503,7 @@ export class CommsHubHousekeepingService {
         resumed: Boolean(begun.resumed),
         startedAt,
         completedAt,
+        ...(governanceHandoff ? { governanceHandoff } : {}),
         stages,
         failedStages,
       };

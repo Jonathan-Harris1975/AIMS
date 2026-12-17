@@ -22,10 +22,25 @@ AIMS is authoritative; the existing AIMS-UI integration continues to use authent
 
 ## Governance handoff
 
-Supply the redacted, retained run/time and evidence classification to RAMS as advisory audit input through its existing governed intake. Do not dispatch a source-code remediation solely from an operational count. HIVE retains ownership of skill registration, action approval and exact-head protected merges. This change does not write its private skill manifest or register an executable capability without the established HIVE review. Any cheaper-model or failover change requires measured reliability, quality and cost on the allowed privacy route and must pass the existing replay and promotion gates. There is no automatic routing change or substitute budget.
+Three flags are independently default-off. None is enabled by merging or deploying.
+
+The environment example for this change is intentionally separate from the existing production deployment profiles:
+
+```dotenv
+COMMS_HUB_INTELLIGENCE_GOVERNANCE_HANDOFF_ENABLED=false
+COMMS_HUB_INTELLIGENCE_RAMS_ADVISORY_ENABLED=false
+COMMS_HUB_PROVIDER_ROUTING_SHADOW_ENABLED=false
+```
+
+
+| Path | Evidence contract | Safety and rollback |
+| --- | --- | --- |
+| HIVE operations | `COMMS_HUB_INTELLIGENCE_GOVERNANCE_HANDOFF_ENABLED` plus ledger capture. On an ordinary non-dry daily run, after the exact housekeeping record is retained, forward only the allowlisted aggregate counts to the existing HTTPS HIVE operations endpoint. One stable advisory event ID is updated rather than opening a new incident each day. Distinguish exact persistent acknowledgement from HTTP 202, memory-only acceptance, mismatch or missing configuration. Record the outcome in the AIMS housekeeping audit. | The fixed status is `observed`, not a failure signal; no repair lease, approval, campaign change or personal data can be emitted. Disable the flag to stop the handoff. HIVE's central executable skill catalogue is not mutated by AIMS. |
+| RAMS audit input | `COMMS_HUB_INTELLIGENCE_RAMS_ADVISORY_ENABLED` plus ledger capture. A recent retained daily operations observation can contribute fixed `future_guidance` entries to the existing sealed monthly content audit artifact. | No additional RAMS dispatch, files to edit, code fix, model prompt input or schedulers. Turn off the flag; do not rewrite previously sealed evidence. |
+| Provider routing | `COMMS_HUB_PROVIDER_ROUTING_SHADOW_ENABLED`. The existing authenticated provider-health response can recommend a configured backup for controlled review using recent standard-path validator success, exact model identity, capacity failures, latency and explicit returned costs. Only the first two distinct approved free slots on the Comms Hub triage/summary privacy chain qualify. Model replacements, missing costs, relaxed/incompatible responses and stale evidence do not inherit confidence. | Existing thresholds, provider order, paid budget, reservations, privacy rules and Outreach are untouched. No training call, probe, retry or promotion is created. Evidence is replica-local and bounded. Disable the flag or revert. Enable or approve any production routing change separately through the existing policy with an independent quality evaluation. |
 
 ## Acceptance boundaries
 
 - **Repository/drills:** exact evidence gating, expired versus active lease, duplicate-worker close, bounded batch, disabled/preview/dry-run modes and incomplete cost evidence are covered by the runbook regression suite. The repo release gates and exact deployment receipts are checked separately.
-- **Operationally pending:** live controlled repair exercise (no production fault injection), authorised registration of any new HIVE skill or RAMS automated import, provider routing or budget changes supported by controlled evidence, audited cost per resolved item, and proof of improvement over a qualifying 90-day period. Retain previous privacy, Outreach and backup/restore blockers separately; this runbook does not resolve them.
+- **Operationally pending:** live controlled repair exercise (no production fault injection), durable HIVE readback and RAMS consumption under separately authorised rollout, any central executable HIVE skill registration, independently validated provider promotion or budget changes, audited cost per resolved item, and proof of improvement over a qualifying 90-day period. Retain previous privacy, Outreach and backup/restore blockers separately; this runbook does not resolve them.
 - **Owner sign-off:** only the owner can accept the operational evidence. A merged PR, configured flag, or short deployment smoke is not that sign-off.
