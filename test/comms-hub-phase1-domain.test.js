@@ -330,6 +330,7 @@ test("Migration manifest requires all delivered Comms Hub phases", () => {
     "0036_intelligence_confidence_score",
     "0037_intelligence_governed_lessons",
     "0038_outreach_reply_shadow_observations",
+    "0039_intelligence_confidence_candidate_decision",
   ]);
 });
 

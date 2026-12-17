@@ -1721,7 +1721,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async recordAutonomyOutcome({ conversationId, channel, outcome, reason = null, at = nowIso(),
     ledgerEnabled = false, sourceRef = null, intentCode = "unknown", policyVersion = null,
-    riskBand = "unknown", confidenceBand = "unknown", confidenceScore = null }) {
+    riskBand = "unknown", confidenceBand = "unknown", confidenceScore = null, confidenceCandidateDecision = null }) {
     if (!['held_for_review', 'auto_sent'].includes(outcome)) throw new TypeError('Invalid autonomy outcome.');
     const allowedChannels = ['chat', 'email', 'form', 'facebook', 'instagram', 'youtube', 'linkedin', 'x', 'threads', 'tiktok'];
     const allowedReasons = ['low_confidence', 'attachment_review', 'approval_required', 'safety_or_conduct', 'missing_information', 'automation_disabled', 'rate_limited'];
@@ -1751,6 +1751,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         const safeRisk = ["low","medium","high","unknown"].includes(riskBand) ? riskBand : "unknown";
         const safeConfidence = ["low","medium","high","unknown"].includes(confidenceBand) ? confidenceBand : "unknown";
         const exactConfidence = Number.isFinite(confidenceScore) && confidenceScore >= 0 && confidenceScore <= 1 ? confidenceScore : null;
+        const counterfactual = outcome === "auto_sent" && policyVersion === "smart-response/v3" && exactConfidence !== null
+          && ["v1_keep","v1_hold"].includes(confidenceCandidateDecision) ? confidenceCandidateDecision : null;
         const conversationRows = rows(await this.d1.query(`SELECT c.contact_id, p.primary_email
           FROM comms_hub_conversations c LEFT JOIN comms_hub_contacts p ON p.id=c.contact_id WHERE c.id=?`, [conversationId]));
         const contactId = conversationRows[0]?.contact_id || null;
@@ -1761,12 +1763,13 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         if (suppressed) return { recorded: false, suppressed: true };
         const statements = [
           { sql: `INSERT OR IGNORE INTO comms_hub_decision_records
-            (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,parameter_version,confidence_score,occurred_at)
-            SELECT ?,'comms_hub',?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+            (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,parameter_version,
+             confidence_score,confidence_candidate_decision,occurred_at)
+            SELECT ?,'comms_hub',?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
               SELECT 1 FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?)`,
             params: [decisionId,safeChannel,safeIntent,outcome === "auto_sent" ? "autonomous" : "held",outcome,safeRisk,safeConfidence,
               typeof policyVersion === "string" && policyVersion.trim() ? policyVersion.trim().slice(0,80) : null,
-              PARAMETER_SET_VERSION,exactConfidence,at,actionRef] },
+              PARAMETER_SET_VERSION,exactConfidence,counterfactual,at,actionRef] },
           { sql: `INSERT OR IGNORE INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at)
             SELECT ?,'source_action',?,? WHERE EXISTS (SELECT 1 FROM comms_hub_decision_records WHERE decision_id=?)`,
             params: [decisionId,actionRef,at,decisionId] },
@@ -1951,8 +1954,9 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     // action per linked contact across the whole window, not per day.
     const exact = rows(await this.d1.query(`WITH exact_candidates AS (
       SELECT d.decision_id,d.service_key,d.channel,d.intent_code,d.risk_band,d.policy_version,
-        d.confidence_score,d.occurred_at,
-        (SELECT min(l.subject_ref) FROM comms_hub_decision_subject_links l
+        d.confidence_score,d.confidence_candidate_decision,d.parameter_version,d.occurred_at,
+        (SELECT CASE WHEN COUNT(DISTINCT l.subject_ref)=1 THEN NULLIF(min(l.subject_ref),'') END
+          FROM comms_hub_decision_subject_links l
           WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact') AS subject_ref,
         (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
           AND o.source_class='operator' AND o.trust_level='authoritative'
@@ -1968,7 +1972,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     ), unique_subject AS (
       SELECT *,ROW_NUMBER() OVER (PARTITION BY subject_ref ORDER BY occurred_at,decision_id) AS subject_rank
       FROM exact_candidates WHERE subject_ref IS NOT NULL AND outcome IS NOT NULL
-    ) SELECT service_key,channel,intent_code,risk_band,policy_version,confidence_score,
+    ) SELECT service_key,channel,intent_code,risk_band,policy_version,parameter_version,confidence_score,confidence_candidate_decision,
       CASE WHEN outcome='resolved' THEN 1 ELSE 0 END AS label,
       CASE WHEN substr(subject_ref,-1) IN ('0','1','2','3','4','5','6','7') THEN 'holdout' ELSE 'training' END AS partition
       FROM unique_subject WHERE subject_rank=1 ORDER BY occurred_at,decision_id LIMIT ?`, [from,to,safeLimit+1]));

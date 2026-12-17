@@ -112,13 +112,20 @@ export function buildSmartResponseIntelligence({
     && clamp(intent?.confidence) >= Number(config.smartResponseChatMinimumConfidence ?? PARAMETER_REGISTRY.smartResponseChatMinimumConfidence.baseline)
     && (!evidenceRequired || hasEvidence)
     && Number(moderation?.severity || 0) < 0.2;
-  const autonomousEligible = channelAutoSendEnabled
+  const eligibleAtGeneralThreshold = minimumConfidence => channelAutoSendEnabled
     && !humanReview
     && !clarificationRequired
     && (safeFormDeliveryEligible || safeDirectResponseEligible
-      || clamp(intent?.confidence) >= Number(config.smartResponseMinimumConfidence ?? PARAMETER_REGISTRY.smartResponseMinimumConfidence.baseline))
+      || clamp(intent?.confidence) >= minimumConfidence)
     && (!evidenceRequired || hasEvidence || safeFormDeliveryEligible)
     && Number(moderation?.severity || 0) < 0.2;
+
+  const generalThreshold = Number(config.smartResponseMinimumConfidence ?? PARAMETER_REGISTRY.smartResponseMinimumConfidence.baseline);
+  const autonomousEligible = eligibleAtGeneralThreshold(generalThreshold);
+  // Persist no model input for this diagnostic: only the result of the exact counterfactual predicate.
+  const confidenceCandidateDecision = config.intelligenceLedgerEnabled === true && config.intelligenceShadowEnabled === true
+    && generalThreshold === 0.86 && autonomousEligible
+    ? (eligibleAtGeneralThreshold(0.88) ? "v1_keep" : "v1_hold") : null;
 
   return Object.freeze({
     enabled: config.smartResponseEnabled !== false,
@@ -129,6 +136,7 @@ export function buildSmartResponseIntelligence({
     clarificationRequired,
     humanReviewRequired: humanReview,
     autonomousEligible,
+    ...(confidenceCandidateDecision ? { confidenceCandidateDecision } : {}),
     channelAutoSendEnabled,
     businessRisk,
     safeClarificationEligible,
