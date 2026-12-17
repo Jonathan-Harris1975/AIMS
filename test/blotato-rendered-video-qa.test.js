@@ -148,3 +148,11 @@ test("finished-video QA times out when a media body stalls after headers", async
   assert.equal(result.reason, "qa_deadline_exceeded");
   assert.deepEqual(result.hardDefects, ["missing_rendered_video_qa_evidence"]);
 });
+
+test("finished-video QA requires the real decision, not a prohibited likeness or child", () => {
+  const prompt = buildRenderedVideoQaPrompt({ article: { title: "Families check a chatbot link" } });
+  assert.match(prompt, /relevant adult viewpoint with concrete, matching action/);
+  assert.match(prompt, /Do not require a child or likeness in-frame/);
+  assert.match(prompt, /Generic proxies and off-topic scenes are still defects/);
+  assert.match(prompt, /Hard defects include seriously off-topic visuals/);
+});

@@ -1619,6 +1619,14 @@ const FRIDAY_RECOVERY_COMPOSITIONS = [
   "Show the affected person carrying out the real next action, with the observed result as the sole focal point.",
 ];
 
+// Thursday recovery changes the rejected treatment, not the approved subject.
+const THURSDAY_RECOVERY_COMPOSITIONS = [
+  "Frame the exact AI-assisted decision at the point of use; show one operator and one defocused, textless state cue, not an ordinary paperwork review.",
+  "Show the person acting on the concrete AI-detected exception in its real sector setting; make the resulting action, not a monitor or document, the focal point.",
+  "Use a side-on documentary view of the named operational task and its visible AI-assisted outcome; keep all paperwork and interface text out of frame.",
+  "Show the exact AI-assisted result being verified before handoff; isolate the real decision in one grounded scene, with no forms, labels or UI panels.",
+];
+
 export function buildDailyLaneArtworkPrompt({ laneKey = "", post = {}, verifiedQuote = null, operationAttempt = 1 } = {}) {
   if (laneKey === "monday") return buildMondayArtworkPrompt({ verifiedQuote, post });
 
@@ -1678,10 +1686,10 @@ them into one real physical action, decision or consequence.",
     ],
     thursday: [
       "THURSDAY — REAL-WORLD CASE STUDY.",
-      "Show the named industry or operational environment and the concrete task from the post.",
-      "Prefer authentic physical context: hospital, factory, bank operations, logistics, laboratory, retail, energy, legal or other sector-specific environments when supported by the copy.",
-      "A before-and-after or comparison composition is allowed when it explains the operational improvement more clearly.",
-      "Keep AI as supporting machinery, not a floating abstract symbol.",
+      "Show one concrete AI-assisted action from the post in the named operational setting, with a specific visible decision or result from that same action.",
+      "Use a sector-specific physical cue from the post. A generic office, operator reviewing paperwork, or decorative machinery is not enough to establish the setting or mechanism.",
+      "Keep forms, signs and labels out of view. If an essential device is visible, show only a defocused, textless state cue, never pseudo-text, dashboards or interface panels.",
+      "Use one documentary scene, not a before-and-after layout. Do not invent equipment, steps, results or software capabilities.",
     ],
     friday: [
       "FRIDAY — SOURCE-SPECIFIC SYSTEMS DECISION.",
@@ -1708,12 +1716,23 @@ them into one real physical action, decision or consequence.",
     ],
   };
 
-  const recoveryComposition = laneKey === "friday" && Number.isInteger(operationAttempt) && operationAttempt >= 2
+  const isRecovery = Number.isInteger(operationAttempt) && operationAttempt >= 2;
+  const fridayComposition = laneKey === "friday" && isRecovery
     ? FRIDAY_RECOVERY_COMPOSITIONS[(operationAttempt - 2) % FRIDAY_RECOVERY_COMPOSITIONS.length]
     : null;
+  const thursdayComposition = laneKey === "thursday" && isRecovery
+    ? THURSDAY_RECOVERY_COMPOSITIONS[(operationAttempt - 2) % THURSDAY_RECOVERY_COMPOSITIONS.length]
+    : null;
+  if (laneKey === "thursday") {
+    // The image provider may truncate the brief. Put the case mechanism and
+    // repair direction before the long post context and generic brand guidance.
+    return [common[0],
+      ...(thursdayComposition ? [`Alternate Thursday composition: ${thursdayComposition} Adapt it only to actions and outcomes supported by this post.`] : []),
+      ...directions.thursday, ...common.slice(1)].join(" ");
+  }
   return [...common.slice(0, 2),
-    ...(recoveryComposition ? [
-      `Alternate Friday composition: ${recoveryComposition}`,
+    ...(fridayComposition ? [
+      `Alternate Friday composition: ${fridayComposition}`,
       "For software, never depict servicing electronics, swapping parts, cables, printed paperwork, or physical controls as a substitute for the decision.",
     ] : []),
     ...(directions[laneKey] || directions.thursday), ...common.slice(2)].join(" ");

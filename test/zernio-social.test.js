@@ -221,6 +221,15 @@ benchmarks practical at scale, while her later work has kept human-centred AI fi
       firstComment: "",
       spotlightPerson: "Fei-Fei Li",
     });
+  } else if (joined.includes("Lane: Thursday Industry AI")) {
+    content = JSON.stringify({
+      title: "AI mismatch detection in bank onboarding",
+      topic: "AI mismatch detection in bank onboarding",
+      content: "AI-assisted extraction flags mismatches during bank onboarding. " +
+        "A case reviewer does a quality check on the disputed entry against the original before approval and keeps the decision with a human. " +
+        "It is a useful example of AI supporting a specific operational check rather than making the final onboarding decision.",
+      firstComment: "",
+    });
   } else if (joined.includes("Lane: Tuesday Tech Talk")) {
     content = JSON.stringify({
       title: "Tuesday Tech Talk",
@@ -705,6 +714,54 @@ test("Tuesday lane uses the updated brand-safe hashtag set", async () => {
   assert.match(result.post.content, /#AIExplained/);
   assert.match(result.post.content, /#ArtificialIntelligence/);
   assert.match(result.post.content, /#PracticalAI/);
+});
+
+
+test("Thursday recovery blocks rejected artwork, then schedules one fresh approved image for the original slot", async () => {
+  restoreEnv();
+  applyBaseEnv();
+  process.env.OPENROUTER_API_BASE = mockBase;
+  process.env.ZERNIO_API_BASE_URL = mockBase;
+  process.env.ZERNIO_API_KEY = testCredential("zernio-generated-art");
+  process.env.ZERNIO_REQUIRED_PLATFORMS = "facebook,instagram";
+  process.env.ZERNIO_VALIDATE_TARGET_ACCOUNTS = "true";
+  const mod = await import(`../services/zernio/utils/socialScheduler.js?zernio-thursday-artwork=${Date.now()}`);
+  const { nextWeekdayDateString } = await import("../services/zernio/utils/date.js");
+  const publishDate = nextWeekdayDateString("thursday", "Europe/London", new Date(Date.now() + 86_400_000));
+  const artworkCalls = [];
+  const approvedUrl = "https://images.jonathan-harris.online/zernio/thursday/generated-qa-safe.png";
+  const options = {
+    publishDate,
+    profileName: "General",
+    accountId: "ALL",
+    artworkFactory: async (input) => {
+      artworkCalls.push(input);
+      return artworkCalls.length === 1
+        ? { ok: false, error: "Rendered text on a non-text brief", imageStatus: "generation-failed" }
+        : { ok: true, imageStatus: "generated", fallback: false, publicUrl: approvedUrl };
+    },
+  };
+  await assert.rejects(mod.buildAndScheduleDailyLane("thursday", { ...options, operationAttempt: 1 }), /Rendered text/);
+  assert.equal(scheduledRequests.length, 0);
+  const result = await mod.buildAndScheduleDailyLane("thursday", { ...options, operationAttempt: 2 });
+  assert.equal(result.scheduled, true);
+  assert.equal(result.scheduledDateTime, `${publishDate} 12:20`);
+  assert.equal(result.scheduleVerification.matchesOriginalTime, true);
+  assert.equal(artworkCalls.length, 2);
+  assert.equal(artworkCalls[0].sessionId, artworkCalls[1].sessionId);
+  assert.ok(artworkCalls.every(i => i.allowFallback === false));
+  assert.doesNotMatch(artworkCalls[0].prompt, /Alternate Thursday composition/);
+  assert.match(artworkCalls[1].prompt, /Alternate Thursday composition/);
+  assert.equal(scheduledRequests.length, 1);
+  assert.equal(scheduledRequests[0].body.mediaItems[0].url, approvedUrl);
+  assert.deepEqual(scheduledRequests[0].body.platforms, [
+    { platform: "facebook", accountId: "fb-page-1" },
+    { platform: "instagram", accountId: "ig-account-1" },
+  ]);
+  const duplicate = await mod.buildAndScheduleDailyLane("thursday", { ...options, operationAttempt: 3 });
+  assert.equal(duplicate.duplicatePrevented, true);
+  assert.equal(scheduledRequests.length, 1);
+  assert.equal(artworkCalls.length, 2);
 });
 
 test("Sunday spotlight rejects topic labels masquerading as people", async () => {

@@ -7,7 +7,7 @@ import { getOperationalExcellenceSnapshot } from "../shared/utils/operationalExc
 import { getCachedVisualQualityEvidence } from "../blotato/utils/visualQualityEvidence.js";
 import { collectPodcastGrowthSnapshot, readLatestPodcastGrowthSnapshot, podcastGrowthReadiness } from "../podcast-growth/organicDiscovery.js";
 import { getBookSalesEvidence } from "../podcast-growth/bookSalesEvidence.js";
-import { assessAsyncTaskOutcome, extractAsyncStatusUrl, waitForAsyncOperation } from "./asyncOperation.js";
+import { assessAsyncTaskOutcome, extractAsyncStatusUrl, operationAsyncTimeoutMs, waitForAsyncOperation } from "./asyncOperation.js";
 import { getWebsiteAuditReadiness } from "../../audits/utils/websiteAuditReadiness.js";
 import {
   classifyOperationDuplicate,
@@ -462,7 +462,9 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
   const sessionId = taskSessionId(job, name);
   const idempotencyKey = `ops:${job?.executionId || job?.id || "run"}:${name}`;
   const payload = { ...body, sessionId };
-  if (name === "zernio-friday") payload.operationAttempt = Math.min(8, Math.max(1, Number(job?.attempt || 1)));
+  if (name === "zernio-thursday" || name === "zernio-friday") {
+    payload.operationAttempt = Math.min(8, Math.max(1, Number(job?.attempt || 1)));
+  }
   if (name === "podcast") {
     payload.targetMinutes = 65;
     payload.date = sessionId.replace(/^TT-/, "");
@@ -512,6 +514,9 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
       signal: controller.signal,
     });
     const text = await response.text();
+    // The dispatch/body-read deadline must not relabel a timeout while
+    // merely observing an already-accepted durable child.
+    clearTimeout(timeout);
     let result = null;
     try { result = text ? JSON.parse(text) : null; } catch { result = text.slice(0, 1000); }
 
@@ -541,7 +546,7 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
         statusUrl,
         token,
         pollIntervalMs: Math.max(1_000, Number(process.env.AIMS_OPERATION_ASYNC_POLL_INTERVAL_MS || 15_000)),
-        timeoutMs: Math.max(60_000, Number(process.env.AIMS_OPERATION_ASYNC_JOB_TIMEOUT_MS || 21_600_000)),
+        timeoutMs: operationAsyncTimeoutMs(path),
         requestTimeoutMs: Math.max(5_000, Number(process.env.AIMS_OPERATION_ASYNC_REQUEST_TIMEOUT_MS || 60_000)),
         maxConsecutiveErrors: Math.max(1, Number(process.env.AIMS_OPERATION_ASYNC_MAX_POLL_ERRORS || 8)),
         notFoundGraceMs: Math.max(0, Number(process.env.AIMS_OPERATION_ASYNC_NOT_FOUND_GRACE_MS || 120_000)),
@@ -600,10 +605,15 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
       path,
       ok: false,
       sessionId,
-      error: error?.name === "AbortError" || controller.signal.aborted
+      error: controller.signal.aborted
         ? "operation-dispatch-timeout"
         : (error?.message || String(error)),
       errorCode: error?.code || null,
+      ...(error?.code === "AIMS_OPERATION_ASYNC_TIMEOUT" ? {
+        reason: "async-child-observation-timeout",
+        statusUrl: error.statusUrl,
+        asyncPollErrors: error.pollErrors,
+      } : {}),
     };
   } finally {
     clearTimeout(timeout);
