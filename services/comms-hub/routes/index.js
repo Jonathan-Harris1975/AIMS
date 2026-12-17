@@ -1,7 +1,7 @@
 import { readOutreachReplyAttribution } from "../../outreach/intelligence/replyAttribution.js";
 import { readOutreachDeliveryEvidence } from "../../outreach/intelligence/deliveryEvidence.js";
 import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
-import { readHumanTouchEvidence } from "../intelligence/humanTouchEvidence.js";
+import { readHumanTouchEvidence, recordVerifiedOwnerAction } from "../intelligence/humanTouchEvidence.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
@@ -498,13 +498,17 @@ export function createCommsHubRouter({
     try {
       const conversationId = validConversationId(req.params.conversationId);
       if (!conversationId) throw new CommsHubError(400, "conversation_id_invalid", "Conversation ID is invalid.");
+      const context = contextProvider();
       const result = await executeSocialAction({
         conversationId,
         action: req.params.action,
         body: req.body || {},
         idempotencyKey: req.get("idempotency-key"),
-        context: contextProvider(),
+        context,
       });
+      if (req.params.action === "reply" && result.duplicate === false) {
+        await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId, action: "manual_reply" });
+      }
       recordProviderOutcome({
         routeKey: `comms-hub:social-action:${req.params.action}`,
         provider: "zernio",
@@ -700,13 +704,15 @@ export function createCommsHubRouter({
     try {
       const approvalId = boundedId(req.params.approvalId, "apr");
       if (!approvalId) throw new CommsHubError(400, "approval_id_invalid", "Approval ID is invalid.");
+      const context = contextProvider();
       const approval = await decideApproval({
-        repository: contextProvider().aiRepository,
+        repository: context.aiRepository,
         approvalId,
         decision: req.body?.decision,
         decidedBy: authenticatedActor(req),
         reason: req.body?.reason,
       });
+      await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId: approval?.conversation_id, action: "approval_decision" });
       return res.status(200).json({ ok: true, service: "comms-hub", approval });
     } catch (error) { next(error); }
   });
@@ -770,7 +776,11 @@ export function createCommsHubRouter({
     try {
       const draftId = boundedId(req.params.draftId, "drf");
       if (!draftId) throw new CommsHubError(400, "reply_draft_id_invalid", "Reply draft ID is invalid.");
-      const result = await sendReplyDraft({ draftId, context: contextProvider() });
+      const context = contextProvider();
+      const result = await sendReplyDraft({ draftId, context });
+      if (result.duplicate === false && result.draft?.status === "sent") {
+        await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId: result.draft.conversation_id, action: "manual_reply" });
+      }
       return res.status(200).json({ ok: true, service: "comms-hub", ...result });
     } catch (error) { next(error); }
   });
@@ -1190,11 +1200,15 @@ export function createCommsHubRouter({
   });
 
   router.post("/conversations/:conversationId/email", permit("send_reply"), async (req, res, next) => {
-    try { const result = await contextProvider().emailService.send({ conversationId: req.params.conversationId, bodyText: req.body?.bodyText, bodyHtml: req.body?.bodyHtml,
+    try { const context = contextProvider(); const result = await context.emailService.send({ conversationId: req.params.conversationId, bodyText: req.body?.bodyText, bodyHtml: req.body?.bodyHtml,
        subject: req.body?.subject, recipients: req.body?.recipients || [], cc: req.body?.cc || [], attachments: [], attachmentIds: req.body?.attachmentIds || [],
           idempotencyKey: req.get("idempotency-key"), manualReply: true, outreachOperator: req.body?.outreachReplyMessageId ? {
             identity: req.commsIdentity, messageId: boundedId(req.body.outreachReplyMessageId, "msg"),
-          } : null }); return res.json({ ok: true, ...result }); }
+          } : null });
+      if (result.duplicate === false && result.providerMessageId && !req.body?.outreachReplyMessageId) {
+        await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId: req.params.conversationId, action: "manual_reply" });
+      }
+      return res.json({ ok: true, ...result }); }
     catch (error) { next(error); }
   });
 
@@ -1215,13 +1229,23 @@ export function createCommsHubRouter({
   });
 
   router.post("/conversations/:conversationId/chat", permit("send_reply"), async (req, res, next) => {
-    try { const result = await contextProvider().chatService.send({ conversationId: req.params.conversationId, message: req.body?.message, idempotencyKey: req.get(
-      "idempotency-key") }); return res.json({ ok: true, ...result }); }
+    try { const context = contextProvider(); const result = await context.chatService.send({ conversationId: req.params.conversationId,
+      message: req.body?.message, idempotencyKey: req.get("idempotency-key") });
+      if (result.duplicate === false && result.providerMessageId) {
+        await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId: req.params.conversationId, action: "manual_reply" });
+      }
+      return res.json({ ok: true, ...result }); }
     catch (error) { next(error); }
   });
 
   router.post("/conversations/:conversationId/chat/takeover", permit("human_takeover"), async (req, res, next) => {
-    try { return res.json({ ok: true, session: await contextProvider().chatService.takeover({ conversationId: req.params.conversationId, mode: req.body?.mode, actor: req.commsIdentity.actor }) }); }
+    try { const context = contextProvider(); const session = await context.chatService.takeover({
+      conversationId: req.params.conversationId, mode: req.body?.mode, actor: req.commsIdentity.actor,
+    });
+      if (req.body?.mode === "human" && session?.mode === "human") {
+        await recordVerifiedOwnerAction(context, req.commsIdentity, { conversationId: req.params.conversationId, action: "human_takeover" });
+      }
+      return res.json({ ok: true, session }); }
     catch (error) { next(error); }
   });
 
