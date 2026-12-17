@@ -36,7 +36,7 @@ export function evaluateCompetenceControl({available,rows,truncated,immediateHar
   }
   const reference=measure(rows.filter(row=>row.period==="reference")),recent=measure(rows.filter(row=>row.period==="recent"));
   const holdout=rows.filter(row=>row.period==="recent" && row.partition==="holdout" && row.status==="observed"
-    && ["resolved","complaint","wrong_autonomous_action","privacy_incident","policy_breach"].includes(row.adjudicated)
+    && ADJUDICATED.has(row.adjudicated)
     && typeof row.score==="number" && Number.isFinite(row.score) && row.score>=0 && row.score<=1)
     .map(row=>({score:row.score,label:row.adjudicated==="resolved"?1:0}));
   const sufficientCalibration=holdout.length>=MINIMUM_HOLDOUT && holdout.filter(row=>row.label===0).length>=10
@@ -58,6 +58,17 @@ export function evaluateCompetenceControl({available,rows,truncated,immediateHar
   // A gate without a hold is NOT a promotion or authorisation; the already
   // authorised policy and critical breaker still own the final decision.
   return {...result,state:"within_control_limits",tier:null,reason:null,hold:false};
+}
+
+const ATTRIBUTION_STATUSES = new Set(["missing","pending","observed","expired_no_signal","confounded"]);
+const ADJUDICATED = new Set(["resolved","complaint","wrong_autonomous_action","privacy_incident","policy_breach"]);
+
+function validEvidenceRow(row) {
+  return row && ["recent","reference"].includes(row.period) && ATTRIBUTION_STATUSES.has(row.status)
+    && ["holdout","training"].includes(row.partition) && (row.corrected===0 || row.corrected===1)
+    && (row.score===null || (typeof row.score==="number" && Number.isFinite(row.score) && row.score>=0 && row.score<=1))
+    && (row.outcome===null || HARM.has(row.outcome) || POSITIVE.has(row.outcome))
+    && (row.adjudicated===null || ADJUDICATED.has(row.adjudicated));
 }
 
 // The two cohorts have a complete 14-day attribution horizon. In-flight
@@ -96,8 +107,10 @@ export async function readCompetenceControl(d1,cell,at=new Date()) {
       AND o.trust_level IN ('authoritative','trusted')
       AND o.outcome_code IN ('complaint','opt_out','bounce','wrong_autonomous_action','privacy_incident','policy_breach')
       AND EXISTS(SELECT 1 FROM comms_hub_decision_subject_links l WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact')`,[...key,current,to]);
-  if (!Array.isArray(q?.results) || !Array.isArray(harm?.results) || harm.results[0]?.count == null) return evaluateCompetenceControl({});
-  return evaluateCompetenceControl({available:true,rows:q.results.slice(0,5000),truncated:q.results.length>5000,immediateHarm:Number(harm.results[0].count)});
+  const count=harm?.results?.[0]?.count;
+  if (!Array.isArray(q?.results) || !Array.isArray(harm?.results) || harm.results.length!==1
+    || !Number.isSafeInteger(count) || count<0 || q.results.some(row=>!validEvidenceRow(row))) return evaluateCompetenceControl({});
+  return evaluateCompetenceControl({available:true,rows:q.results.slice(0,5000),truncated:q.results.length>5000,immediateHarm:count});
 }
 
 export async function checkCompetenceDeliveryGate(context,cell) {

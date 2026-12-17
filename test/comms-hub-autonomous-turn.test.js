@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { runInboundConversationAutomation, kickInboundConversationAutomation } from "../services/comms-hub/inboundAutomationService.js";
 import { CommsHubDelayedActionWorker } from "../services/comms-hub/workers/delayedActionWorker.js";
 import { sendReplyDraft } from "../services/comms-hub/replyDraftService.js";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
+import { readCompetenceControl } from "../services/comms-hub/intelligence/competenceControl.js";
+import CommsHubOperationsRepository from "../services/comms-hub/repositories/commsOperationsRepository.js";
+import CommsHubNotificationService from "../services/comms-hub/notificationService.js";
 
 const inbound = (id) => ({ id, direction: "inbound", received_at: "2026-11-30T10:00:00.000Z" });
 
@@ -163,4 +169,99 @@ test("Optional competence control holds an exact autonomous cell at delivery wit
   assert.equal(calls.delivery.length,0);
   await sendReplyDraft({context,draftId:"manual",autonomous:false,scheduledDelivery:true});
   assert.equal(calls.delivery.length,1);
+});
+
+
+test("delivery drill fails closed on broken evidence and cannot override opt-out, review or a critical latch", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const version of COMMS_HUB_REQUIRED_MIGRATIONS) {
+    db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`, import.meta.url), "utf8"));
+  }
+  const at = new Date("2026-12-16T09:00:00.000Z");
+  const cell = { channel: "email", intent: "general_enquiry", risk: "low", policyVersion: "smart-response/v3" };
+  const sqlQuery = (sql, params = []) => ({ results: db.prepare(sql).all(...params) });
+  function seed(phase, monthDay, count) {
+    const day = `2026-${monthDay}T09:00:00.000Z`;
+    const dueAt = new Date(Date.parse(day) + 14 * 86400000).toISOString();
+    for (let i = 0; i < count; i += 1) {
+      const id = `${phase}-${i}`;
+      const outcome = i < 10 ? "complaint" : "resolved";
+      sqlQuery(`INSERT INTO comms_hub_decision_records (decision_id,service_key,channel,intent_code,action_class,decision_code,
+        risk_band,confidence_band,policy_version,confidence_score,occurred_at)
+        VALUES (?,'comms_hub','email','general_enquiry','autonomous','auto_sent','low','high',?,?,?)`,
+      [id, cell.policyVersion, outcome === "resolved" ? 1 : 0, day]);
+      sqlQuery(`INSERT INTO comms_hub_decision_subject_links VALUES (?,'comms_contact',?,?),(?,'source_action',?,?)`,
+      [id, `contact-${id}-0`, day, id, `source-${id}`, day]);
+      sqlQuery("INSERT INTO comms_hub_attribution_projection VALUES (?,'observed',?,?)", [id, dueAt, day]);
+      sqlQuery("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,'operator','authoritative',?)", [`event-${id}`, id, outcome, day]);
+    }
+  }
+  seed("reference", "10-25", 250);
+  seed("recent", "11-20", 250);
+
+  let fault, competenceReads = 0, owner = null, requiresReview = false;
+  const d1 = { async query(sql, params) {
+    if (sql.startsWith("WITH candidate AS")) {
+      competenceReads += 1;
+      if (fault === "outage") throw new Error("simulated SQLite transport outage");
+      const result = sqlQuery(sql, params);
+      if (fault === "truncated") return { results: Array.from({ length: 5001 }, (_, i) => result.results[i % result.results.length]) };
+      if (fault === "row") result.results[0].outcome = { ignored: "unexpected type" };
+      return result;
+    }
+    if (fault === "count" && sql.startsWith("SELECT COUNT(DISTINCT d.decision_id)")) return { results: [{ count: false }] };
+    return sqlQuery(sql, params);
+  } };
+  const { context, conversation, calls } = fixture();
+  context.now = () => at;
+  Object.assign(context.config, { intelligenceCircuitBreakerEnabled: true, intelligenceLedgerEnabled: true,
+    intelligenceShadowEnabled: true, intelligenceCompetenceGateEnabled: true });
+  context.d1 = d1;
+  context.operationsRepository = new CommsHubOperationsRepository(d1);
+  context.operationsRepository.getConversationOperations = async () => ({ operational_status: "open", owner_type: owner });
+  context.operationsRepository.recordAutonomyOutcome = async () => {};
+  context.notificationService = new CommsHubNotificationService({ context });
+  context.aiRepository.getDraft = async id => ({ id, conversation_id: conversation.id, status: requiresReview ? "pending_approval" : "draft",
+    body_text: "private rehearsal draft", risk_level: "low",
+    metadata: { smartLayers: { responseIntelligence: { intentCode: cell.intent, version: cell.policyVersion } } } });
+  const send = id => sendReplyDraft({ context, draftId: id, autonomous: true, scheduledDelivery: true });
+  const baseline = await readCompetenceControl(d1, cell, at);
+  assert.equal(baseline.state, "within_control_limits");
+  assert.equal(baseline.promotionEligible, false);
+
+  for (const [mode, reason] of [["count", "competence_evidence_unavailable"], ["row", "competence_evidence_unavailable"],
+    ["outage", "competence_evidence_unavailable"], ["truncated", "competence_evidence_truncated"]]) {
+    fault = mode;
+    const result = await send(`fault-${mode}`);
+    assert.equal(result.sent, false, mode);
+    assert.deepEqual(result.breaker, { tier: "T0", freeze: true, reason });
+  }
+  const alerts = sqlQuery(`SELECT conversation_id,body_text,email_requested,metadata_json FROM comms_hub_notifications
+    WHERE title='Comms Hub competence hold'`).results;
+  assert.equal(alerts.length, 2);
+  for (const alert of alerts) {
+    assert.equal(alert.conversation_id, null);
+    assert.equal(alert.email_requested, 0);
+    assert.doesNotMatch(JSON.stringify(alert), /private rehearsal draft|cnv-1|contact-|fault-/);
+    assert.deepEqual(Object.keys(JSON.parse(alert.metadata_json)).sort(), ["reason", "scope", "tier"]);
+  }
+
+  fault = null;
+  const reads = competenceReads;
+  conversation.messages[0].body_text = "Please do not reply";
+  assert.equal((await send("opt-out")).reason, "inbound_no_reply_requested");
+  conversation.messages[0].body_text = "";
+  requiresReview = true;
+  await assert.rejects(() => send("needs-review"), { code: "reply_draft_not_sendable" });
+  requiresReview = false;
+  owner = "person";
+  await assert.rejects(() => send("human-owner"), { code: "autonomous_reply_human_assigned" });
+  owner = null;
+  sqlQuery(`INSERT INTO comms_hub_outcome_events VALUES ('critical-latch','reference-0','privacy_incident',
+    'operator','authoritative','2026-10-26T09:00:00.000Z')`);
+  const latched = await send("latched");
+  assert.deepEqual(latched.breaker, { tier: "T0", freeze: true, reason: "critical_guardrail_breach" });
+  assert.equal(competenceReads, reads);
+  assert.deepEqual(calls.delivery, []);
 });
