@@ -8,6 +8,8 @@ import { ControlledGuestOutbox } from "../services/outreach/services/controlledG
 import { scheduledLondonOccurrence } from "../services/outreach/bookFeature/core.js";
 import { runBookFeatureAssessment, resolveWeeklyBook, analysePublishedBook } from "../services/outreach/bookFeature/run.js";
 
+import { analyseCandidateContext } from "../services/outreach/bookFeature/entityAnalysis.js";
+
 function fixture() {
   const db = new DatabaseSync(":memory:");
   db.exec(readFileSync(new URL("../services/comms-hub/migrations/0028_book_feature_outreach.sql", import.meta.url), "utf8"));
@@ -168,10 +170,20 @@ test("scheduled run holds the same weekly book and never dispatches", async (t) 
   const { db, d1 } = fixture(); t.after(() => db.close());
   const repository = new BookFeatureRepository(d1, { now: () => new Date("2026-07-07T08:00:00Z"), leaseId: () => "lease2" });
   const writes = [];
+  let expectedEntity;
   const base = { repository, now: new Date("2026-07-07T08:00:00Z"), resolveBook: async () => ({ book, selection: {} }),
-    analyseEntities: async (items) => ({ entities: items.map((candidate) => ({
-      name: candidate.name, validation: "candidate_unverified",
-    })), classification: "context_classified_identity_unverified", batches: 1 }),
+    analyseEntities: (items) => analyseCandidateContext(items, { request: async (_route, options) => {
+      const [input] = JSON.parse(options.messages[1].content).entities;
+      const fields = { id: input.id, entityType: "company", sentiment: "neutral",
+        mentionType: "discussed", confidence: 80, rationale: "The supplied passage discusses this candidate." };
+      expectedEntity = { ...fields, name: input.name, occurrences: input.occurrences,
+        validation: "candidate_unverified", identityStatus: "unverified", contactStatus: "not_assessed" };
+      return { content: JSON.stringify({ entities: [{ ...fields, extraNote: "not report data",
+        name: "provider supplied name", occurrences: [], validation: "verified", identityStatus: "verified", contactStatus: "eligible" }] }) };
+    } }),
+    researchOrganizations: async () => ({ sources: [] }),
+    verifyOrganizations: async () => ({ organisations: [], verified: 0 }),
+    discoverContacts: async () => assert.fail("No contact discovery is allowed in this fixture"),
     analyse: async () => ({ sha256: "a".repeat(64), totalPages: 10, pagesAnalysed: 10,
       candidates: [{ name: "Acme Group", occurrences: [{ pdfPage: 4, offset: 120,
         nameOffsetInPassage: 0,
@@ -188,6 +200,7 @@ test("scheduled run holds the same weekly book and never dispatches", async (t) 
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM book_feature_evidence WHERE validation='candidate'").get().n, 1);
   assert.equal(Object.hasOwn(first, "privateReportKey"), false);
   assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0][2].entityAnalysis.entities, [expectedEntity]);
   assert.equal((await runBookFeatureAssessment(base)).status, "already_completed");
   const thursday = await runBookFeatureAssessment({ ...base, now: new Date("2026-07-09T08:00:00Z") });
   assert.equal(thursday.campaignId, first.campaignId);
