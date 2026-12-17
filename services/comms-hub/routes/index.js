@@ -1,3 +1,4 @@
+import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
@@ -1487,6 +1488,23 @@ export function createCommsHubRouter({
       const state = await readIntelligenceSelfModel(active, { from, to });
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, state });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/chat-handoff-observations", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "intelligence_chat_handoff_query_invalid", "The chat handoff observation period is fixed.");
+      }
+      const context = contextProvider();
+      const result = await readChatHandoffObservations(context);
+      res.set("Cache-Control", "no-store");
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "intelligence_chat_handoff_observations_read",
+        objectType: "intelligence_chat_handoff_observations", objectId: "current", requestId: req.id || null,
+        details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
     } catch (error) { next(error); }
   });
 
