@@ -10,6 +10,7 @@ import { readCompetenceControl, validCompetenceCell } from "../intelligence/comp
 import express from "express";
 import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
 import { ADJUDICATED_OUTCOMES } from "../intelligence/operatorAdjudication.js";
+import { readContentGapBrief } from "../intelligence/contentGapBrief.js";
 import { log } from "../../../logger.js";
 import { buildCapabilityRegistry, buildIntelligenceState, calculateCompetenceCells } from "../../shared/intelligence/selfModel.js";
 import { recordProviderOutcome } from "../../shared/utils/operationalExcellence.js";
@@ -1457,6 +1458,23 @@ export function createCommsHubRouter({
       ]);
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, metrics, workerHealth, intelligenceSummary });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/content-gap-brief/latest", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "intelligence_content_gap_query_invalid", "The content-gap brief period is fixed.");
+      }
+      const context = contextProvider();
+      const result = await readContentGapBrief(context);
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "intelligence_content_gap_brief_read",
+        objectType: "intelligence_content_gap_brief", objectId: "latest", requestId: req.id || null,
+        details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
     } catch (error) { next(error); }
   });
 
