@@ -154,6 +154,31 @@ export class CommsHubHousekeepingService {
     return { dryRun: false, before, candidates: events.length, archived, objectKey, payloadSha256 };
   }
 
+  async intelligenceOperations({ at, dryRun }) {
+    if (this.context.config.intelligenceLedgerEnabled !== true) return { state: "disabled" };
+    const repository = this.context.housekeepingRepository;
+    const repairEnabled = this.context.config.intelligenceReceiptRepairEnabled === true;
+    const timestamps = { at: at.toISOString(), overdueBefore: isoBefore(at, 1) };
+    const recovery = await repository.recoverReceiptBackedNotifications({ at: timestamps.at, dryRun: dryRun || !repairEnabled });
+    const [backlog, outreachCost, providers] = await Promise.all([
+      repository.delayedActionOperationalCounts(timestamps),
+      repository.observedOutreachCost({ from: timestamps.overdueBefore, to: timestamps.at })
+        .catch(() => ({ state: "unavailable", coverage: null, byCampaign: [] })),
+      this.context.providerHealthService?.status().catch(() => null) ?? null,
+    ]);
+    const providerCounts = Array.isArray(providers?.providers) ? providers.providers.reduce((counts, item) => {
+      const status = ["healthy", "degraded", "unavailable", "rate_limited"].includes(item.status) ? item.status : "unknown";
+      counts[status] += 1;
+      return counts;
+    }, { healthy: 0, degraded: 0, unavailable: 0, rate_limited: 0, unknown: 0 }) : null;
+    return {
+      state: "observed", recovery, backlog, repairEnabled, dryRun,
+      outreachCost, providerCounts, providerEvidenceStoreAvailable: providers?.evidenceStoreAvailable ?? null,
+      pendingReview: Number(backlog.ambiguous_deliveries) > 0 || Number(backlog.aged_sending) > 0
+        || Number(backlog.exhausted_leases) > 0,
+    };
+  }
+
   async telemetry({ at, dryRun, archiveAudit }) {
     const providerBefore = isoBefore(at, this.context.config.housekeepingProviderHealthDays);
     const providerHealthDeleted = await this.context.housekeepingRepository.pruneProviderHealth({
@@ -163,7 +188,8 @@ export class CommsHubHousekeepingService {
     const audit = archiveAudit
       ? await this.archiveAuditTrail({ at, dryRun })
       : { skipped: true, reason: "monthly_only", archived: 0 };
-    return { dryRun, providerBefore, providerHealthDeleted, audit };
+    const operations = await this.intelligenceOperations({ at, dryRun });
+    return { dryRun, providerBefore, providerHealthDeleted, audit, operations };
   }
 
   async quarantineReview({ at, dryRun = false }) {
