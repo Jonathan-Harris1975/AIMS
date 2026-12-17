@@ -242,8 +242,10 @@ export class CloudflareBackupClient {
   async queryDatabase(databaseId, sql, params = []) {
     const result = await this.requestJson(this.endpoint(databaseId, "query"), { sql, params });
     const first = Array.isArray(result) ? result[0] : result;
-    if (first?.success === false) throw new CommsHubError(502, "restore_validation_query_failed", "Restore validation query failed.");
-    return Array.isArray(first?.results) ? first.results : [];
+    if (first?.success !== true || !Array.isArray(first.results)) {
+      throw new CommsHubError(502, "restore_validation_query_failed", "Restore validation query did not provide verified results.");
+    }
+    return first.results;
   }
 }
 
