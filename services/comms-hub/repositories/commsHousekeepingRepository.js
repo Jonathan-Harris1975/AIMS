@@ -23,6 +23,83 @@ export class CommsHousekeepingRepository {
     return count(result);
   }
 
+  async recoverReceiptBackedNotifications({ at, dryRun }) {
+    // One atomic, bounded reconciliation. The exact action and the immutable
+    // delivery receipt must agree; no such proof means no state change.
+    const eligible = `SELECT da.id FROM comms_hub_delayed_actions da
+      JOIN comms_hub_notifications n
+        ON da.idempotency_key = 'notification-email:' || n.id
+       AND n.id = json_extract(CASE WHEN json_valid(da.payload_json)
+                                    THEN da.payload_json ELSE '{}' END, '$.notificationId')
+      WHERE da.action_type = 'notification_email' AND da.status = 'leased'
+        AND julianday(da.lease_expires_at) <= julianday(?)
+        AND da.attempts >= da.max_attempts AND da.completed_at IS NULL
+        AND n.email_requested = 1 AND n.email_delivery_status = 'sent'
+        AND julianday(n.email_sent_at) BETWEEN julianday(da.created_at) AND julianday(?)
+        AND length(trim(n.email_provider_message_id)) > 0
+      ORDER BY da.lease_expires_at, da.id LIMIT 25`;
+    const result = dryRun
+      ? await this.d1.query(`SELECT COUNT(*) AS count FROM (${eligible})`, [at, at])
+      : await this.d1.query(`UPDATE comms_hub_delayed_actions
+          SET status = 'complete', completed_at = ?, updated_at = ?,
+              lease_owner = NULL, lease_expires_at = NULL, failure_class = NULL, error = NULL
+          WHERE id IN (${eligible}) RETURNING id`, [at, at, at, at]);
+    if (result?.success === false || !Array.isArray(result?.results) || (dryRun && !result.results[0])) {
+      throw new CommsHubError(502, "operations_recovery_receipt_unavailable", "Operation recovery could not be verified.", {
+        failureClass: "recoverable", retryable: true,
+      });
+    }
+    return { candidates: dryRun ? count(result) : null, reconciled: dryRun ? 0 : changed(result), bound: 25 };
+  }
+
+  async delayedActionOperationalCounts({ at, overdueBefore }) {
+    const result = await this.d1.query(`SELECT
+        (SELECT COUNT(*) FROM comms_hub_delayed_actions
+          WHERE status = 'leased' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) AS expired_leases,
+        (SELECT COUNT(*) FROM comms_hub_delayed_actions
+          WHERE status = 'leased' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+            AND attempts >= max_attempts) AS exhausted_leases,
+        (SELECT COUNT(*) FROM comms_hub_delayed_actions
+          WHERE status IN ('scheduled','failed') AND due_at <= ? AND next_attempt_at <= ?) AS overdue_actions,
+        (SELECT COUNT(*) FROM comms_hub_notifications WHERE email_requested = 1
+          AND email_delivery_status = 'sending' AND email_last_attempt_at <= ?) AS aged_sending,
+        (SELECT COUNT(*) FROM comms_hub_notifications WHERE email_requested = 1
+          AND email_delivery_status = 'retry_pending' AND email_last_attempt_at <= ?) AS aged_retries,
+        (SELECT COUNT(*) FROM comms_hub_notifications WHERE email_requested = 1
+          AND email_delivery_status = 'reconciliation_required') AS ambiguous_deliveries`,
+    [at, at, overdueBefore, overdueBefore, overdueBefore, overdueBefore]);
+    const data = result?.results?.[0];
+    if (result?.success === false || !data) {
+      throw new CommsHubError(502, "operations_diagnostics_unavailable", "Operation diagnostics are unavailable.", {
+        failureClass: "recoverable", retryable: true,
+      });
+    }
+    return data;
+  }
+
+  async observedOutreachCost({ from, to }) {
+    const result = await this.d1.query(`WITH observed AS (
+      SELECT campaign_type, measured_cost_usd,
+        CASE WHEN cost_status = 'measured'
+          AND typeof(measured_cost_usd) IN ('integer','real')
+          AND measured_cost_usd >= 0 AND measured_cost_usd < 1e100
+        THEN 1 ELSE 0 END AS known
+      FROM outreach_cost_ledger WHERE created_at >= ? AND created_at < ?
+    )
+    SELECT campaign_type, COUNT(*) AS entries, SUM(known) AS measured,
+      SUM(CASE WHEN known = 1 THEN measured_cost_usd END) AS measured_usd
+    FROM observed GROUP BY campaign_type`, [from, to]);
+    if (result?.success === false || !Array.isArray(result?.results)) {
+      return { state: "unavailable", coverage: null, byCampaign: [] };
+    }
+    const byCampaign = result.results.map(({ campaign_type, entries, measured, measured_usd }) => ({
+      campaign: campaign_type, entries, measured, unknown: entries - measured,
+      measuredUsd: measured > 0 && Number.isFinite(measured_usd) ? measured_usd : null,
+    }));
+    return { state: byCampaign.length ? "observed" : "not_recorded",
+      coverage: byCampaign.length ? "recorded_entries_only" : null, byCampaign };
+  }
+
   async beginRun({ id, windowKey, runType, dryRun, actor, startedAt }) {
     const inserted = await this.d1.query(
       `INSERT OR IGNORE INTO comms_hub_housekeeping_runs

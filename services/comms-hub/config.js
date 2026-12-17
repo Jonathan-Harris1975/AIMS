@@ -684,6 +684,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     autonomousRepliesEnabled: booleanValue(env.COMMS_HUB_AUTONOMOUS_REPLIES_ENABLED, aiEnabled),
     intelligenceCompetenceGateEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_COMPETENCE_GATE_ENABLED, false),
     intelligenceCircuitBreakerEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_CIRCUIT_BREAKER_ENABLED, false),
+    intelligenceReceiptRepairEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_RECEIPT_REPAIR_ENABLED, false),
     intelligenceShadowEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_SHADOW_ENABLED, false),
     intelligenceCritiqueShadowEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_CRITIQUE_SHADOW_ENABLED, false),
     intelligenceFaqCandidatesEnabled: booleanValue(env.COMMS_HUB_INTELLIGENCE_FAQ_CANDIDATES_ENABLED, false),

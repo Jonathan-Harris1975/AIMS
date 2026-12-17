@@ -312,3 +312,5 @@ invokes the adapter and there is no automatic publish, enqueue or scheduler.
 Roll back by leaving the enqueue flag off or disabling the observation flag.
 Monitor unavailable reads and which topics cross the floor; the read audit
 contains status only.
+
+Receipt-backed notification lease reconciliation and read-only operational evidence are documented in the [intelligence operations handover](../../docs/COMMS_HUB_INTELLIGENCE_OPERATIONS_HANDOVER.md). The additive maintenance telemetry uses the existing intelligence ledger gate. Automated receipt-only reconciliation is separately default-off and never sends or retries a notification.
