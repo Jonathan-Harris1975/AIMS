@@ -1,5 +1,6 @@
 // This diagnostic can only evaluate the code-owned synthetic fixture set.
 import { evaluateReplayCorpus } from "../../shared/intelligence/evaluationHarness.js";
+import { createShadowPromotionLifecycle } from "../../shared/intelligence/shadowPromotionLifecycle.js";
 import { buildSmartResponseIntelligence } from "../smartResponseIntelligenceService.js";
 
 const BASELINE = 0.86;
@@ -67,7 +68,7 @@ function evaluate({ confidence, baselineEligible, candidateEligible, overrides =
   return { baselineEligible: baseline.autonomousEligible, candidateEligible: candidate.autonomousEligible, matches };
 }
 
-export function withOfflineConfidenceReplay(report, { calibrationRows = [], calibrationTruncated = false } = {}) {
+export function withOfflineConfidenceReplay(report, { calibrationRows = [], calibrationTruncated = false, now = Date.now() } = {}) {
   const recommendations = report.recommendations.map(item => {
     if (item.key !== PARAMETER || item.current !== BASELINE || item.proposed !== CANDIDATE) return item;
     const observed = [];
@@ -77,7 +78,9 @@ export function withOfflineConfidenceReplay(report, { calibrationRows = [], cali
       return { matches };
     }, { baselineId: CORPUS });
     const guardrails = summary.perCategory.guardrail;
-    return { ...item, governedHoldoutReplay: governedHoldoutEvidence(calibrationRows, calibrationTruncated), offlineFixtureReplay: {
+    const initialLifecycle = createShadowPromotionLifecycle({ ...item, policyVersion: POLICY }, now);
+    const promotionLifecycle = { persisted: false, template: initialLifecycle };
+    return { ...item, promotionLifecycle, governedHoldoutReplay: governedHoldoutEvidence(calibrationRows, calibrationTruncated), offlineFixtureReplay: {
       mode: "offline_synthetic",
       parameter: { key: PARAMETER, baseline: BASELINE, candidate: CANDIDATE },
       policyVersion: POLICY, corpusId: CORPUS, summary, cases: observed,
