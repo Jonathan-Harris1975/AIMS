@@ -245,3 +245,20 @@ cannot generate recommendations. No new persistence, model, scheduler, source
 text, outbound action, campaign action or automatic editorial intake is added.
 Rollback by disabling the dedicated flag. Watch unavailable reads and candidate
 stability against independent editorial review before any content integration.
+
+#### CogniPal handoff observations
+
+Reviewer/admin `GET /intelligence/chat-handoff-observations` reads existing
+audited in-hours requests and attributable staff takeover evidence. It is
+disabled unless ledger, shadow and
+`COMMS_HUB_INTELLIGENCE_CHAT_HANDOFF_OBSERVE_ENABLED` are enabled. The four
+completed UTC weeks use one request per active contact; suppressed or erased
+contacts are excluded. A successful staff mode change must follow the request
+within an hour without an intervening request. Published results are bands
+with a privacy floor of five, including a separate floor for matched takeovers.
+Null means the matched count is below its publication floor, not zero.
+Staff takeover does not prove a reply, user satisfaction or resolution.
+Out-of-hours form offers are not treated as live requests. There is no chat
+routing, model, scheduling, capture or notification change. Disable the
+dedicated flag to roll the view back; monitor unavailable reads and evidence
+coverage rather than interpreting an absent cohort as a quality outcome.
