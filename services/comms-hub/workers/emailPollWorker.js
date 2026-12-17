@@ -304,6 +304,7 @@ export class CommsHubEmailPollWorker {
       let workingUid = fetchAfterUid;
       let observedUidValidity = cursorUidValidity;
       let handledCount = 0;
+      let confirmedAbsentCount = 0;
       let quarantinedCount = 0;
       for (let index = 0; index < batchLimit; index += 1) {
         stage = 'fetch_message';
@@ -318,6 +319,21 @@ export class CommsHubEmailPollWorker {
           throw new CommsHubError(503, 'email_poll_generation_changed_during_fetch', 'Mailbox UID generation changed during polling.', { failureClass: 'temporary' });
         }
         observedUidValidity = fetchedUidValidity || observedUidValidity;
+        if (fetched.unavailableBodyUid != null) {
+          throw new CommsHubError(503, 'email_poll_message_body_unavailable',
+            'Mailbox reported an email but did not return its body or confirm its absence.', { failureClass: 'temporary' });
+        }
+        if (fetched.confirmedAbsentUid != null) {
+          if (!fetchedUidValidity || !Number.isSafeInteger(fetched.confirmedAbsentUid)
+              || fetched.confirmedAbsentUid <= workingUid || fetched.messages.length) {
+            throw new CommsHubError(503, 'email_poll_absent_uid_invalid',
+              'Mailbox returned invalid evidence of an absent message UID.', { failureClass: 'temporary' });
+          }
+          workingUid = fetched.confirmedAbsentUid;
+          confirmedAbsentCount += 1;
+          log.info('commsHub.emailPoll.messageConfirmedAbsent', { workerId: this.workerId, accountKey, mailbox, uid: workingUid });
+          continue;
+        }
         if (!fetched.messages.length) break;
 
         const message = fetched.messages[0];
@@ -383,6 +399,7 @@ export class CommsHubEmailPollWorker {
         });
       }
 
+      const scannedCount = handledCount + confirmedAbsentCount;
       const completedUid = Math.max(windowRecovery ? highestUid : lastUid, workingUid);
       log.info('commsHub.emailPoll.fetch.complete', {
         workerId: this.workerId,
@@ -390,6 +407,7 @@ export class CommsHubEmailPollWorker {
         mailbox,
         afterUid: fetchAfterUid,
         fetched: handledCount,
+        confirmedAbsentCount,
         quarantinedCount,
         highestUid: completedUid,
         uidValidity: Number(observedUidValidity || 0) || null,
@@ -404,7 +422,7 @@ export class CommsHubEmailPollWorker {
         uidValidity: observedUidValidity,
         // Drain another batch almost immediately when the configured batch was
         // filled; otherwise return to the normal poll cadence.
-        nextAttemptAt: new Date(now.getTime() + (handledCount >= batchLimit ? 1_000 : this.context.config.emailPollMs)).toISOString(),
+        nextAttemptAt: new Date(now.getTime() + (scannedCount >= batchLimit ? 1_000 : this.context.config.emailPollMs)).toISOString(),
       });
       if (!receipt) {
         log.warn('commsHub.emailPoll.leaseLost', { workerId: this.workerId, accountKey, mailbox });
@@ -413,7 +431,7 @@ export class CommsHubEmailPollWorker {
 
       // A prior mailbox-level poll incident is self-healed once a complete
       // poll has caught up. Message-level quarantines remain untouched.
-      if (handledCount < batchLimit && this.context.quarantineService?.resolve) {
+      if (scannedCount < batchLimit && this.context.quarantineService?.resolve) {
         const quarantineId = stableId('qua', 'email_poll', `${accountKey}:${mailbox}`);
         try {
           const quarantine = await this.context.operationsRepository.getQuarantineItem?.(quarantineId);
@@ -454,7 +472,7 @@ export class CommsHubEmailPollWorker {
           attachmentCount,
         });
       }
-      if (handledCount >= batchLimit && this.timer && !this.stopping && !this.drainTimer) {
+      if (scannedCount >= batchLimit && this.timer && !this.stopping && !this.drainTimer) {
         this.drainTimer = setTimeout(() => {
           this.drainTimer = null;
           void this.runOnce().catch((error) => log.error('commsHub.emailPoll.drainFailed', {
