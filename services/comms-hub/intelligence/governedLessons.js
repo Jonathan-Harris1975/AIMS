@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { stableId } from "../domain/ids.js";
+import { CommsHubError } from "../errors.js";
 import { rows } from "../repositories/commsOperationsRepositorySupport.js";
 
 const MIN_SUPPORT = 5;
@@ -23,8 +24,8 @@ const EVIDENCE = `
   WHERE d.service_key='comms_hub' AND d.action_class='autonomous'
     AND d.intent_code NOT IN ('outreach_pitch','outreach_reply')
     AND c.actor_role IN ('admin','reviewer','operator')
-    AND l.subject_ref = (SELECT min(cl.subject_ref) FROM comms_hub_decision_subject_links cl
-      WHERE cl.decision_id=d.decision_id AND cl.subject_type='comms_contact')
+    AND (SELECT COUNT(*) FROM comms_hub_decision_subject_links cl
+      WHERE cl.decision_id=d.decision_id AND cl.subject_type='comms_contact') = 1
     AND substr(l.subject_ref,-1) NOT IN ('0','1','2','3','4','5','6','7')
     AND c.occurred_at >= ? AND c.occurred_at < ?
     AND EXISTS (SELECT 1 FROM comms_hub_decision_subject_links s
@@ -52,11 +53,25 @@ function describe(row, evidence = null) {
   };
 }
 
+function confirmedEvidenceRows(result) {
+  if (result?.success !== true || !Array.isArray(result.results)) {
+    throw new CommsHubError(503, "intelligence_lesson_evidence_unavailable", "Lesson evidence unavailable.");
+  }
+  return result.results;
+}
+
 async function evidenceGroups(d1, bounds) {
-  return rows(await d1.query(`SELECT d.channel,d.intent_code,c.correction_category AS category,
+  const groups = confirmedEvidenceRows(await d1.query(`SELECT d.channel,d.intent_code,c.correction_category AS category,
     COUNT(DISTINCT l.subject_ref) AS support_count,MAX(substr(c.occurred_at,1,10)) AS last_confirmed
     ${EVIDENCE} GROUP BY d.channel,d.intent_code,c.correction_category
     HAVING COUNT(DISTINCT l.subject_ref) >= ?`, [...bounds,MIN_SUPPORT]));
+  if (groups.some(row => !row || !Object.hasOwn(TEMPLATES,row.category)
+    || typeof row.channel !== "string" || typeof row.intent_code !== "string"
+    || !Number.isSafeInteger(row.support_count) || row.support_count < MIN_SUPPORT
+    || typeof row.last_confirmed !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(row.last_confirmed))) {
+    throw new CommsHubError(503, "intelligence_lesson_evidence_unavailable", "Lesson evidence unavailable.");
+  }
+  return groups;
 }
 
 function scopeKey(row) { return [row.channel,row.intent_code,row.category].join("/"); }
@@ -64,7 +79,7 @@ function scopeKey(row) { return [row.channel,row.intent_code,row.category].join(
 export async function syncGovernedLessons(d1, {at = new Date().toISOString()} = {}) {
   const bounds = window(at);
   const evidence = await evidenceGroups(d1,bounds);
-  const current = rows(await d1.query("SELECT * FROM comms_hub_intelligence_lessons"));
+  const current = confirmedEvidenceRows(await d1.query("SELECT * FROM comms_hub_intelligence_lessons"));
   const byScope = new Map(current.map(row => [scopeKey(row),row]));
   const supported = new Set(evidence.map(scopeKey));
   const changes = [];
@@ -103,19 +118,23 @@ export async function listGovernedLessons(d1, {at = new Date().toISOString(), of
 export async function inspectGovernedLesson(d1, {lessonId,at = new Date().toISOString()}) {
   const row = rows(await d1.query("SELECT * FROM comms_hub_intelligence_lessons WHERE lesson_id=? AND state<>'deleted'",[lessonId]))[0];
   if (!row) return null;
+  if (row.state !== "candidate") return describe(row);
   const bounds = window(at);
-  const evidence = (await evidenceGroups(d1,bounds)).find(item => scopeKey(item) === scopeKey(row));
-  const lesson = describe(row,evidence);
-  if (!lesson || lesson.status !== "candidate") return lesson;
-  // Evidence is resolved at read time, one decision per training contact.
-  // Erasure/suppression immediately removes the only subject link.
-  const references = rows(await d1.query(`WITH ranked AS (
-    SELECT d.decision_id,c.correction_id,
+  // Compute the privacy floor and references from the same read. A deletion
+  // between aggregate and detail queries must not expose a below-floor subset.
+  const eligible = confirmedEvidenceRows(await d1.query(`WITH ranked AS (
+    SELECT d.decision_id,c.correction_id,c.occurred_at,
       ROW_NUMBER() OVER(PARTITION BY l.subject_ref ORDER BY c.occurred_at DESC,c.correction_id) AS rank
     ${EVIDENCE} AND d.channel=? AND d.intent_code=? AND c.correction_category=?
-  ) SELECT decision_id,correction_id FROM ranked WHERE rank=1 ORDER BY decision_id LIMIT 20`,
-  [...bounds,row.channel,row.intent_code,row.category]));
-  return {...lesson,evidence:references,evidenceTruncated:lesson.supportCount>references.length};
+  ), supported AS (
+    SELECT decision_id,correction_id,COUNT(*) OVER() AS support_count,
+      MAX(substr(occurred_at,1,10)) OVER() AS last_confirmed FROM ranked WHERE rank=1
+  ) SELECT decision_id,correction_id,support_count,last_confirmed FROM supported
+    WHERE support_count>=? ORDER BY decision_id LIMIT 20`, [...bounds,row.channel,row.intent_code,row.category,MIN_SUPPORT]));
+  const lesson = describe(row,eligible[0]);
+  if (!lesson || lesson.status !== "candidate") return lesson;
+  const evidence = eligible.map(({decision_id,correction_id}) => ({decision_id,correction_id}));
+  return {...lesson,evidence,evidenceTruncated:lesson.supportCount>evidence.length};
 }
 
 export async function retireGovernedLesson(d1,{lessonId,disposition,at = new Date().toISOString()}) {

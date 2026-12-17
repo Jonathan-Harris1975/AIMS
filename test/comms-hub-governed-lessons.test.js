@@ -51,6 +51,8 @@ test("only five distinct training contacts with live operator corrections create
   f.correct(42,{action:"held"});
   f.correct(43,{source:false});
   f.correct(44,{linked:false});
+  const ambiguous=f.correct(46);
+  f.query("INSERT INTO comms_hub_decision_subject_links VALUES (?,'comms_contact','z-permanent-holdout-0',?)",[ambiguous,past]);
   const poisoned=f.correct(45,{correction:false});
   f.query("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,'recipient','untrusted',?)",["out-poison",poisoned,"resolved",past]);
   assert.equal((await f.sync()).changed,0);
@@ -88,6 +90,26 @@ test("subject deletion immediately withholds evidence and sync retires stale les
   lesson=await f.repo.inspectIntelligenceLesson({lessonId:id,at});
   assert.equal(lesson.status,"retired");
   assert.equal(lesson.active,false);
+});
+
+test("unverified evidence cannot retire a candidate and a concurrent erase cannot expose residual evidence",async t=>{
+  const f=new Fixture();t.after(()=>f.db.close());f.seed();await f.sync();
+  const {id}=(await f.list()).lessons[0];
+  const query=f.query.bind(f);
+  f.query=(sql,params)=>{
+    if (sql.includes("HAVING COUNT(DISTINCT")) return {success:true};
+    return query(sql,params);
+  };
+  await assert.rejects(f.sync(),/evidence unavailable/i);
+  assert.equal(query("SELECT state FROM comms_hub_intelligence_lessons").results[0].state,"candidate");
+  f.query=(sql,params)=>{
+    if(sql.startsWith("WITH ranked")) query("DELETE FROM comms_hub_decision_subject_links WHERE subject_ref='contact-0-a'");
+    return query(sql,params);
+  };
+  const lesson=await f.repo.inspectIntelligenceLesson({lessonId:id,at});
+  assert.equal(lesson.status,"insufficient_evidence");
+  assert.equal(lesson.supportCount,null);
+  assert.equal(lesson.evidence,undefined);
 });
 
 test("expired corrections no longer support a candidate, and deleted state cannot be recreated",async t=>{
