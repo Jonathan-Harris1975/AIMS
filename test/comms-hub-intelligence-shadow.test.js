@@ -124,7 +124,7 @@ test("harms still degrade status even when truncated", () => {
 test("shadow evidence excludes untrusted feedback, deleted subjects and repeat subject/day influence", async () => {
   const db = new DatabaseSync(":memory:");
   db.exec(`CREATE TABLE comms_hub_decision_records(decision_id TEXT,service_key TEXT,channel TEXT,intent_code TEXT,confidence_band TEXT,occurred_at TEXT,
-    risk_band TEXT,policy_version TEXT,confidence_score REAL,action_class TEXT);
+    risk_band TEXT,policy_version TEXT,parameter_version TEXT,confidence_score REAL,confidence_candidate_decision TEXT,action_class TEXT);
     CREATE TABLE comms_hub_attribution_projection(decision_id TEXT,status TEXT,due_at TEXT);
     CREATE TABLE comms_hub_decision_subject_links(decision_id TEXT,subject_ref TEXT,subject_type TEXT);
     CREATE TABLE comms_hub_outcome_events(decision_id TEXT,outcome_code TEXT,source_class TEXT,trust_level TEXT,occurred_at TEXT);
@@ -195,4 +195,52 @@ test("shadow metrics disclose exact offline fixture replay without validating pr
   context.config.smartResponseMinimumConfidence = 0.87;
   const other = await service.getIntelligenceShadow({ from: "2026-12-01", to: "2026-12-16" });
   assert.ok(other.recommendations.every(row => !row.offlineFixtureReplay));
+});
+
+test("capture uses the actual unrounded predicate and requires both shadow flags", async () => {
+  const { buildSmartResponseIntelligence } = await import("../services/comms-hub/smartResponseIntelligenceService.js");
+  const config = { intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true };
+  const run = (confidence, overrides = {}) => buildSmartResponseIntelligence({
+    conversation: { channel: "email" }, intent: { confidence, intent: "general_enquiry" }, config, ...overrides,
+  });
+  const justBelow = run(0.8799), justAbove = run(0.8801);
+  assert.equal(justBelow.confidence, justAbove.confidence);
+  assert.equal(justBelow.autonomousEligible, true);
+  assert.equal(justAbove.autonomousEligible, true);
+  assert.equal(justBelow.confidenceCandidateDecision, "v1_hold");
+  assert.equal(justAbove.confidenceCandidateDecision, "v1_keep");
+  assert.equal(run(0.88, { config: {} }).confidenceCandidateDecision, undefined);
+  assert.equal(run(0.88, { config: { ...config, intelligenceLedgerEnabled: false } }).confidenceCandidateDecision, undefined);
+  assert.equal(run(0.88, { security: { promptInjectionDetected: true } }).confidenceCandidateDecision, undefined);
+  assert.equal(run(0.88, { config: { ...config, smartResponseMinimumConfidence: 0.87 } }).confidenceCandidateDecision, undefined);
+});
+
+test("governed held-out comparison counts only exact captured as-sent outcomes, never promotes", async () => {
+  const rows = Array.from({length:50}, (_,index) => ({
+    partition:"holdout", service_key:"comms_hub", policy_version:"smart-response/v3", parameter_version:"intelligence-parameters/v1",
+    label:index % 2, confidence_candidate_decision:index < 10 ? "v1_hold" : "v1_keep",
+  }));
+  const context = { config: { intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true },
+    operationsRepository: { listIntelligenceLessons: async () => null } };
+  const service = new CommsHubMetricsService({context});
+  async function read(calibrationRows, calibrationTruncated = false) {
+    context.operationsRepository.intelligenceShadowEvidence = async () => ({
+      rows:[sample("privacy_incident")], calibrationRows, calibrationTruncated,
+    });
+    const report = await service.getIntelligenceShadow({from:"2026-12-01",to:"2026-12-16"});
+    const candidate = report.recommendations.find(row => row.key === "smartResponseMinimumConfidence");
+    assert.equal(candidate.replayPassed, null);
+    assert.equal(candidate.promotionEligible, false);
+    assert.equal(report.changesApplied, 0);
+    return candidate.governedHoldoutReplay;
+  }
+  assert.deepEqual(await read(rows), {state:"as_sent_label_comparison",promotionEligible:false,counts:{
+    total:50,asSentSuccesses:25,asSentHarms:25,candidateWouldHold:10,asSentSuccessesAmongHolds:5,asSentHarmsAmongHolds:5,
+  }});
+  assert.equal((await read([])).state,"missing_holdout");
+  assert.equal((await read(rows,true)).state,"truncated");
+  assert.equal((await read(rows.slice(0,49))).state,"insufficient_holdout");
+  assert.equal((await read(rows.map(row => ({...row,policy_version:"old"})))).state,"policy_or_parameter_version_mismatch");
+  assert.equal((await read([{...rows[0],confidence_candidate_decision:null},...rows.slice(1)])).state,"missing_exact_candidate_evidence");
+  assert.equal((await read([{...rows[0],confidence_candidate_decision:"forged"},...rows.slice(1)])).state,"malformed_evidence");
 });

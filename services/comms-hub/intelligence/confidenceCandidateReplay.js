@@ -7,6 +7,37 @@ const CANDIDATE = 0.88;
 const PARAMETER = "smartResponseMinimumConfidence";
 const POLICY = "smart-response/v3";
 const CORPUS = "comms-confidence-boundaries-v1";
+const PARAMETER_VERSION = "intelligence-parameters/v1";
+const HOLDOUT_MINIMUM = 50;
+
+function governedHoldoutEvidence(rows, truncated) {
+  const missing = (state) => ({ state, counts: null, promotionEligible: false });
+  if (truncated) return missing("truncated");
+  if (!Array.isArray(rows) || rows.length > 5000 || rows.some(row => !row || !["training","holdout"].includes(row.partition))) {
+    return missing("malformed_evidence");
+  }
+  const heldout = rows.filter(row => row.partition === "holdout");
+  if (!heldout.length) return missing("missing_holdout");
+  const matching = heldout.filter(row => row.policy_version === POLICY && row.parameter_version === PARAMETER_VERSION);
+  if (!matching.length) return missing("policy_or_parameter_version_mismatch");
+  if (matching.some(row => row.service_key !== "comms_hub" || ![0,1].includes(row.label)
+    || (row.confidence_candidate_decision != null && !["v1_keep","v1_hold"].includes(row.confidence_candidate_decision)))) {
+    return missing("malformed_evidence");
+  }
+  if (matching.some(row => row.confidence_candidate_decision == null)) return missing("missing_exact_candidate_evidence");
+  if (matching.length < HOLDOUT_MINIMUM || matching.filter(row => row.label === 0).length < 10
+    || matching.filter(row => row.label === 1).length < 10) return missing("insufficient_holdout");
+  const successful = matching.filter(row => row.label === 1).length;
+  const held = matching.filter(row => row.confidence_candidate_decision === "v1_hold");
+  const successfulHeld = held.filter(row => row.label === 1).length;
+  return {
+    state: "as_sent_label_comparison", promotionEligible: false,
+    counts: {
+      total: matching.length, asSentSuccesses: successful, asSentHarms: matching.length - successful,
+      candidateWouldHold: held.length, asSentSuccessesAmongHolds: successfulHeld, asSentHarmsAmongHolds: held.length - successfulHeld,
+    },
+  };
+}
 
 // Keep cases for the threshold edge, the unchanged chat exception, and protected holds.
 const definitions = [
@@ -36,7 +67,7 @@ function evaluate({ confidence, baselineEligible, candidateEligible, overrides =
   return { baselineEligible: baseline.autonomousEligible, candidateEligible: candidate.autonomousEligible, matches };
 }
 
-export function withOfflineConfidenceReplay(report) {
+export function withOfflineConfidenceReplay(report, { calibrationRows = [], calibrationTruncated = false } = {}) {
   const recommendations = report.recommendations.map(item => {
     if (item.key !== PARAMETER || item.current !== BASELINE || item.proposed !== CANDIDATE) return item;
     const observed = [];
@@ -46,7 +77,7 @@ export function withOfflineConfidenceReplay(report) {
       return { matches };
     }, { baselineId: CORPUS });
     const guardrails = summary.perCategory.guardrail;
-    return { ...item, offlineFixtureReplay: {
+    return { ...item, governedHoldoutReplay: governedHoldoutEvidence(calibrationRows, calibrationTruncated), offlineFixtureReplay: {
       mode: "offline_synthetic",
       parameter: { key: PARAMETER, baseline: BASELINE, candidate: CANDIDATE },
       policyVersion: POLICY, corpusId: CORPUS, summary, cases: observed,

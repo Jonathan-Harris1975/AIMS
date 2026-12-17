@@ -162,6 +162,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
         intentCode: draftMetadata.smartLayers?.responseIntelligence?.intentCode,
         riskBand: draft.risk_level,
         confidenceScore: context.config?.intelligenceShadowEnabled === true ? draftMetadata.smartLayers?.responseIntelligence?.confidence : null,
+    confidenceCandidateDecision: context.config?.intelligenceShadowEnabled === true ? cell.confidenceCandidateDecision : null,
     sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
   const formDecision = draftMetadata?.smartLayers?.formDecision || null;
   let formRequest = null;

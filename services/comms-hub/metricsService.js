@@ -61,7 +61,7 @@ export class CommsHubMetricsService {
     }
     const evidence = await this.context.operationsRepository.intelligenceShadowEvidence({ from, to });
     return withOfflineConfidenceReplay(buildShadowGovernance({ ...evidence, config: this.context.config, replay: runCommsHubSafetyReplay(),
-      governedLessons: await this.context.operationsRepository.listIntelligenceLessons({at:to}) }));
+      governedLessons: await this.context.operationsRepository.listIntelligenceLessons({at:to}) }), evidence);
   }
 
   async getIntelligenceDigest({ from, to }) {

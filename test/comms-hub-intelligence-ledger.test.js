@@ -453,7 +453,8 @@ test("independent reviewer adjudication records an observed outcome once, preser
   const repository = new CommsOperationsRepository(d1);
   const at = new Date(Date.now() - 60_000).toISOString();
   const recorded = await repository.recordAutonomyOutcome({ conversationId: "cnv_test", channel: "email",
-    outcome: "auto_sent", at, ledgerEnabled: true, sourceRef: "src_2123456789abcdefghjkmnpq", confidenceScore: 0.91, policyVersion: "smart-response/v3" });
+    outcome: "auto_sent", at, ledgerEnabled: true, sourceRef: "src_2123456789abcdefghjkmnpq", confidenceScore: 0.91, policyVersion: "smart-response/v3",
+    confidenceCandidateDecision: "v1_keep" });
   const audits = [];
   const context = { config: { suiteRole: "reviewer", intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true },
     operationsRepository: repository, auditService: { async record(event) { audits.push(event); } } };
@@ -482,6 +483,7 @@ test("independent reviewer adjudication records an observed outcome once, preser
   assert.equal((await repository.intelligenceCriticalHarm({serviceKey:"outreach",channel:"email"})).critical, null);
   assert.equal(evidence.calibrationRows.length, 1);
   assert.equal(evidence.calibrationRows[0].confidence_score, 0.91);
+  assert.equal(evidence.calibrationRows[0].confidence_candidate_decision, "v1_keep");
   assert.equal(evidence.calibrationRows[0].label, 0);
   assert.equal(Object.hasOwn(evidence.calibrationRows[0], "subject_ref"), false);
   const adjudications = audits.filter(event => event.action === "intelligence_outcome_adjudication_requested");

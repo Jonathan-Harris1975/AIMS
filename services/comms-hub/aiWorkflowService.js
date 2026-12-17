@@ -1028,6 +1028,9 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
                   confidence: responseIntelligence.confidence,
                   version: responseIntelligence.version,
                   intentCode: intent?.intent,
+                  ...(responseIntelligence.confidenceCandidateDecision ? {
+                    confidenceCandidateDecision: responseIntelligence.confidenceCandidateDecision,
+                  } : {}),
                 } : {}),
                 clarificationRequired: responseIntelligence.clarificationRequired,
                 humanReviewRequired: responseIntelligence.humanReviewRequired,
