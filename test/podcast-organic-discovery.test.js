@@ -5,6 +5,10 @@ import {
   summariseAppleSearch, summarisePodcastIndexSearch, collectPodcastGrowthSnapshot,
 } from "../services/podcast-growth/organicDiscovery.js";
 
+const collectIntelligence = async ({ now }) => ({
+  schemaVersion: "podcast-intelligence/v1", status: "complete", observedAt: new Date(now).toISOString(),
+});
+
 test("Apple catalogue positions are public API samples, not Apple Podcasts charts", () => {
   const result = summariseAppleSearch({ results: [
     { collectionId: 3, collectionName: "Competitor", artistName: "Other host" },
@@ -51,7 +55,8 @@ test("snapshot persists only public API evidence privately and reuses same-day d
   let appleCalls = 0, indexCalls = 0;
   const options = {
     now: new Date("2026-11-17T12:00:00.000Z"), terms: ["AI automation", "AI news"],
-    indexCredentialsAvailable: true, readText, persist,
+    indexCredentialsAvailable: true,
+    collectIntelligence, readText, persist,
     sleep: async (ms) => { sleeps.push(ms); },
     searchApple: async () => {
       appleCalls += 1; return { results: [{ collectionId: TURINGS_TORCH_APPLE_ID }] };
@@ -83,6 +88,7 @@ test("failed sources are unavailable, not fabricated as zero ranking", async () 
     now: new Date("2026-11-17T12:00:00Z"), terms: ["AI news"],
     searchApple: async () => { throw new Error("429 temporary rate limit"); },
     indexCredentialsAvailable: false,
+    collectIntelligence: async () => { throw new Error("private provider details"); },
     readText: async () => { throw new Error("NoSuchKey"); },
     persist: async () => { persisted = true; }, sleep: async () => {},
   });
@@ -90,6 +96,8 @@ test("failed sources are unavailable, not fabricated as zero ranking", async () 
   assert.equal(result.persisted, false);
   assert.equal(result.evidence.length, 0);
   assert.equal(result.limitations.length, 2);
+  assert.equal(result.intelligence.status, "unavailable");
+  assert.doesNotMatch(JSON.stringify(result), /private provider details/);
   assert.equal(persisted, false);
   assert.ok(SEARCH_TERMS.length > 0);
 });
@@ -98,6 +106,7 @@ test("partial provider failures retain verified evidence", async () => {
   const result = await collectPodcastGrowthSnapshot({
     now: new Date("2026-11-18T00:00:00Z"), terms: ["AI podcast"],
     indexCredentialsAvailable: true,
+    collectIntelligence,
     searchApple: async () => ({ results: [] }),
     searchIndex: async () => { throw new Error("offline"); },
     readText: async () => { throw new Error("NoSuchKey"); },
@@ -109,4 +118,28 @@ test("partial provider failures retain verified evidence", async () => {
   assert.deepEqual(result.providers, ["apple-itunes-search"]);
   assert.deepEqual(result.attemptedProviders, ["apple-itunes-search", "podcast-index-search"]);
   assert.equal(result.persisted, true);
+});
+
+test("useful intelligence persists despite discovery outages and is reused on the same day", async () => {
+  const stored = new Map();
+  let calls = 0;
+  const options = {
+    now: new Date("2026-12-17T12:00:00.000Z"), terms: ["AI news"],
+    indexCredentialsAvailable: false,
+    searchApple: async () => { throw new Error("offline"); },
+    readText: async (_bucket, key) => JSON.stringify(stored.get(key)),
+    persist: async (_bucket, key, value) => stored.set(key, value),
+    collectIntelligence: async ({ now }) => {
+      calls++;
+      return { ...await collectIntelligence({ now }), status: "partial", feedQuality: { status: "observed" } };
+    },
+  };
+  const first = await collectPodcastGrowthSnapshot(options);
+  assert.equal(first.discoveryStatus, "unavailable");
+  assert.equal(first.status, "partial");
+  assert.equal(first.intelligence.feedQuality.status, "observed");
+  assert.equal(first.persisted, true);
+  const again = await collectPodcastGrowthSnapshot(options);
+  assert.equal(again.reused, true);
+  assert.equal(calls, 1);
 });
