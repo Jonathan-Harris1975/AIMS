@@ -1,3 +1,4 @@
+import { readOutreachQualificationShadow } from "../../outreach/intelligence/qualificationShadow.js";
 import { readOutreachReplyAttribution } from "../../outreach/intelligence/replyAttribution.js";
 import { readOutreachDeliveryEvidence } from "../../outreach/intelligence/deliveryEvidence.js";
 import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
@@ -1526,6 +1527,23 @@ export function createCommsHubRouter({
       res.set("Cache-Control","no-store");
       return res.json({ok:true,observations:await contextProvider().metricsService.getOutreachReplyShadow({from,to})});
     } catch(error) { next(error); }
+  });
+
+  router.get("/intelligence/outreach-qualification-shadow", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      if (Object.keys(req.query || {}).length || Object.keys(req.body || {}).length) {
+        throw new CommsHubError(400, "outreach_qualification_shadow_input_invalid", "The Outreach shadow corpus is fixed.");
+      }
+      const context = contextProvider();
+      const result = readOutreachQualificationShadow(context.config);
+      res.set("Cache-Control", "no-store");
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "outreach_qualification_shadow_read",
+        objectType: "outreach_qualification_shadow", objectId: "current", requestId: req.id || null,
+        details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
   });
 
   router.get("/intelligence/outreach-reply-attribution", permit("manage_autonomy"), async (req, res, next) => {

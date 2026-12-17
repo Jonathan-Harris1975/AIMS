@@ -164,3 +164,34 @@ control pitch send evidence is not inferred. No new data store, migration,
 replay, sending, routing or provider access. Disable the dedicated flag to
 roll back the readout; monitor unsupported and ambiguous evidence rather than
 using them as negative outcomes.
+
+
+### Qualification v2 and one bounded variant: synthetic shadow only (G1/G4)
+
+Reviewer/admin `GET /comms-hub/intelligence/outreach-qualification-shadow`
+requires `OUTREACH_INTELLIGENCE_LEDGER_ENABLED` and
+`OUTREACH_INTELLIGENCE_QUALIFICATION_SHADOW_ENABLED` (both false by default).
+The operator read is authenticated, no-store and state-audited. The corpus is
+code-owned; the route accepts no labels, cases, flags or filters. There are
+no model calls, provider requests, migrations or campaign changes.
+
+Shadow v2 has separate reply, acceptance and publication targets, fitted on
+synthetic training observations. It keeps six non-negative weights summing to
+100, constrains each to within two points of v1 and regularises toward v1.
+History stays at the v1 weight with no points granted without verified
+history. Scores only rank already qualified v1 cases, never widen eligibility.
+A later disjoint holdout compares Brier scores and observed vs predicted rate,
+reports holdout feature sensitivity, and supplies a ranked fixture explanation.
+The code-owned subject-style experiment assigns once per eligible synthetic
+subject, makes one fixed-horizon comparison (30 per arm, 99% Wilson
+intervals) and stops on any supplied guardrail breach. Compliance, unknown
+risk, repeat subjects and ambiguous assignment fail closed. No follow-up is
+added or rescheduled.
+
+Real ranking, historical engagement and lift are explicitly unavailable:
+retained production decisions do not join immutable v1 feature snapshots and
+approved variant allocations to independent revision-bound outcome labels.
+Controlled mail or classification is not a real outcome. No promotion is
+eligible. Roll back by leaving or setting the dedicated flag false; v1 remains
+the only effective policy. Monitor exact linked evidence availability before
+proposing separate real replay; do not combine fixture and production metrics.
