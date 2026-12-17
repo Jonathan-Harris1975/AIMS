@@ -41,6 +41,22 @@ test("Shadow playbook read distinguishes missing receipts, unbounded rows and di
   assert.deepEqual(disabled,{state:"disabled",liveAction:false,promotionEligible:false,playbooks:[]});
 });
 
+test("An invalid disposition cannot contaminate a different playbook review",async()=>{
+  const context={config:flags,d1:{async query(sql) {
+    if (sql.includes("candidate_reviews")) return { success:true,results:[
+      { object_id:"general-enquiry/v1",disposition:"unexpected" },
+      { object_id:"routine-support/v1",disposition:"withhold_shadow_candidate" },
+    ] };
+    return {success:true,results:[
+      {intent_code:"volume",contacts:12},{intent_code:"general_enquiry",contacts:5},{intent_code:"support_request",contacts:5},
+    ]};
+  }}};
+  const report=await readShadowPlaybooks(context);
+  assert.deepEqual(report.playbooks.map(row=>[row.id,row.reviewState]),[
+    ["routine-support/v1","withhold_shadow_candidate"],["general-enquiry/v1","unavailable"],
+  ]);
+});
+
 test("Migrated audit lookup binds the exact playbook version and closed week and prefers a tied hold",async t=>{
   const db=new DatabaseSync(":memory:");
   t.after(()=>db.close());

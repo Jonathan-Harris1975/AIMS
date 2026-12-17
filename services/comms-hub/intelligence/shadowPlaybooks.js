@@ -22,10 +22,10 @@ const BRANCHES = Object.freeze([
 export function evaluateShadowPlaybook(topic, observation = {}) {
   const playbook = Object.hasOwn(REGISTRY,topic) ? REGISTRY[topic] : null;
   if (!playbook) return { disposition: "no_playbook", liveAction: false };
-  if (observation?.intent !== playbook.intent || observation.risk !== "low"
-    || observation.existingHardGatesPassed !== true || observation.optOut !== false
-    || observation.requiresHumanReview !== false) return { disposition: BRANCHES[0].disposition, liveAction: false };
-  if (observation.contextResolved !== true || observation.approvedEvidenceMatches !== true) {
+  if (observation?.intent !== playbook.intent || observation?.risk !== "low"
+    || observation?.existingHardGatesPassed !== true || observation?.optOut !== false
+    || observation?.requiresHumanReview !== false) return { disposition: BRANCHES[0].disposition, liveAction: false };
+  if (observation?.contextResolved !== true || observation?.approvedEvidenceMatches !== true) {
     return { disposition: BRANCHES[1].disposition, liveAction: false };
   }
   return { disposition: BRANCHES[2].disposition, liveAction: false };
@@ -48,12 +48,14 @@ async function readReviewStates(d1, playbooks, periodTo) {
         AND object_id IN (${ids.map(() => "?").join(",")})
         AND CASE WHEN json_valid(details_json) THEN json_extract(details_json,'$.periodTo')=? ELSE 0 END
     ) SELECT object_id,disposition FROM candidate_reviews WHERE review_rank=1`, [REVIEW_ACTION,REVIEW_OBJECT,...ids,periodTo]);
-    if (result?.success !== true || !Array.isArray(result.results)
-      || new Set(result.results.map(row => row?.object_id)).size !== result.results.length
-      || result.results.some(row => !ids.includes(row?.object_id) || !reviewStates.includes(row?.disposition))) {
+    if (result?.success !== true || !Array.isArray(result.results) || result.results.some(row => !ids.includes(row?.object_id))) {
       return playbooks.map(row => ({ ...row, reviewState: "unavailable" }));
     }
-    const disposition = new Map(result.results.map(row => [row.object_id,row.disposition]));
+    const disposition = new Map();
+    for (const row of result.results) {
+      const valid = !disposition.has(row.object_id) && reviewStates.includes(row.disposition);
+      disposition.set(row.object_id, valid ? row.disposition : "unavailable");
+    }
     return playbooks.map(row => ({ ...row, reviewState: disposition.get(row.id) ?? "not_reviewed" }));
   } catch {
     return playbooks.map(row => ({ ...row, reviewState: "unavailable" }));
