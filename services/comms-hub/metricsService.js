@@ -1,6 +1,7 @@
 import { OutreachReplyShadowRepository } from "../outreach/services/replyShadowRepository.js";
 import { buildShadowGovernance } from "../shared/intelligence/shadowGovernance.js";
 import { runCommsHubSafetyReplay } from "./intelligence/replayAdapter.js";
+import { withOfflineConfidenceReplay } from "./intelligence/confidenceCandidateReplay.js";
 import { CommsHubError } from './errors.js';
 import { newsletterRequestSignals } from '../newsletter/telemetry.js';
 
@@ -59,8 +60,8 @@ export class CommsHubMetricsService {
       return { mode: "disabled", changesApplied: 0 };
     }
     const evidence = await this.context.operationsRepository.intelligenceShadowEvidence({ from, to });
-    return buildShadowGovernance({ ...evidence, config: this.context.config, replay: runCommsHubSafetyReplay(),
-      governedLessons: await this.context.operationsRepository.listIntelligenceLessons({at:to}) });
+    return withOfflineConfidenceReplay(buildShadowGovernance({ ...evidence, config: this.context.config, replay: runCommsHubSafetyReplay(),
+      governedLessons: await this.context.operationsRepository.listIntelligenceLessons({at:to}) }));
   }
 
   async getIntelligenceDigest({ from, to }) {
