@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { CommsHubHousekeepingService } from "../services/comms-hub/housekeepingService.js";
 import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
 import { calculateCompetenceCells } from "../services/shared/intelligence/selfModel.js";
+import { stableId } from "../services/comms-hub/domain/ids.js";
 
 test("daily housekeeping includes the weekly idempotent reflection stage", () => {
   const service = new CommsHubHousekeepingService({ context: { config: {} } });
@@ -20,20 +21,25 @@ test("weekly reflection stores a reporting-only replay and reuses the same week"
     intelligenceCorrectionCount: async () => 0,
     saveIntelligenceReflection: async ({ weekKey, report }) => {
       saved = { weekKey, report };
-      current = { week_key: weekKey, report };
-      return { week_key: weekKey, report };
+      current = { week_key: weekKey, report_id: stableId("rfl", weekKey), report };
+      return { ...current, duplicate: false };
     },
   };
   const service = new CommsHubHousekeepingService({ context: { config: { intelligenceLedgerEnabled: true }, operationsRepository: repository } });
-  const at = new Date("2026-12-15T06:00:00.000Z");
+  const at = new Date("2026-12-21T06:00:00.000Z");
   const result = await service.runIntelligenceReflection({ at });
   assert.equal(result.generated, true);
   assert.equal(saved.report.mode, "reporting_only");
   assert.equal(saved.report.scorecard.score, 1);
-  assert.equal(saved.report.period.to, '2026-12-14T00:00:00.000Z');
+  assert.equal(result.weekKey, "2026-W51");
+  assert.equal(result.reportId, stableId("rfl", "2026-W51"));
+  assert.equal(saved.report.period.from, "2026-12-14T00:00:00.000Z");
+  assert.equal(saved.report.period.to, "2026-12-21T00:00:00.000Z");
   assert.deepEqual(saved.report.changesMade, []);
-  const repeated = await service.runIntelligenceReflection({ at: new Date("2026-12-16T06:00:00.000Z") });
+  const repeated = await service.runIntelligenceReflection({ at: new Date("2026-12-22T06:00:00.000Z") });
   assert.equal(repeated.reused, true);
+  assert.equal(repeated.generated, false);
+  assert.equal(repeated.reportId, result.reportId);
   assert.equal(saved.weekKey, result.weekKey);
 });
 
@@ -42,6 +48,32 @@ test("ledger capture off skips the self-audit without querying outcome storage",
     latestIntelligenceReflection: async () => { throw new Error("must not query"); },
   } } });
   assert.deepEqual(await service.runIntelligenceReflection({ at: new Date("2026-12-15T06:00:00.000Z") }), { generated: false, reason: "ledger_disabled" });
+});
+
+test("enabled reflection fails closed without a verified retained report receipt", async () => {
+  const at = new Date("2026-12-21T06:00:00.000Z");
+  const valid = { week_key: "2026-W51", report_id: stableId("rfl", "2026-W51"), duplicate: false };
+  for (const stored of [
+    null, { ...valid, week_key: "2026-W50" }, { ...valid, report_id: null },
+    { ...valid, duplicate: undefined },
+  ]) {
+    const context = { config: { intelligenceLedgerEnabled: true }, operationsRepository: {
+      latestIntelligenceReflection: async () => null,
+      intelligenceCompetenceRows: async () => ({ rows: [], truncated: false }),
+      intelligenceCorrectionCount: async () => 0,
+      saveIntelligenceReflection: async () => stored,
+    } };
+    const service = new CommsHubHousekeepingService({ context });
+    await assert.rejects(service.runIntelligenceReflection({ at }), {
+      code: stored?.report_id === valid.report_id && stored?.week_key === valid.week_key
+        ? "intelligence_reflection_insert_unverified" : "intelligence_reflection_not_persisted",
+    });
+  }
+  const service = new CommsHubHousekeepingService({ context: {
+    config: { intelligenceLedgerEnabled: true },
+    operationsRepository: { latestIntelligenceReflection: async () => ({ week_key: "2026-W51" }) },
+  } });
+  await assert.rejects(service.runIntelligenceReflection({ at }), { code: "intelligence_reflection_not_persisted" });
 });
 
 test("reflection migration stores idempotent aggregate reports with bounded retention", async () => {
@@ -83,6 +115,21 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   assert.deepEqual(repeated.report.changesMade, []);
   assert.equal((await repository.latestIntelligenceReflection()).week_key, "2026-W51");
   assert.equal(database.prepare(`SELECT retain_days FROM comms_hub_retention_policies WHERE policy_key=?`).get("intelligence_reflection_365").retain_days, 365);
+  // Both attempts reach the insert with the same timestamp; only the real writer may claim generation.
+  const nextReport = { ...report, period: { from: "2026-12-21", to: "2026-12-28" } };
+  const writes = await Promise.all([1, 2].map(() => repository.saveIntelligenceReflection({
+    weekKey: "2026-W52", report: nextReport, at: "2026-12-28T06:00:00.000Z",
+  })));
+  assert.deepEqual(writes.map((entry) => entry.duplicate).sort(), [false, true]);
+  assert.equal(writes[0].report_id, writes[1].report_id);
+  assert.equal(database.prepare("SELECT COUNT(*) AS count FROM comms_hub_intelligence_reflection_reports WHERE week_key=?").get("2026-W52").count, 1);
+  const invalidD1 = { async query(sql, params) {
+    if (sql.includes("INSERT OR IGNORE INTO comms_hub_intelligence_reflection_reports")) return { success: true };
+    return d1.query(sql, params);
+  } };
+  await assert.rejects(new CommsOperationsRepository(invalidD1).saveIntelligenceReflection({
+    weekKey: "2026-W53", report: nextReport, at: "2026-12-31T06:00:00.000Z",
+  }), { code: "intelligence_reflection_insert_unverified" });
   database.close();
 });
 
@@ -100,8 +147,8 @@ test("weekly shadow promotion checkpoints persist exact proposal identity withou
     }),
     saveIntelligenceReflection: async ({weekKey,report}) => {
       saves++;
-      current = {week_key:weekKey,report:JSON.parse(JSON.stringify(report))};
-      return current;
+      current = {week_key:weekKey,report_id:stableId("rfl",weekKey),report:JSON.parse(JSON.stringify(report))};
+      return {...current,duplicate:false};
     },
   };
   const config = { intelligenceLedgerEnabled:true, intelligenceShadowEnabled:true };

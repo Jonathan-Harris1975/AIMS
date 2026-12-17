@@ -2014,14 +2014,23 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const existing = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
       FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
     if (existing) return { ...existing, report: parseJson(existing.report_json, {}), duplicate: true };
-    await this.d1.query(`INSERT OR IGNORE INTO comms_hub_intelligence_reflection_reports
+    const insertion = await this.d1.query(`INSERT OR IGNORE INTO comms_hub_intelligence_reflection_reports
       (report_id,week_key,period_from,period_to,generated_at,report_json,created_at)
-      VALUES (?,?,?,?,?,?,?)`, [reportId,key,report.period.from,report.period.to,at,json(report),at]);
+      VALUES (?,?,?,?,?,?,?) RETURNING report_id`, [reportId,key,report.period.from,report.period.to,at,json(report),at]);
+    // The database's insert receipt, not a generation timestamp, identifies the writer.
+    // Concurrent attempts (including retries of an accepted POST) may share a timestamp.
+    if (insertion?.success !== true || !Array.isArray(insertion.results)
+      || insertion.results.length > 1 || (insertion.results.length === 1 && insertion.results[0]?.report_id !== reportId)) {
+      throw new CommsHubError(502, "intelligence_reflection_insert_unverified", "Reflection insert receipt is unavailable.", {
+        failureClass: "recoverable", retryable: true,
+      });
+    }
+    const inserted = insertion.results.length === 1;
     await this.d1.query(`DELETE FROM comms_hub_intelligence_reflection_reports
       WHERE generated_at < datetime(?, '-365 days')`, [at]);
     const stored = rows(await this.d1.query(`SELECT report_id,week_key,period_from,period_to,generated_at,report_json
       FROM comms_hub_intelligence_reflection_reports WHERE week_key=?`, [key]))[0];
-    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: stored.generated_at !== at } : null;
+    return stored ? { ...stored, report: parseJson(stored.report_json, {}), duplicate: !inserted } : null;
   }
 
   async expireIntelligenceAttributions({ now = nowIso(), limit = 500 }) {

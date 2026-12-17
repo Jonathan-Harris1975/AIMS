@@ -184,7 +184,7 @@ test("lesson endpoints are default-disabled, permission-bound, and support audit
 test("housekeeping reconciles new evidence even on a reused weekly report without a new scheduler",async()=>{
   const calls=[];
   const repo={async syncIntelligenceLessons(){calls.push("sync");return {changed:1,scopeCount:1};},
-    async latestIntelligenceReflection(){return {week_key:"2026-W50"};}};
+    async latestIntelligenceReflection(){return {week_key:"2026-W50",report_id:stableId("rfl","2026-W50")};}};
   const service=new CommsHubHousekeepingService({context:{config:{intelligenceLedgerEnabled:true,intelligenceShadowEnabled:true},
     operationsRepository:repo,auditService:{async record(){calls.push("audit");}}}});
   const result=await service.runIntelligenceReflection({at:new Date("2026-12-16T06:00:00.000Z")});
