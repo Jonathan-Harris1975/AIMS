@@ -103,7 +103,10 @@ function validateBatchResult(raw, inputs, batchOrdinal) {
     if (typeof entity.rationale !== "string" || entity.rationale.length > 300) reject("invalid_rationale");
     seen.add(entity.id);
     const source = inputs.find((candidate) => candidate.id === entity.id);
-    return { ...entity, name: source.name, occurrences: source.occurrences,
+    // The upstream provider may omit schema enforcement. Persist only validated fields.
+    const { id, entityType, sentiment, mentionType, confidence, rationale } = entity;
+    return { id, entityType, sentiment, mentionType, confidence, rationale,
+      name: source.name, occurrences: source.occurrences,
       validation: "candidate_unverified", identityStatus: "unverified", contactStatus: "not_assessed" };
   });
   if (seen.size !== expectedIds.size) throw invalidOutput("omitted_candidate", batchOrdinal);
