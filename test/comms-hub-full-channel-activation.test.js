@@ -34,6 +34,7 @@ test("production defaults activate every Comms Hub conversation channel plus aut
   assert.equal(defaults.COMMS_HUB_EMAIL_ADMIN_ENABLED, "false");
   assert.equal(defaults.COMMS_HUB_EMAIL_NEWSLETTER_ENABLED, "false");
   assert.equal(defaults.COMMS_HUB_APPROVALS_ENFORCED, "true");
+  assert.deepEqual(defaults.COMMS_HUB_AI_SEARCH_INSTANCES.split(","), ["jonathan_harris_online", "transcripts", "blog"]);
   assert.equal(defaults.COMMS_HUB_HUMAN_HANDOFF_BUSINESS_HOURS_ONLY, "true");
   assert.equal(defaults.AIMS_OPERATION_OUTREACH_ENABLED, "true");
   assert.equal(defaults.COMMS_HUB_BACKUP_ENABLED, "true");
