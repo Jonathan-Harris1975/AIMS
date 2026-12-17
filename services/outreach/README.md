@@ -122,3 +122,23 @@ a verified reply, acceptance or publication outcome. Disable the additional flag
 to stop capture; retain additive migration and deletion rules during rollback.
 Calibration, operator adjudication of these classes, controlled tests and
 outcome-driven activation are separate gates.
+
+### Controlled delivery evidence (G7 groundwork)
+
+Reviewer/admin `GET /comms-hub/intelligence/outreach-delivery-evidence` reports
+separate Book Feature and Guest Article aggregates for four completed UTC weeks.
+It requires the existing Outreach intelligence ledger flag and
+`OUTREACH_INTELLIGENCE_DELIVERY_EVIDENCE_ENABLED`, both default-off.
+The bounded view requires exact outbox, run key, configuration version and
+controlled handoff audit; it never infers mode from today's settings. Signed
+terminal events require exact outbox/provider correlation. Book Feature
+matching-mailbox delivery is reported separately; Guest Article inbound
+classification is not counted as signed provider delivery. No outbox rows,
+an unproven handoff, unavailable reads, verified acceptance-only, conflicting
+evidence, and measured zero within a proven controlled sample remain distinct.
+Complaint and deferral are not captured by the current terminal event paths;
+the readout never estimates a real sender, mailbox or domain reputation.
+No provider lookup, payload, recipient, message identifier, storage change,
+pacing, retry, cap, route, campaign change or activation is introduced.
+Rollback by disabling the dedicated readout flag. Monitor reconciliation and
+conflict counts only; controlled receipts do not prove real prospect delivery.

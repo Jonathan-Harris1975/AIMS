@@ -1,3 +1,4 @@
+import { readOutreachDeliveryEvidence } from "../../outreach/intelligence/deliveryEvidence.js";
 import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
@@ -1470,6 +1471,22 @@ export function createCommsHubRouter({
       res.set("Cache-Control","no-store");
       return res.json({ok:true,observations:await contextProvider().metricsService.getOutreachReplyShadow({from,to})});
     } catch(error) { next(error); }
+  });
+
+  router.get("/intelligence/outreach-delivery-evidence", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "outreach_delivery_evidence_query_invalid", "The Outreach delivery evidence period is fixed.");
+      }
+      const context = contextProvider();
+      const result = await readOutreachDeliveryEvidence(context);
+      res.set("Cache-Control", "no-store");
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "outreach_delivery_evidence_read",
+        objectType: "outreach_delivery_evidence", objectId: "current", requestId: req.id || null, details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
   });
 
   router.get("/intelligence/metrics", permit("read_metrics"), async (req, res, next) => {
