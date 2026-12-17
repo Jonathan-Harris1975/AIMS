@@ -48,6 +48,22 @@ function exactAcknowledgement(intent, now) {
     Number.isFinite(started) && Number.isFinite(at) && at >= started && at <= +now;
 }
 
+// Capture only an exact, attributable provider transition. A click or a
+// matching live/draft form alone is never acceptance.
+function observeKeywordAcknowledgement(intent, current, at) {
+  const expected = keywordSlots(intent.details?.keywords);
+  const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
+  const observed = keywordSlots(current?.kindleKeywordSlots, true);
+  if (!expected || !previous || sameSlots(previous, expected) || !sameSlots(observed, expected) ||
+      current.titleId !== intent.titleId || current.asin !== intent.asin || current.format !== 'kindle' ||
+      !KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus) ||
+      !intent.submission?.published || intent.submission.errors?.length || !intent.changeId ||
+      (intent.details.description && norm(current.description) !== norm(intent.details.description))) return null;
+  return { version: 1, keywordSlotsDigest: keywordEvidenceDigest(intent.details.keywords),
+    source: 'signed_in_bookshelf_update', status: current.bookshelfUpdateStatus,
+    observedAt: at.toISOString(), titleId: intent.titleId, asin: intent.asin, format: 'kindle', changeId: intent.changeId };
+}
+
 const missing = (error) => error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404;
 const read = async (key) => { try { return JSON.parse(await getObjectAsText('kdp', key)); } catch (e) { if (missing(e)) return null; throw e; } };
 const write = (key, value) => putPrivateJson('kdp', key, value);
@@ -167,7 +183,21 @@ export async function processOptimisation(key, intent, {
       intent.nextVerificationAt = new Date(+now() + observationDelay).toISOString();
       intent.status = result.published && !result.errors?.length ? 'submitted' : 'submission_uncertain';
     } catch { intent.status = 'submission_uncertain'; }
+    // Persist the attempted submission before any additional read. The
+    // provider's in-review label can disappear between scheduled polls; use
+    // one fresh, exact signed-in observation now without replaying Publish.
     await persist();
+    if (intent.status === 'submitted' && metadataOnly && intent.details.keywords &&
+        !sameSlots(observedKeywords, expectedKeywords)) {
+      let observed = null;
+      try { observed = await refresh(intent.titleId, 'kindle', intent.asin); }
+      catch { /* next existing verification slot will reconcile; no replay */ }
+      const acknowledgement = observeKeywordAcknowledgement(intent, observed, now());
+      if (acknowledgement) {
+        intent.submissionAcknowledgement = acknowledgement;
+        await persist();
+      }
+    }
     return { status: intent.status };
   }
   if (['submitting', 'submitted', 'submission_uncertain'].includes(intent.status)) {
@@ -187,14 +217,11 @@ export async function processOptimisation(key, intent, {
     if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
     const observed = keywordSlots(current.kindleKeywordSlots, true);
     const expected = keywordSlots(intent.details.keywords);
-    const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
     const transition = KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus);
-    if (intent.details.keywords && transition && !exactAcknowledgement(intent, now()) &&
-        intent.submission?.published && !intent.submission.errors?.length && intent.changeId &&
-        previous && !sameSlots(previous, expected) && sameSlots(observed, expected) &&
-        (!intent.details.description || norm(current.description) === norm(intent.details.description))) {
-      intent.submissionAcknowledgement = { version: 1, keywordSlotsDigest: keywordEvidenceDigest(intent.details.keywords), source: 'signed_in_bookshelf_update', status: current.bookshelfUpdateStatus,
-        observedAt: now().toISOString(), titleId: intent.titleId, asin: intent.asin, format: 'kindle', changeId: intent.changeId };
+    const acknowledgement = intent.details.keywords && !exactAcknowledgement(intent, now())
+      ? observeKeywordAcknowledgement(intent, current, now()) : null;
+    if (acknowledgement) {
+      intent.submissionAcknowledgement = acknowledgement;
       await persist();
       return { status: 'awaiting_publication' };
     }
