@@ -100,7 +100,7 @@ export function conversationStrategyPromptGuidance(strategy = {}) {
     "- 'Next best move' is a conversational recommendation only. It never grants permission to execute a provider action, send autonomously, mutate data or bypass approval/capability controls.",
     strategy.humanReviewRequired ? "- Human review is required. Do not keep pushing automation, sales or unnecessary questions." : "",
     strategy.objective === 'human_handoff' && strategy.handoff?.available ?
-       "- Live hand-off to Jonathan is available only now because it is within 09:00-17:00 Monday-Friday UK time. Offer the hand-off, and also offer the optional email callback route." : "",
+       "- Offer to request a hand-off during the configured window. Do not say Jonathan is online, available, or has joined based on the time or a request. Offer the optional email callback route." : "",
     strategy.objective === 'human_handoff' && !strategy.handoff?.available ?
        "- Live hand-off is currently unavailable. Do not imply Jonathan is online. Offer the user the option to leave an email address so Jonathan can get back to them in due course." : "",
     strategy.askClarifyingQuestion ? `- Ask exactly one concise clarifying question instead of guessing.${strategy.clarificationQuestion ? ` Use: ${strategy.clarificationQuestion}` : ""}` : "",
