@@ -179,6 +179,10 @@ test("shadow metrics disclose exact offline fixture replay without validating pr
   const candidate = report.recommendations.find(row => row.key === "smartResponseMinimumConfidence");
   const replay = candidate.offlineFixtureReplay;
   assert.equal(replay.mode, "offline_synthetic");
+  assert.equal(candidate.promotionLifecycle.persisted, false);
+  assert.equal(candidate.promotionLifecycle.template.stage, "offline");
+  assert.equal(candidate.promotionLifecycle.template.promotionEligible, false);
+  assert.deepEqual(candidate.promotionLifecycle.template.audit, []);
   assert.deepEqual(replay.parameter, { key: candidate.key, baseline: 0.86, candidate: 0.88 });
   assert.equal(replay.policyVersion, "smart-response/v3");
   assert.equal(replay.summary.failed, 0);
