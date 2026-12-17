@@ -72,12 +72,40 @@ function buildAuthHeaders() {
 // ------------------------------------------------------------
 // 🌐 Core request helper
 // ------------------------------------------------------------
+async function readBoundedIndexText(res, bytes) {
+  if (!res.body) return "";
+  if (Number(res.headers.get("content-length")) > bytes) {
+    await res.body.cancel();
+    throw new Error("Podcast Index response exceeded its size limit");
+  }
+  const reader = res.body.getReader();
+  let size = 0;
+  const parts = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > bytes) throw new Error("Podcast Index response exceeded its size limit");
+      parts.push(Buffer.from(value));
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(parts, size).toString("utf8");
+}
+
 async function podcastIndexRequest(path, options = {}) {
   const {
     query = {},
     method = "GET",
     body = null,
     timeoutMs = 8000,
+    maxResponseBytes = null,
+    redirect = "follow",
   } = options;
 
   const url = new URL(`${API_BASE}${path}`);
@@ -103,9 +131,10 @@ async function podcastIndexRequest(path, options = {}) {
       headers,
       body,
       signal: controller.signal,
+      redirect,
     });
 
-    const text = await res.text();
+    const text = maxResponseBytes ? await readBoundedIndexText(res, maxResponseBytes) : await res.text();
     let json = null;
 
     if (text) {
@@ -113,11 +142,11 @@ async function podcastIndexRequest(path, options = {}) {
         json = JSON.parse(text);
       } catch (parseErr) {
         log.error("podcastIndex.json.parse.fail", {
-          error: String(parseErr),
-          preview: text.slice(0, 200),
+          error: maxResponseBytes ? "invalid JSON" : String(parseErr),
+          ...(maxResponseBytes ? {} : { preview: text.slice(0, 200) }),
         });
         throw new Error(
-          `PodcastIndex JSON parse error: ${String(parseErr)}`
+          maxResponseBytes ? "Podcast Index JSON parse error" : `PodcastIndex JSON parse error: ${String(parseErr)}`
         );
       }
     }
@@ -126,7 +155,7 @@ async function podcastIndexRequest(path, options = {}) {
       log.warn("podcastIndex.request.failed", {
         status: res.status,
         statusText: res.statusText,
-        bodyPreview: text.slice(0, 200),
+        ...(maxResponseBytes ? {} : { bodyPreview: text.slice(0, 200) }),
       });
 
       const err = new Error(
