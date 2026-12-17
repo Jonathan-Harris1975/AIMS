@@ -99,6 +99,7 @@ test("D1 current-cell evidence collapses repeated contact, excludes proxy, wrong
   query("INSERT INTO comms_hub_decision_subject_links VALUES ('ambiguous-resolution','comms_contact','ambiguous-2','2026-11-21T09:00:00.000Z')");
   add("late-grace","valid","resolved",{eventAt:"2026-12-05T09:00:00.000Z"});
   query("INSERT INTO comms_hub_operator_corrections VALUES ('future-correction','late-grace','factual','edited','reviewer','2026-12-18T09:00:00.000Z')");
+  query("INSERT INTO comms_hub_operator_corrections VALUES ('predecision-correction','late-grace','factual','edited','reviewer','2026-11-20T09:00:00.000Z')");
   result=await readCompetenceControl({query},cell,now);
   assert.equal(result.recent.observations,6);
   assert.equal(result.recent.labelled,2);
