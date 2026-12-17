@@ -1,3 +1,5 @@
+import { log } from "../../../logger.js";
+
 const DAY = 86_400_000;
 const MAX_EVENTS = 2_000;
 const deliveryAudit = (alias, time, campaign) => `EXISTS (SELECT 1 FROM book_feature_audit a
@@ -76,18 +78,24 @@ const QUERIES = Object.freeze({
 
 const unmatched = () => ({ state: "unavailable", events: null, matched: null });
 
-async function readScope(d1, query, period) {
+function unavailableScope(scope, failureClass) {
+  log.warn("outreach.reply_attribution.scope_unavailable", { scope, failureClass });
+  return unmatched();
+}
+
+async function readScope(d1, scope, query, period) {
   try {
     const row = (await d1.query(query, [period.from, period.to, MAX_EVENTS + 1]))?.results?.[0];
-    if (!Number.isSafeInteger(row?.events) || row.events < 0 || row.events > MAX_EVENTS ||
-        !Number.isSafeInteger(row.matched) || row.matched < 0 || row.matched > row.events) return unmatched();
+    if (Number.isSafeInteger(row?.events) && row.events > MAX_EVENTS) return unavailableScope(scope, "event_limit_exceeded");
+    if (!Number.isSafeInteger(row?.events) || row.events < 0 ||
+        !Number.isSafeInteger(row.matched) || row.matched < 0 || row.matched > row.events) return unavailableScope(scope, "invalid_aggregate");
     return {
       state: !row.events ? "no_retained_evidence" : !row.matched ? "no_exact_attribution" : "observed",
       events: row.events,
       matched: row.events ? row.matched : null,
     };
   } catch {
-    return unmatched();
+    return unavailableScope(scope, "query_failed");
   }
 }
 
@@ -100,6 +108,6 @@ export async function readOutreachReplyAttribution(context, { now = new Date() }
   to.setUTCHours(0, 0, 0, 0);
   to.setUTCDate(to.getUTCDate() - ((to.getUTCDay() + 6) % 7));
   const period = { from: new Date(to.getTime() - 28 * DAY).toISOString(), to: to.toISOString() };
-  const results = await Promise.all(Object.entries(QUERIES).map(async ([kind, query]) => [kind, await readScope(context.d1, query, period)]));
+  const results = await Promise.all(Object.entries(QUERIES).map(async ([kind, query]) => [kind, await readScope(context.d1, kind, query, period)]));
   return { state: "observation", period, scopes: Object.fromEntries(results), outcomeLabels: false };
 }

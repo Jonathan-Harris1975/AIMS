@@ -1,6 +1,7 @@
 import { readOutreachReplyAttribution } from "../../outreach/intelligence/replyAttribution.js";
 import { readOutreachDeliveryEvidence } from "../../outreach/intelligence/deliveryEvidence.js";
 import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
+import { readHumanTouchEvidence } from "../intelligence/humanTouchEvidence.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
@@ -1539,6 +1540,16 @@ export function createCommsHubRouter({
         details: { state: result.state },
       });
       return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/human-touch-evidence", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "intelligence_human_touch_query_invalid", "The human-touch evidence period is fixed.");
+      }
+      res.set("Cache-Control", "no-store");
+      return res.json({ ok: true, ...await readHumanTouchEvidence(contextProvider()) });
     } catch (error) { next(error); }
   });
 

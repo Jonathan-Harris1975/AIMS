@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import express from "express";
 import request from "supertest";
+import { log } from "../logger.js";
+import { delegatedIdentitySignature } from "../services/comms-hub/domain/rbac.js";
 import { readOutreachReplyAttribution } from "../services/outreach/intelligence/replyAttribution.js";
 import { loadCommsHubConfig } from "../services/comms-hub/config.js";
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
@@ -96,6 +98,25 @@ test("Follow-up tracks the existing exact send revision, not a References fallba
   db.close();
 });
 
+test("Unavailable scopes log only a fixed reason and scope, distinct from a genuinely empty period", async (t) => {
+  const warnings = [];
+  t.mock.method(log, "warn", (...args) => warnings.push(args));
+  const d1 = { query(sql) {
+    if (sql.includes("FROM outreach_inbound_events")) throw new Error("private provider detail or SQL");
+    if (sql.includes("FROM guest_article_controlled_events")) return { results: [{ events: 2001, matched: 0 }] };
+    return { results: [{ events: 0, matched: 0 }] };
+  } };
+  const result = await readOutreachReplyAttribution({ config, d1 }, { now });
+  assert.deepEqual(result.scopes.bookFeatureControlledPitch, { state: "unavailable", events: null, matched: null });
+  assert.deepEqual(result.scopes.guestArticleControlledPitch, { state: "unavailable", events: null, matched: null });
+  assert.deepEqual(result.scopes.guestArticleFollowUp, { state: "no_retained_evidence", events: 0, matched: null });
+  assert.deepEqual(warnings, [
+    [{ scope: "bookFeatureControlledPitch", failureClass: "query_failed" }, "outreach.reply_attribution.scope_unavailable"],
+    [{ scope: "guestArticleControlledPitch", failureClass: "event_limit_exceeded" }, "outreach.reply_attribution.scope_unavailable"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /private provider detail|query_failed/);
+});
+
 test("Reviewer route is default-off, no-store, fixed-window and state-audited", async () => {
   assert.equal(loadCommsHubConfig({}).outreachIntelligenceReplyAttributionEnabled,false);
   const entries=[];
@@ -103,11 +124,27 @@ test("Reviewer route is default-off, no-store, fixed-window and state-audited", 
   const app=express();
   app.use("/comms-hub",createCommsHubRouter({contextProvider:()=>context}));
   const path="/comms-hub/intelligence/outreach-reply-attribution";
-  assert.equal((await request(app).get(path)).status,403);
+  assert.equal((await request(app).get(path)).statusCode,403);
+  assert.equal((await request(app).get(path).set("x-comms-hub-role", "reviewer")).statusCode,401);
   context.config.suiteRole="reviewer";
   assert.equal((await request(app).get(path).query({from:"2026-12-01"})).status,400);
   const response=await request(app).get(path);
   assert.deepEqual(response.body,{ok:true,state:"disabled"});
   assert.equal(response.headers["cache-control"],"no-store");
-  assert.deepEqual(entries.filter(x=>x.action==="outreach_reply_attribution_read").map(x=>x.details),[{state:"disabled"}]);
+  const secret = "fixture-only-signing-key";
+  context.config.rbacDelegationSecret = secret;
+  context.config.rbacSignatureMaxAgeMs = 60_000;
+  const timestamp = String(Date.now());
+  const actor = "test-reviewer";
+  const role = "reviewer";
+  const signature = delegatedIdentitySignature({ method: "GET", path, timestamp, actor, role }, secret);
+  assert.equal((await request(app).get(path).set({
+    "x-comms-hub-timestamp": timestamp, "x-comms-hub-actor": actor,
+    "x-comms-hub-role": role, "x-comms-hub-signature": signature,
+  })).statusCode,200);
+  const reads = entries.filter(x=>x.action==="outreach_reply_attribution_read");
+  assert.deepEqual(reads.map(({ actor, role, details }) => ({ actor, role, details })), [
+    { actor: "authenticated-aims-user", role, details: { state: "disabled" } },
+    { actor, role, details: { state: "disabled" } },
+  ]);
 });
