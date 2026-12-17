@@ -32,7 +32,7 @@ export function humanHandoffStatus(config = {}, at = new Date()) {
 }
 
 export function humanContactOffer({ available, contactUrl = "" }) {
-  if (available) return "Jonathan is available for a live hand-off now. I’ll flag this conversation for him.";
+  if (available) return "I’ll flag this conversation for Jonathan. I can’t confirm he’s free to join right now.";
   const url = String(contactUrl || "").trim();
   return url
     ? `Jonathan isn’t available for a live hand-off right now. The best structured route is the Contact Me form: ${url}`
