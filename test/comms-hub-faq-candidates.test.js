@@ -73,6 +73,38 @@ test("Real migration fixture suppresses duplicate subjects, proxy, unresolved, r
   db.close();
 });
 
+test("The playbook training cohort excludes holdout contacts and out-of-window resolutions", async t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const version of COMMS_HUB_REQUIRED_MIGRATIONS) {
+    db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`, import.meta.url), "utf8"));
+  }
+  const query = (sql, params = []) => ({ success: true, results: db.prepare(sql).all(...params) });
+  const context = { config: flags, d1: { query } };
+  const resolved = "2026-12-02T09:00:00.000Z", due = "2026-12-04T09:00:00.000Z";
+  const add = (id, suffix, when = resolved, deadline = due) => {
+    const contact = `person-${id}-${suffix}`;
+    query("INSERT INTO comms_hub_contacts(id,created_at,updated_at) VALUES (?,?,?)", [contact, observedAt, observedAt]);
+    query(`INSERT INTO comms_hub_decision_records(decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,occurred_at)
+      VALUES (?,'comms_hub','email','general_enquiry','autonomous','auto_sent','low',?)`, [id, observedAt]);
+    query("INSERT INTO comms_hub_decision_subject_links VALUES (?,'comms_contact',?,?), (?,'source_action',?,?)",
+      [id, contact, observedAt, id, `source-${id}`, observedAt]);
+    query("INSERT INTO comms_hub_attribution_projection VALUES (?,'observed',?,?)", [id, deadline, resolved]);
+    query("INSERT INTO comms_hub_outcome_events VALUES (?,?,'resolved','operator','authoritative',?)", [`event-${id}`, id, when]);
+  };
+  for (let i = 0; i < 4; i += 1) add(`training-${i}`, "a");
+  add("held-out", "0");
+  add("early", "b", "2026-11-30T09:00:00.000Z");
+  add("late", "b", "2026-12-05T09:00:00.000Z");
+  add("open-deadline", "b", resolved, "2026-12-18T09:00:00.000Z");
+  assert.equal((await readFaqCandidates(context, { at })).state, "observed");
+  assert.equal((await readFaqCandidates(context, { at, trainingOnly: true })).state, "no_candidate_above_privacy_floor");
+  add("fifth-training", "b", due);
+  assert.deepEqual((await readFaqCandidates(context, { at, trainingOnly: true })).candidates, [
+    { topic: "general_enquiries", supportBand: "5_to_9" },
+  ]);
+});
+
 test("Unavailable or truncated reads cannot produce a candidate", async () => {
   const fake = rows => ({ config: flags, d1: { async query() { return { results: rows }; } } });
   for (const input of [[], [{ intent_code: "volume", contacts: 5001 }, { intent_code: "general_enquiry", contacts: 10 }]]) {

@@ -1898,23 +1898,33 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   async intelligenceCriticalHarm({ serviceKey, channel }) {
     // Content-free immutable outcome facts are the durable safety latch.
     // No date expiry or favourable later event may clear a verified breach.
-    const row = rows(await this.d1.query(`SELECT COUNT(*) AS count,MAX(o.outcome_event_id) AS last_id,MAX(o.outcome_code) AS critical
+    const evidence = await this.d1.query(`SELECT COUNT(*) AS count,MAX(o.outcome_event_id) AS last_id,MAX(o.outcome_code) AS critical
       FROM comms_hub_decision_records d JOIN comms_hub_outcome_events o USING(decision_id)
       WHERE d.service_key=? AND d.channel=?
         AND o.source_class IN ('system','operator') AND o.trust_level IN ('authoritative','trusted')
-        AND o.outcome_code IN ('privacy_incident','policy_breach','wrong_autonomous_action')`, [serviceKey,channel]))[0];
-    if (!row || row.count == null || !Number.isSafeInteger(Number(row.count)) || Number(row.count) < 0) return { available:false };
-    const criticalCount = Number(row.count);
-    if (criticalCount === 0) return { available:true, critical:null, incidentToken:null, criticalCount, releaseRecorded:false };
-    if (!row.last_id || !row.critical) return { available:false };
+        AND o.outcome_code IN ('privacy_incident','policy_breach','wrong_autonomous_action')`, [serviceKey,channel]);
+    const row = evidence?.results?.[0];
+    if (evidence?.success !== true || !Array.isArray(evidence.results) || evidence.results.length !== 1
+        || !Number.isSafeInteger(row?.count) || row.count < 0) return { available:false };
+    const criticalCount = row.count;
+    if (criticalCount === 0) {
+      if (row.last_id !== null || row.critical !== null) return { available:false };
+      return { available:true, critical:null, incidentToken:null, criticalCount, releaseRecorded:false };
+    }
+    if (typeof row.last_id !== "string" || !row.last_id
+        || !["privacy_incident","policy_breach","wrong_autonomous_action"].includes(row.critical)) return { available:false };
     // The count is monotonic because critical outcome facts are append-only.
     // Any additional critical event changes the token, including late harm.
     const incidentToken = stableId("brk",serviceKey,channel,criticalCount,row.last_id);
-    const release = rows(await this.d1.query(`SELECT 1 AS released FROM comms_hub_audit_events
+    const release = await this.d1.query(`SELECT 1 AS released FROM comms_hub_audit_events
       WHERE action='intelligence_breaker_released' AND object_type='intelligence_breaker'
       AND object_id=? AND actor_role='admin' AND outcome='success'
-      AND json_extract(details_json,'$.incidentToken')=? LIMIT 1`, [`${serviceKey}/${channel}`,incidentToken]))[0];
-    return { available:true, critical: release ? null : row.critical, incidentToken, criticalCount, releaseRecorded:Boolean(release) };
+      AND json_extract(details_json,'$.incidentToken')=? AND json_type(details_json,'$.reviewConfirmed')='true' LIMIT 1`,
+    [`${serviceKey}/${channel}`,incidentToken]);
+    if (release?.success !== true || !Array.isArray(release.results) || release.results.length > 1
+        || (release.results.length === 1 && release.results[0]?.released !== 1)) return { available:false };
+    const releaseRecorded = release.results.length === 1;
+    return { available:true, critical: releaseRecorded ? null : row.critical, incidentToken, criticalCount, releaseRecorded };
   }
 
   async intelligenceShadowEvidence({ from, to, limit = 5000 }) {
