@@ -2,6 +2,17 @@ function normalise(value) {
   return value === undefined || value === null ? "" : String(value).trim();
 }
 
+const LONG_CHILD_OBSERVATION_MS = 6 * 60 * 60_000;
+// Match MAST's Blotato observer: the normal hour-long render has another
+// 15 minutes for QA and receipts, but cannot hold the other content lanes.
+const BLOTATO_CHILD_OBSERVATION_MS = 75 * 60_000;
+
+export function operationAsyncTimeoutMs(path, configured = process.env.AIMS_OPERATION_ASYNC_JOB_TIMEOUT_MS) {
+  const input = Number(configured || LONG_CHILD_OBSERVATION_MS);
+  const budget = Number.isFinite(input) ? Math.max(60_000, input) : LONG_CHILD_OBSERVATION_MS;
+  return normalise(path).startsWith("/blotato/") ? Math.min(budget, BLOTATO_CHILD_OBSERVATION_MS) : budget;
+}
+
 const PODCAST_POST_PUBLICATION_ISSUES = new Set([
   "website-rebuild",
   "editorial-brief-handoff",
@@ -83,7 +94,7 @@ export function assessAsyncTaskOutcome(path, asyncJob = {}) {
 
 async function fetchStatus(url, { fetchImpl, headers, requestTimeoutMs }) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(1_000, Number(requestTimeoutMs || 60_000)));
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
   timer.unref?.();
   try {
     const response = await fetchImpl(url, {
@@ -120,7 +131,7 @@ export async function waitForAsyncOperation({
   token,
   fetchImpl = fetch,
   pollIntervalMs = 15_000,
-  timeoutMs = 6 * 60 * 60 * 1000,
+  timeoutMs = LONG_CHILD_OBSERVATION_MS,
   requestTimeoutMs = 60_000,
   maxConsecutiveErrors = 8,
   notFoundGraceMs = 120_000,
@@ -131,6 +142,9 @@ export async function waitForAsyncOperation({
   const headers = token ? { authorization: `Bearer ${token}` } : {};
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, Number(timeoutMs || 0));
+  const remainingMs = () => Math.max(0, deadline - Date.now());
+  const sleepWithinBudget = (ms) => sleep(Math.min(ms, remainingMs()));
+  const requestBudgetMs = Math.max(1_000, Number(requestTimeoutMs || 60_000));
   const errorBudget = Math.max(1, Number(maxConsecutiveErrors || 1));
   let polls = 0;
   let pollErrors = 0;
@@ -139,7 +153,9 @@ export async function waitForAsyncOperation({
   while (Date.now() < deadline) {
     let payload;
     try {
-      payload = await fetchStatus(resolvedStatusUrl, { fetchImpl, headers, requestTimeoutMs });
+      payload = await fetchStatus(resolvedStatusUrl, {
+        fetchImpl, headers, requestTimeoutMs: Math.min(requestBudgetMs, remainingMs()),
+      });
       consecutiveErrors = 0;
     } catch (error) {
       pollErrors += 1;
@@ -154,6 +170,7 @@ export async function waitForAsyncOperation({
         error,
         retryable,
       });
+      if (!remainingMs()) break;
       if (!retryable || consecutiveErrors > errorBudget) {
         error.statusUrl = resolvedStatusUrl;
         error.pollErrors = pollErrors;
@@ -164,17 +181,18 @@ export async function waitForAsyncOperation({
         Math.max(500, Number(pollIntervalMs || 0)) * Math.max(1, consecutiveErrors),
         60_000,
       );
-      await sleep(backoff);
+      await sleepWithinBudget(backoff);
       continue;
     }
 
+    if (!remainingMs()) break;
     polls += 1;
     // A recovered podcast uses the same session ID. Ignore the persisted
     // failure from the previous attempt until this execution's job appears.
     const childJob = payload?.job && typeof payload.job === "object" ? payload.job : payload;
     if (expectedEventId && String(childJob?.eventId || "") !== String(expectedEventId)) {
       onPoll?.({ polls, pollErrors, statusUrl: resolvedStatusUrl, staleEventId: true });
-      await sleep(pollIntervalMs);
+      await sleepWithinBudget(pollIntervalMs);
       continue;
     }
     const assessment = assessAsyncOperationPayload(payload);
@@ -197,7 +215,7 @@ export async function waitForAsyncOperation({
       throw error;
     }
 
-    await sleep(pollIntervalMs);
+    await sleepWithinBudget(pollIntervalMs);
   }
 
   const error = new Error(`Async operation exceeded ${timeoutMs}ms timeout`);

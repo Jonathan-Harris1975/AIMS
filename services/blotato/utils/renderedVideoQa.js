@@ -286,6 +286,9 @@ abstract command are weak even if the captions are technically legible. Do not i
 language or mute dependence as actionable defects. Do not credit promises that the sampled render does not support.",
     "Name the affected person and consequence seen in the clip. A forecast alone is not a practical payoff. A bare instruction such as ‘cut unnecessary checks’ is too vague \
 if the render never identifies what to check or what the check reveals.",
+    "Judge the affected person through the source-specific scene and observed captions together. For a story involving children or people who cannot be depicted under the \
+visual rules, a relevant adult viewpoint with concrete, matching action is appropriate. Do not require a child or likeness in-frame. Generic proxies and off-topic scenes \
+are still defects.",
     "Give special weight to source relevance, scene-to-narration fit, visual progression and whether the sequence tells one coherent story.",
     "Penalise repeated static portraits, repeated desk scenes, arbitrary cards/board games/miniatures/toys/puzzles, generic AI imagery, irrelevant lifestyle imagery, weak \
 change between scenes and visuals that could illustrate any article.",

@@ -163,3 +163,55 @@ test("podcast recovery does not treat the previous attempt's failed status as cu
   assert.equal(result.status, "completed");
   assert.equal(result.polls, 3);
 });
+
+test("Blotato observation cannot inherit the six-hour content budget", async () => {
+  const { operationAsyncTimeoutMs } = await import("../services/ops/asyncOperation.js");
+  for (const route of ["/blotato/autoshorts/schedule", "/blotato/shorts/reality-check/schedule",
+    "/blotato/weekend/saturday/am/schedule"]) {
+    assert.equal(operationAsyncTimeoutMs(route, undefined), 75 * 60_000);
+    assert.equal(operationAsyncTimeoutMs(route, "21600000"), 75 * 60_000);
+    assert.equal(operationAsyncTimeoutMs(route, "120000"), 120_000);
+  }
+  assert.equal(operationAsyncTimeoutMs("/podcast/run", undefined), 6 * 60 * 60_000);
+});
+
+test("a stalled Blotato status body cannot extend the operation wait past its budget", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  let statusSignal;
+  const result = waitForAsyncOperation({
+    baseUrl: "http://127.0.0.1:8000",
+    statusUrl: "/blotato/jobs/BLT-1",
+    timeoutMs: 1_000,
+    requestTimeoutMs: 60_000,
+    fetchImpl: async (_url, { method, signal }) => {
+      assert.equal(method, "GET");
+      statusSignal = signal;
+      return { ok: true, async text() {
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      } };
+    },
+  });
+  const timeout = assert.rejects(result, { code: "AIMS_OPERATION_ASYNC_TIMEOUT" });
+  await Promise.resolve();
+  t.mock.timers.tick(1_000);
+  assert.equal(statusSignal.aborted, true);
+  await timeout;
+});
+
+test("a nonterminal Blotato response cannot stretch polling by the full interval", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  let polled;
+  const pending = new Promise(resolve => { polled = resolve; });
+  const result = waitForAsyncOperation({
+    baseUrl: "http://127.0.0.1:8000",
+    statusUrl: "/blotato/jobs/BLT-1",
+    timeoutMs: 1_000,
+    pollIntervalMs: 60_000,
+    onPoll: polled,
+    fetchImpl: async () => response({ job: { status: "running", phase: "video-rendering" } }),
+  });
+  const timeout = assert.rejects(result, { code: "AIMS_OPERATION_ASYNC_TIMEOUT" });
+  await pending;
+  t.mock.timers.tick(1_000);
+  await timeout;
+});

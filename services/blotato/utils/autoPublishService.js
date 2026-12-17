@@ -2000,7 +2000,8 @@ async function runPublishJobImpl({
       // CTA is resolved lane-by-lane inside newsShortsService (Thursday gets a soft podcast plug,
       // all other lanes use a non-bait evergreen CTA). BLOTATO_NEWS_CTA overrides all lanes if set.
       cta: trim(process.env.BLOTATO_NEWS_CTA, ""),
-      editorialContext: [editorialContext, failedRenderReplacement?.repairContext].filter(Boolean).join("\n"),
+      editorialContext,
+      finishedRenderRepairContext: failedRenderReplacement?.repairContext || "",
       requiredTopic,
       visualHistory: getRecentBlotatoVisualHistory(),
     };
