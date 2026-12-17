@@ -124,18 +124,34 @@ test("the delayed social-context lane remains retryable until exact post context
     id: "cnv-context-worker", provider: "zernio", channel: "social_comment", messages: [message("What does this mean?")],
     socialThread: { credential_family: "video", platform: "youtube", thread_type: "comment", account_id: "acct-y", provider_post_id: "video-3", metadata_json: "{}" },
   };
+  const notifications = [];
+  const quarantines = [];
   const worker = new CommsHubDelayedActionWorker({ context: {
     config: { aiEnabled: true, autonomousRepliesEnabled: true },
     repository: { async getConversation() { return conversation; } },
     zernio: { video: { async listCommentedPosts() { return { data: [], pagination: { hasMore: false } }; } } },
-    operationsRepository: { async getConversationOperations() { return {}; } },
+    operationsRepository: { async getConversationOperations() { return {}; }, async failDelayedAction() {} },
+    quarantineService: { async quarantine(receipt) { quarantines.push(receipt); } },
+    notificationService: { async create(notice) { notifications.push(notice); } },
     aiWorkflowService: { async analyseConversation() { throw new Error("should not analyse without source context"); } },
     governanceService: {},
   } });
+  const item = { id: "context-fixture", action_type: "social_context_retry", conversation_id: conversation.id, payload_json: "{}", max_attempts: 8 };
   await assert.rejects(
-    () => worker.execute({ action_type: "social_context_retry", conversation_id: conversation.id, payload_json: "{}" }),
+    () => worker.execute(item),
     (error) => error?.code === "social_post_context_unavailable" && error?.failureClass === "temporary",
   );
+  assert.equal((await worker.process({ ...item, attempts: 7 })).status, "retry");
+  assert.deepEqual(quarantines, []);
+  assert.deepEqual(notifications, []);
+  assert.equal((await worker.process({ ...item, attempts: 8 })).status, "quarantined");
+  assert.equal(quarantines.length, 1);
+  assert.equal(quarantines[0].errorCode, "social_post_context_unavailable");
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].actor, "admin");
+  assert.equal(notifications[0].emailRequested, false);
+  assert.equal(notifications[0].idempotencySeed, "inbound-automation-exhausted:context-fixture");
+  assert.match(notifications[0].bodyText, /source post could not be verified/);
 });
 
 test("post/story-originated DMs preserve exact source context for replies", async () => {
