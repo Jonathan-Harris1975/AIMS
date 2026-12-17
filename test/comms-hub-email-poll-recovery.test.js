@@ -174,3 +174,81 @@ test("the IMAP adapter returns raw bytes only when asked and does not mark the m
   assert.equal("raw" in ordinary.messages[0], false);
   assert.ok(commands.includes("UID FETCH 96 (UID BODY.PEEK[])"));
 });
+
+test("confirmed expunge in the same generation does not strand the next UID", async () => {
+  const { calls, context, state, run } = fixture();
+  const commands = [];
+  const client = new OneComMailClient({});
+  client.getMailboxCursor = context.oneComMail.getMailboxCursor;
+  client.withImapSession = async callback => callback({
+    async command(command) {
+      commands.push(command);
+      if (command.startsWith("EXAMINE")) return { lines: ["* OK [UIDVALIDITY 7]"] };
+      if (command === "UID SEARCH UID 96:*") return { lines: ["* SEARCH 96 97"] };
+      if (command === "UID FETCH 96 (UID BODY.PEEK[])") return { lines: ["A4 OK FETCH"], literals: [] };
+      if (command === "UID SEARCH UID 96") return { lines: ["* SEARCH"] };
+      if (command === "UID SEARCH UID 97:*") return { lines: ["* SEARCH 97"] };
+      if (command === "UID FETCH 97 (UID BODY.PEEK[])") return { literals: [raw] };
+      if (command === "UID SEARCH UID 98:*") return { lines: ["* SEARCH"] };
+      throw new Error("Unexpected IMAP command.");
+    },
+  });
+  context.oneComMail = client;
+  const result = await run();
+  assert.equal(result.processed, 1);
+  assert.deepEqual(calls.persist.map(x => x.uid), [97]);
+  assert.equal(calls.complete[0].lastUid, 97);
+  assert.deepEqual(calls.quarantine, []);
+  assert.equal(commands.filter(x => x === "UID FETCH 97 (UID BODY.PEEK[])").length, 1);
+  assert.ok(commands.includes("UID SEARCH UID 96"));
+  state.last_uid = calls.complete[0].lastUid;
+  assert.equal((await run()).processed, 0);
+  assert.deepEqual(calls.persist.map(x => x.uid), [97]);
+});
+
+for (const scenario of ["present", "no search response", "generation changed"]) {
+  test(`no body and ${scenario} retries without advancing the UID or fetching later mail`, async () => {
+    const { calls, context, run } = fixture();
+    const commands = [];
+    const client = new OneComMailClient({});
+    client.getMailboxCursor = context.oneComMail.getMailboxCursor;
+    client.withImapSession = async callback => {
+      let examines = 0;
+      return callback({ async command(command) {
+        commands.push(command);
+        if (command.startsWith("EXAMINE")) {
+          examines += 1;
+          return { lines: [scenario === "generation changed" && examines === 2 ? "* OK [UIDVALIDITY 8]" : "* OK [UIDVALIDITY 7]"] };
+        }
+        if (command === "UID SEARCH UID 96:*") return { lines: ["* SEARCH 96 97"] };
+        if (command === "UID FETCH 96 (UID BODY.PEEK[])") return { literals: [] };
+        if (command === "UID SEARCH UID 96") return { lines: scenario === "present" ? ["* SEARCH 96"] : [] };
+        throw new Error("Unexpected IMAP command.");
+      } });
+    };
+    context.oneComMail = client;
+    await assert.rejects(run, { code: "email_poll_message_body_unavailable" });
+    assert.equal(calls.complete.length, 0);
+    assert.equal(calls.fail.length, 1);
+    assert.deepEqual(calls.persist, []);
+    assert.ok(!commands.includes("UID FETCH 97 (UID BODY.PEEK[])"));
+    assert.equal(calls.quarantine[0].errorCode, "email_poll_message_body_unavailable");
+  });
+}
+
+test("an explicitly empty initial UID search remains an ordinary successful poll", async () => {
+  const { calls, context, run } = fixture();
+  const client = new OneComMailClient({});
+  client.getMailboxCursor = context.oneComMail.getMailboxCursor;
+  client.withImapSession = async callback => callback({
+    async command(command) {
+      if (command.startsWith("EXAMINE")) return { lines: ["* OK [UIDVALIDITY 7]"] };
+      assert.equal(command, "UID SEARCH UID 96:*");
+      return { lines: ["* SEARCH"] };
+    },
+  });
+  context.oneComMail = client;
+  assert.equal((await run()).processed, 0);
+  assert.equal(calls.complete[0].lastUid, 95);
+  assert.deepEqual(calls.quarantine, []);
+});

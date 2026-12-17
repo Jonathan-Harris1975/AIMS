@@ -470,7 +470,23 @@ export class OneComMailClient {
       for (const uid of uids) {
         const fetched = await session.command(`UID FETCH ${uid} (UID BODY.PEEK[])`);
         const raw = fetched.literals[0];
-        if (!raw) continue;
+        if (!raw) {
+          if (!includeRaw) continue;
+          // A UID can disappear between SEARCH and FETCH. Confirm explicit
+          // absence in the same generation; a tagged OK alone proves nothing.
+          const reopened = await session.command(`EXAMINE ${quoteImap(mailbox)}`);
+          const sameGeneration = uidValidity && reopened.lines.some(line =>
+            Number(line.match(/UIDVALIDITY\s+(\d+)/i)?.[1]) === uidValidity);
+          const result = { mailbox, uidValidity, messages, highestUid: Number(afterUid) || 0 };
+          if (sameGeneration) {
+            const confirmation = await session.command(`UID SEARCH UID ${uid}`);
+            const lines = confirmation.lines.filter(line => /^\* SEARCH\b/i.test(line));
+            if (lines.length === 1 && /^\* SEARCH\s*$/i.test(lines[0])) {
+              return { ...result, confirmedAbsentUid: uid };
+            }
+          }
+          return { ...result, unavailableBodyUid: uid };
+        }
         session.stage = "message_parse";
         let parsed;
         try {
