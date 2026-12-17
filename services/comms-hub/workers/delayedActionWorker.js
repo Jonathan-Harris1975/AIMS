@@ -24,6 +24,7 @@ function retryDelayMs(item, attempts) {
 function quarantineReason(error, { exhausted, deliveryUncertain } = {}) {
   if (deliveryUncertain) return 'the provider delivery outcome is uncertain, so retrying could duplicate a reply';
   if (error?.code === 'reply_evidence_reference_invalid') return 'the generated reply still had an invalid evidence reference after its repair attempt';
+  if (error?.code === 'social_post_context_unavailable') return 'the source post could not be verified';
   if (exhausted) return 'it exhausted its retry budget';
   if (error?.failureClass === 'permanent' || error?.retryable === false) return 'a permanent processing failure occurred';
   return 'it could not be completed safely';
@@ -340,7 +341,9 @@ export class CommsHubDelayedActionWorker {
             log.error('commsHub.email.automationRetryNotificationFailed', { itemId: item.id, error: safeErrorLog(notificationError) });
           });
         }
-        const otherInboundAutomationFailure = !emailAutomationFailure && (inboundAutomationRetry || formProcessing || socialHumanContact);
+        const socialContextRetry = item.action_type === 'social_context_retry';
+        const otherInboundAutomationFailure = !emailAutomationFailure
+          && (inboundAutomationRetry || formProcessing || socialHumanContact || socialContextRetry);
         if (otherInboundAutomationFailure) {
           const channel = String(conversation?.channel || (formProcessing ? 'form' : 'social')).toLowerCase();
           await this.context.notificationService.create({
