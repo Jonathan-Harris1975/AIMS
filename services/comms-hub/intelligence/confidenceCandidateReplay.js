@@ -1,6 +1,6 @@
 // This diagnostic can only evaluate the code-owned synthetic fixture set.
 import { evaluateReplayCorpus } from "../../shared/intelligence/evaluationHarness.js";
-import { createShadowPromotionLifecycle } from "../../shared/intelligence/shadowPromotionLifecycle.js";
+import { advanceShadowPromotionLifecycle, createShadowPromotionLifecycle } from "../../shared/intelligence/shadowPromotionLifecycle.js";
 import { buildSmartResponseIntelligence } from "../smartResponseIntelligenceService.js";
 
 const BASELINE = 0.86;
@@ -88,4 +88,30 @@ export function withOfflineConfidenceReplay(report, { calibrationRows = [], cali
     } };
   });
   return { ...report, recommendations };
+}
+
+// Weekly reports persist only the code-owned identity and restrictive checkpoint, never stage evidence.
+export function weeklyConfidencePromotionCheckpoint(shadow, evidence, prior, at) {
+  const candidate = { key: PARAMETER, current: BASELINE, proposed: CANDIDATE, policyVersion: POLICY };
+  const now = at.getTime();
+  const template = createShadowPromotionLifecycle(candidate, now);
+  const current = withOfflineConfidenceReplay(shadow, { ...evidence, now }).recommendations
+    .find(item => item.promotionLifecycle?.template?.candidateRef === template.candidateRef);
+  const samePrior = prior?.candidateRef === template.candidateRef;
+  if (!current && !samePrior) return null;
+  const base = samePrior ? createShadowPromotionLifecycle(candidate, prior.openedAt) : template;
+  const validPrior = !samePrior || (prior.version === 1 && base && prior.openedAt <= now && prior.expiresAt === base.expiresAt
+    && ["offline","expired","withdrawn","frozen"].includes(prior.stage));
+  const proposal = validPrior ? advanceShadowPromotionLifecycle(base, null, now) : null;
+  const stage = !proposal ? "unavailable" : samePrior && prior.stage !== "offline" ? prior.stage
+    : proposal.stage === "expired" ? "expired" : shadow.autonomy.freezeRecommended ? "frozen" : current ? "offline" : "withdrawn";
+  return {
+    version: 1, mode: "shadow_only", candidateRef: template.candidateRef, policyVersion: POLICY,
+    stage, previous: template.previous, proposed: template.proposed,
+    openedAt: proposal ? base.advancedAt : null, expiresAt: proposal?.expiresAt ?? null,
+    simulatedRollback: ["expired","withdrawn","frozen"].includes(stage) ? template.previous : null,
+    diagnostic: current ? { offlineFixture: current.offlineFixtureReplay.summary.failed === 0
+      && current.offlineFixtureReplay.guardrailsPassed ? "passed" : "failed", governedHoldout: current.governedHoldoutReplay.state } : null,
+    promotionEligible: false, changesApplied: 0,
+  };
 }

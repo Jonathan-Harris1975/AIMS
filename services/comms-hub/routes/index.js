@@ -5,6 +5,7 @@ import { readChatHandoffObservations } from "../intelligence/chatHandoffObservat
 import { readHumanTouchEvidence, recordVerifiedOwnerAction } from "../intelligence/humanTouchEvidence.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
 import { readShadowPlaybooks, recordShadowPlaybookReview } from "../intelligence/shadowPlaybooks.js";
+import { readDecisionExplanation } from "../intelligence/decisionExplanation.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
 import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
@@ -1630,6 +1631,24 @@ export function createCommsHubRouter({
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, available: Boolean(report), report: report?.report || null });
     } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/conversations/:conversationId/decisions/:decisionId/explanation", permit("manage_autonomy"), async (req,res,next) => {
+    try {
+      res.set("Cache-Control","no-store");
+      const conversationId=validConversationId(req.params.conversationId);
+      const decisionId=boundedId(req.params.decisionId,"dec");
+      if (!conversationId || !decisionId || Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400,"intelligence_explanation_invalid","The exact conversation and decision are required.");
+      }
+      const context=contextProvider();
+      const result=await readDecisionExplanation(context,{conversationId,decisionId});
+      await context.auditService.record({
+        actor:req.commsIdentity.actor,role:req.commsIdentity.role,action:"intelligence_decision_explanation_read",
+        objectType:"intelligence_decision",objectId:decisionId,requestId:req.id || null,details:{state:result.state},
+      });
+      return res.status(result.state==="not_found"?404:200).json({ok:result.state!=="not_found",...result});
+    } catch(error) {next(error);}
   });
 
   router.get("/intelligence/conversations/:conversationId/decisions", permit("read_metrics"), async (req, res, next) => {
