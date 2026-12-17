@@ -198,7 +198,8 @@ for (const { at, inHours } of [
     assert.equal(result.contactFormUrl, contactFormUrl);
     assert.equal(state.session.mode, 'automation');
     assert.match(state.messages.at(-1).bodyText, /Contact Me form/i);
-    assert.match(state.messages.at(-1).bodyText, new RegExp(contactFormUrl.replaceAll('.', '\\.')));
+    assert.equal(state.messages.at(-1).bodyText,
+      `Jonathan isn’t available for a live hand-off right now. The best structured route is the Contact Me form: ${contactFormUrl}`);
     assert.doesNotMatch(state.messages.at(-1).bodyText, /leave an email address/i);
     await assert.rejects(
       () => service.takeover({ conversationId: result.conversationId, mode: 'human', actor: 'jonathan' }),
@@ -280,7 +281,8 @@ for (const inHours of [false, true]) {
       assert.match(sent[0].message, /can.t confirm he.s free/i);
     } else {
       assert.match(sent[0].message, /Contact Me form/i);
-      assert.ok(sent[0].message.includes(contactFormUrl));
+      assert.equal(sent[0].message,
+        `Jonathan isn’t available for a live hand-off right now. The best structured route is the Contact Me form: ${contactFormUrl}`);
     }
     assert.doesNotMatch(sent[0].message, /leave an email address/i);
     assert.doesNotMatch(sent[0].message, /available for (?:a )?(?:live )?hand-off now/i);
