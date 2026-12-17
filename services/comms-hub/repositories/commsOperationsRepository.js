@@ -1763,7 +1763,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
         if (suppressed) return { recorded: false, suppressed: true };
         const statements = [
           { sql: `INSERT OR IGNORE INTO comms_hub_decision_records
-            (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,parameter_version,confidence_score,confidence_candidate_decision,occurred_at)
+            (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,parameter_version,
+             confidence_score,confidence_candidate_decision,occurred_at)
             SELECT ?,'comms_hub',?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (
               SELECT 1 FROM comms_hub_decision_subject_links WHERE subject_type='source_action' AND subject_ref=?)`,
             params: [decisionId,safeChannel,safeIntent,outcome === "auto_sent" ? "autonomous" : "held",outcome,safeRisk,safeConfidence,
