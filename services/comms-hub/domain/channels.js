@@ -1,3 +1,13 @@
+export const COMMS_SOCIAL_PLATFORMS = Object.freeze(["facebook", "instagram", "youtube"]);
+export const COMMS_AUTONOMY_CHANNELS = Object.freeze(["chat", "email", "form", ...COMMS_SOCIAL_PLATFORMS]);
+
+// Historical rows remain readable; these legacy identifiers cannot enter a new Comms automation.
+const RETIRED_COMMS_CHANNELS = new Set(["tiktok", "threads", "x", "linkedin"]);
+
+export function isRetiredCommsChannel(value) {
+  return RETIRED_COMMS_CHANNELS.has(normaliseConversationChannel(value));
+}
+
 export function normaliseConversationChannel(value) {
   return String(value ?? "").trim().toLowerCase();
 }

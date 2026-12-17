@@ -5,7 +5,7 @@ import { stableId } from "./domain/ids.js";
 import { requireApproval } from "./approvalService.js";
 import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
-import { isSocialChannel } from "./domain/channels.js";
+import { isRetiredCommsChannel, isSocialChannel } from "./domain/channels.js";
 import { assertConversationReplyAllowed, autonomousInboundTurn, inboundNoReplyRequested } from "./domain/replySafety.js";
 import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
@@ -57,6 +57,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   }
   const conversation = await context.repository.getConversation(draft.conversation_id);
   if (!conversation) throw new CommsHubError(404, "conversation_not_found", "Conversation was not found.");
+  if (isRetiredCommsChannel(conversation.channel)) {
+    return { skipped: true, sent: false, reason: "unsupported_comms_channel", draft };
+  }
   const automationExclusion = await resolveConversationAutomationExclusion(context, conversation);
   if (automationExclusion) {
     throw new CommsHubError(409, "conversation_automation_excluded", `Email account ${automationExclusion.accountKey} is outside Comms Hub automation.`, {

@@ -5,6 +5,8 @@ import { stableId } from "./domain/ids.js";
 import { ensureSocialPostContext } from "./socialPostContextService.js";
 import { autonomousInboundTurn, conversationReplyState } from "./domain/replySafety.js";
 
+import { isRetiredCommsChannel } from "./domain/channels.js";
+
 const pending = new Set();
 
 function nudgeDelayedActionWorker(context) {
@@ -151,6 +153,7 @@ export async function runInboundConversationAutomation({
   if (!conversationId || !enabled(context)) return { skipped: true, reason: "automation_disabled" };
   const conversation = await context.repository.getConversation(conversationId);
   if (!conversation) return { skipped: true, reason: "conversation_not_found" };
+  if (isRetiredCommsChannel(conversation.channel)) return { skipped: true, reason: "unsupported_comms_channel" };
   if (emailThreadIdentityReviewRequired(conversation)) {
     return { skipped: true, reason: "email_thread_identity_review_required" };
   }

@@ -4,6 +4,8 @@
 
 AIMS is authoritative; the existing AIMS-UI integration continues to use authenticated AIMS APIs. The additive telemetry below is available in the existing authenticated `GET /comms-hub/maintenance/status` run history. It introduces no UI control, migration, vendor, provider call or scheduler. Existing MAST/housekeeping, privacy-approved AI routing, quotas, consent, suppression, human review, and Outreach campaign modes remain unchanged.
 
+Comms social intake and replies support Facebook and Instagram (comments and direct messages), and YouTube (comments). TikTok, Threads, X and LinkedIn are not Comms lanes. Historical records remain intact. This boundary does not change Blotato, Zernio publishing or Outreach.
+
 | What to check | Evidence and action |
 | --- | --- |
 | Is the worker alive? | Check AIMS `/comms-hub/workers/health` and the exact release. A healthy worker does not prove a particular action reached its destination. |

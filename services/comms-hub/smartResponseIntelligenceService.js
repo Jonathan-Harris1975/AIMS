@@ -2,6 +2,8 @@ import { PARAMETER_REGISTRY } from "../shared/intelligence/parameterRegistry.js"
 import { decideConversationJotform } from "./formOrchestrationService.js";
 import { assessConversationBusinessRisk } from "./conversationConductService.js";
 
+import { COMMS_SOCIAL_PLATFORMS, isRetiredCommsChannel, normaliseConversationChannel } from "./domain/channels.js";
+
 function clamp(value, fallback = 0) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
@@ -10,11 +12,12 @@ function clamp(value, fallback = 0) {
 
 function autoSendEnabledForChannel(config = {}, channel = "") {
   if (config.autoSendEnabled === false) return false;
-  const selected = String(channel || "").toLowerCase();
+  const selected = normaliseConversationChannel(channel);
+  if (isRetiredCommsChannel(selected)) return false;
   if (selected === "chat") return config.autoSendChatEnabled !== false;
   if (selected === "email") return config.autoSendEmailEnabled !== false;
   if (selected === "form") return config.autoSendFormEnabled !== false;
-  if (["facebook", "instagram", "youtube", "linkedin", "tiktok", "x", "threads"].includes(selected)) return config.autoSendSocialEnabled !== false;
+  if (COMMS_SOCIAL_PLATFORMS.includes(selected)) return config.autoSendSocialEnabled !== false;
   return true;
 }
 

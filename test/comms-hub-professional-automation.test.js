@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { assessConversationBusinessRisk } from "../services/comms-hub/conversationConductService.js";
 import { buildSmartResponseIntelligence } from "../services/comms-hub/smartResponseIntelligenceService.js";
 import { humanContactOffer, proactiveHumanHandoffDecision } from "../services/comms-hub/humanContactService.js";
+import { AUTONOMY_CHANNELS } from "../services/comms-hub/domain/autonomyOutcome.js";
+import { BREAKER_CHANNELS } from "../services/comms-hub/intelligence/autonomyCircuitBreaker.js";
+import { ZERNIO_CHANNEL_FAMILIES } from "../services/comms-hub/config.js";
 
 function conversation(body, channel = "chat") {
   return { channel, messages: [{ id: "m1", direction: "inbound", body_text: body }] };
@@ -54,4 +57,22 @@ test("proactive handoff routes in hours and uses Contact Me Jotform out of hours
   assert.equal(outHours.offerContactForm, true);
   assert.match(humanContactOffer({ available: false, contactUrl: "https://form.jotform.com/260281179574362" }), /https:\/\/form\.jotform\.com\/260281179574362/);
   assert.doesNotMatch(humanContactOffer({ available: false, contactUrl: "https://form.jotform.com/260281179574362" }), /leave an email/i);
+});
+
+test("Comms only advertises supported social intelligence channels", () => {
+  const supported = ["facebook", "instagram", "youtube"];
+  assert.deepEqual(BREAKER_CHANNELS, ["chat", "email", "form", ...supported]);
+  assert.deepEqual([...AUTONOMY_CHANNELS], BREAKER_CHANNELS);
+  assert.deepEqual(Object.values(ZERNIO_CHANNEL_FAMILIES).flatMap(family => family.platforms), supported);
+  for (const channel of supported) {
+    const input = baseInput(undefined, channel);
+    assert.equal(buildSmartResponseIntelligence(input).channelAutoSendEnabled, true, channel);
+    input.config.autoSendSocialEnabled = false;
+    assert.equal(buildSmartResponseIntelligence(input).channelAutoSendEnabled, false, channel);
+  }
+  for (const channel of [" TikTok ", "Threads", "X", "LinkedIn"]) {
+    const intelligence = buildSmartResponseIntelligence(baseInput(undefined, channel));
+    assert.equal(intelligence.channelAutoSendEnabled, false, channel);
+    assert.equal(intelligence.autonomousEligible, false, channel);
+  }
 });
