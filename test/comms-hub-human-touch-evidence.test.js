@@ -1,6 +1,7 @@
 import test from "node:test";
 import express from "express";
 import request from "supertest";
+import { delegatedIdentitySignature } from "../services/comms-hub/domain/rbac.js";
 import { createCommsHubRouter } from "../services/comms-hub/routes/index.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -58,8 +59,22 @@ test("Exact mature recorded-send cohort counts each conversation once and only r
   correction("held", "held-correction", "2026-12-02T00:00:00.000Z");
   correction("tombstoned", "deleted-correction", "2026-12-02T00:00:00.000Z");
   query("INSERT INTO comms_hub_intelligence_subject_tombstones VALUES ('comms_conversation','subject-f','2026-12-20')", []);
+  const addNotice = (id, conversation, action, type, actor, at) => query(`INSERT INTO comms_hub_audit_events
+    (id,occurred_at,actor,actor_role,action,object_type,conversation_id,outcome,chain_sha256)
+    VALUES (?, ?, ?, 'admin', ?, ?, ?, 'success', ?)`, [id, at, actor, action, type, conversation, id]);
+  for (const [id, conv, action] of [
+    ["verified-a", "subject-a", "manual_reply"], ["verified-b", "subject-b", "human_takeover"],
+    ["verified-b-again", "subject-b", "approval_decision"],
+  ]) addNotice(id, conv, action, "comms_hub_human_touch_v1", "hive-owner", "2026-12-03T00:00:00.000Z");
+  addNotice("legacy", "subject-b", "manual_reply", "conversation", "hive-owner", "2026-12-03T00:00:00.000Z");
+  addNotice("read", "subject-b", "api_read", "comms_hub_human_touch_v1", "hive-owner", "2026-12-03T00:00:00.000Z");
+  addNotice("unknown", "subject-b", "manual_reply", "comms_hub_human_touch_v1", "system", "2026-12-03T00:00:00.000Z");
+  addNotice("outside", "subject-b", "manual_reply", "comms_hub_human_touch_v1", "hive-owner", "2026-12-27T00:00:00.000Z");
   const result = await readHumanTouchEvidence(context);
   assert.equal(result.state, "observed_correction_lower_bound");
+  assert.equal(result.conversationsWithVerifiedOwnerAction, 2);
+  assert.equal(result.conversationsWithObservedTouch, 2);
+  assert.equal(result.observedHumanTouchLowerBound, 1);
   assert.deepEqual(result.period, {
     from: "2026-11-19T00:00:00.000Z", to: "2026-12-17T00:00:00.000Z", observedUntil: "2026-12-31T00:00:00.000Z",
   });
@@ -84,12 +99,13 @@ test("Measured zero corrections differs from no eligible cohort, unavailable, di
   const measured = await readHumanTouchEvidence(context);
   assert.equal(measured.state, "observed_correction_lower_bound");
   assert.equal(measured.recordedCorrectionShare, 0);
+  assert.equal(measured.observedHumanTouchLowerBound, 0);
   assert.equal(measured.humanTouchRate, null);
 
   for (const [state, query] of [
     ["unavailable", async () => { throw new Error("D1 read failed"); }],
     ["unavailable", async () => ({ results: [{ candidate_decisions: 1, eligible_decisions: 1, conversations: 1, corrected: false }] })],
-    ["truncated", async () => ({ results: [{ candidate_decisions: 5001, eligible_decisions: 1, conversations: 1, corrected: 1 }] })],
+    ["truncated", async () => ({ results: [{ candidate_decisions: 5001, eligible_decisions: 1, conversations: 1, corrected: 1, owner_actions: 0, observed_touch: 1 }] })],
   ]) {
     const result = await readHumanTouchEvidence({ ...context, d1: { query } });
     assert.equal(result.state, state);
@@ -117,4 +133,55 @@ test("Human-touch route is reviewer/admin-only, fixed-period and no-store", asyn
     assert.equal(response.body.humanTouchRate, null);
     await request(app).get(`${path}?from=2026-12-01`).expect(400);
   }
+});
+
+
+test("Only a completed signed owner action is recorded; ambiguous identity, queued and duplicate sends stay uncounted", async () => {
+  const conversationId = `cnv_${"0".repeat(26)}`;
+  const evidence = [];
+  let duplicate = false, providerMessageId = "receipt", auditUnavailable = false;
+  const context = {
+    config: { intelligenceLedgerEnabled: true, suiteRole: "admin", rbacDelegationSecret: "test-secret", rbacSignatureMaxAgeMs: 60000 },
+    auditService: { async record(row) {
+      if (row.objectType !== "comms_hub_human_touch_v1") return;
+      if (auditUnavailable) throw new Error("synthetic audit failure");
+      evidence.push(row);
+    } },
+    emailService: { async send() { return { duplicate, providerMessageId }; } },
+    chatService: { async takeover({ mode }) { return { mode }; } },
+    aiRepository: { async decideApproval(input) { return { conversation_id: conversationId, status: input.decision }; } },
+  };
+  const app = express();
+  app.use(express.json());
+  app.use("/comms-hub", createCommsHubRouter({ contextProvider: () => context }));
+  const email = `/comms-hub/conversations/${conversationId}/email`;
+  const takeover = `/comms-hub/conversations/${conversationId}/chat/takeover`;
+  const decision = `/comms-hub/approvals/apr_${"0".repeat(26)}/decision`;
+  const sign = (path, actor = "hive-owner") => {
+    const timestamp = String(Date.now()), role = "admin";
+    return {
+      "x-comms-hub-actor": actor, "x-comms-hub-role": role, "x-comms-hub-timestamp": timestamp,
+      "x-comms-hub-signature": delegatedIdentitySignature({ method: "POST", path, timestamp, actor, role }, "test-secret"),
+    };
+  };
+  await request(app).post(email).send({}).expect(200);
+  await request(app).post(email).set(sign(email, "ambiguous-actor")).send({}).expect(200);
+  duplicate = true;
+  await request(app).post(email).set(sign(email)).send({}).expect(200);
+  duplicate = false; providerMessageId = null;
+  await request(app).post(email).set(sign(email)).send({}).expect(200);
+  providerMessageId = "receipt";
+  await request(app).post(takeover).set(sign(takeover)).send({ mode: "takeover_requested" }).expect(200);
+  context.config.intelligenceLedgerEnabled = false;
+  await request(app).post(email).set(sign(email)).send({}).expect(200);
+  context.config.intelligenceLedgerEnabled = true;
+  assert.deepEqual(evidence, []);
+  await request(app).post(email).set(sign(email)).send({ bodyText: "private fixture" }).expect(200);
+  await request(app).post(takeover).set(sign(takeover)).send({ mode: "human" }).expect(200);
+  await request(app).post(decision).set(sign(decision)).send({ decision: "approved", reason: "private fixture" }).expect(200);
+  auditUnavailable = true;
+  await request(app).post(email).set(sign(email)).send({}).expect(200);
+  assert.deepEqual(evidence, ["manual_reply", "human_takeover", "approval_decision"].map((action) => ({
+    action, actor: "hive-owner", role: "admin", conversationId, objectType: "comms_hub_human_touch_v1",
+  })));
 });
