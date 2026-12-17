@@ -19,7 +19,7 @@ import { readSessionMeta, removeSession } from "./engine/session.ts";
 import { getKdpEbookByAsin, getKdpEbookById, listKdpEbooks } from "./catalogue.js";
 import { auditPublicCatalogue } from "./publicListingAudit.js";
 import { listPageCountSync, queuePageCountSync, reconcilePageCountSync } from "./pageCountSync.js";
-import { readWeeklyResearchState, runResearchBatch } from "./researchWorker.js";
+import { readWeeklyResearchState, runResearchBatch, runScheduledOptimisationUpdates } from "./researchWorker.js";
 import { getKdpReadiness } from "./readiness.js";
 import {
   downloadKdpObjectToTempFile,
@@ -30,7 +30,6 @@ import {
   readKdpMetadataSnapshot,
 } from "./storage.js";
 
-import { runOptimisationUpdates } from "./optimisationUpdates.js";
 import { reconcileRoyaltyFloor } from "./royaltyFloorRollout.js";
 import { reconcilePrintPricing } from "./printPricingRollout.js";
 import { previewKdpFormatPriceRanges } from "./priceRangeReport.js";
@@ -226,7 +225,7 @@ router.post("/print/production/run", asyncRoute(async (req, res) =>
   }))));
 
 router.post("/research/updates/run", asyncRoute(async (req, res) =>
-  startJob(req, res, "weekly-update-verification", () => runOptimisationUpdates()),
+  startJob(req, res, "weekly-update-verification", () => runScheduledOptimisationUpdates()),
 ));
 
 router.post("/research/weekly/run", asyncRoute(async (req, res) =>

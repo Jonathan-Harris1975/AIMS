@@ -4,6 +4,7 @@ import { getObjectAsText, putPrivateJson, listObjects } from '../shared/utils/r2
 import { claimDurableLease, releaseDurableLease } from '../shared/utils/durableLease.js';
 import { syncBookMetadata, syncKindleOptimisationMetadata } from './engine/kdpMetadata.ts';
 import { publishBook } from './engine/kdpPublish.ts';
+import { KdpGuardedMetadataPreflightError } from './engine/kdpMetadataUpdate.ts';
 import { auditPublicCatalogue } from './publicListingAudit.js';
 import { getKdpEbookById, updateKdpEbookMetadata } from './catalogue.js';
 import { inWeeklyWindow } from './weeklyResearch.js';
@@ -70,20 +71,29 @@ const write = (key, value) => putPrivateJson('kdp', key, value);
 
 export async function queueOptimisation(week, book, proposal, { load = read, save = write } = {}) {
   if (proposal?.status !== 'approved') return { status: 'no_approved_change' };
-  const prices = Object.fromEntries(Object.entries(proposal.prices || {}).filter(([, p]) => p.status === 'proposed' && p.priceMinor !== p.previousMinor)
+  const proposedPrices = Object.fromEntries(Object.entries(proposal.prices || {}).filter(([market, p]) => ['US', 'UK'].includes(market) && p.status === 'proposed' && p.priceMinor !== p.previousMinor)
     .map(([m, p]) => [m === 'US' ? 'USD' : 'GBP', (p.priceMinor / 100).toFixed(2)]));
   const details = { ...(proposal.description ? { description: proposal.description } : {}), ...(proposal.keywords?.length ? { keywords: proposal.keywords } : {}) };
-  if (!Object.keys(details).length && !Object.keys(prices).length) return { status: 'unchanged' };
+  if (!Object.keys(details).length && !Object.keys(proposedPrices).length) return { status: 'unchanged' };
+  // New research proposals must never send a combined or unguarded pricing
+  // write through the metadata wizard. Retain discretionary price proposals
+  // separately for an exact guarded marketplace path; the independent royalty
+  // floor worker is unchanged and continues its approved corrections.
+  const hasMetadata = Object.keys(details).length > 0;
+  const hasPrices = Object.keys(proposedPrices).length > 0;
+  const prices = hasMetadata ? {} : proposedPrices;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(week) || !Number.isSafeInteger(book.ebookId) || !/^B0[A-Z0-9]{8}$/.test(book.asin) || !proposal.titleId) throw new TypeError('Invalid update identity');
   const key = `${PREFIX}${week}/${book.ebookId}.json`;
   const existing = await load(key);
   if (existing) return { status: existing.status, key };
-  const intent = { version: 1, week, ebookId: book.ebookId, asin: book.asin, slug: book.slug, titleId: proposal.titleId, status: 'prepared',
+  const intent = { version: 1, week, ebookId: book.ebookId, asin: book.asin, slug: book.slug, titleId: proposal.titleId, status: hasMetadata ? 'prepared' : 'needs_attention',
+    ...(hasPrices ? { priceDeferralReason: 'exact_discretionary_pricing_path_unverified',
+      ...(hasMetadata ? { deferredPrices: proposedPrices } : { reason: 'exact_discretionary_pricing_path_unverified' }) } : {}),
     previous: { description: book.description, keywords: book.keywords }, details, prices,
     proposal, createdAt: new Date().toISOString() };
   intent.changeId = createHash('sha256').update(JSON.stringify({ asin: intent.asin, details, prices })).digest('hex');
   await save(key, intent);
-  return { status: 'prepared', key };
+  return { status: intent.status, key, ...(hasPrices ? { deferredPricing: true, priceDeferralReason: intent.priceDeferralReason } : {}) };
 }
 
 /** Submission uncertainty is never automatically replayed. Verification runs independently of submission windows. */
@@ -146,6 +156,33 @@ export async function processOptimisation(key, intent, {
         (intent.details.keywords && JSON.stringify(current.keywords) !== JSON.stringify(basis.keywords)))) {
       intent.status = 'conflict'; intent.reason = 'kdp_changed_since_research'; await persist(); return { status: 'conflict' };
     }
+    // A genuine metadata change must be based on a different provider value.
+    // An already-matching field is not evidence of publication and must not
+    // force an impossible keyword acknowledgement for a description change.
+    // Only reduce a prepared, research-bound metadata intent; never rewrite
+    // an attempted submission or treat stale D1 as verified.
+    if (metadataOnly && basis) {
+      const unchanged = [];
+      if (intent.details.description && norm(current.description) === norm(intent.details.description)) unchanged.push('description');
+      if (intent.details.keywords && sameSlots(observedKeywords, expectedKeywords)) unchanged.push('keywords');
+      if (unchanged.some(field => field === 'description'
+        ? norm(book.description) !== norm(intent.details.description)
+        : !sameSlots(keywordSlots(book.keywords), expectedKeywords))) {
+        intent.status = 'conflict'; intent.reason = 'already_matching_provider_field_catalogue_unverified';
+        await persist(); return { status: intent.status, reason: intent.reason };
+      }
+      if (unchanged.length) {
+        intent.noChangeFields = unchanged;
+        intent.originalChangeId = intent.changeId;
+        for (const field of unchanged) delete intent.details[field];
+        intent.changeId = createHash('sha256').update(JSON.stringify({ asin: intent.asin, details: intent.details, prices: intent.prices })).digest('hex');
+        if (!Object.keys(intent.details).length) {
+          intent.status = 'expired'; intent.reason = 'provider_and_catalogue_already_match';
+          await persist(); return { status: intent.status, reason: intent.reason };
+        }
+        await persist();
+      }
+    }
     for (const [currency, value] of Object.entries(intent.prices)) {
       const observed = currentKdpPrice(current, currency);
       const before = parseKdpPriceMinorUnits(observed || '');
@@ -182,7 +219,20 @@ export async function processOptimisation(key, intent, {
       const observationDelay = metadataOnly && intent.details.keywords ? 5 * 60000 : 4 * 3600000;
       intent.nextVerificationAt = new Date(+now() + observationDelay).toISOString();
       intent.status = result.published && !result.errors?.length ? 'submitted' : 'submission_uncertain';
-    } catch { intent.status = 'submission_uncertain'; }
+    } catch (error) {
+      if (metadataOnly && error instanceof KdpGuardedMetadataPreflightError) {
+        // This typed error is emitted only before Save. A subsequent
+        // independent scheduled slot may safely retry after a bounded delay.
+        intent.status = 'prepared';
+        intent.preflight = { status: 'guarded_metadata_preflight_failed',
+          errorCode: error.code, at: now().toISOString() };
+        intent.nextAttemptAt = new Date(+now() + 30 * 60000).toISOString();
+        delete intent.submissionStartedAt;
+        await persist();
+        return { status: 'preflight_failed', errorCode: error.code };
+      }
+      intent.status = 'submission_uncertain';
+    }
     // Persist the attempted submission before any additional read. The
     // provider's in-review label can disappear between scheduled polls; use
     // one fresh, exact signed-in observation now without replaying Publish.

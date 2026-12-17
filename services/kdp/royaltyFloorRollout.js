@@ -14,6 +14,7 @@ const REPORT_KEY = 'pricing/royalty-floor/latest.json';
 const SUBMISSION_GAP_MS = 60 * 60 * 1000;
 const VERIFY_GAP_MS = 4 * 60 * 60 * 1000;
 const BLOCK_RETRY_GAP_MS = 24 * 60 * 60 * 1000;
+const MAX_PRICE_PREFLIGHT_CANDIDATES = 3;
 const ATTENTION_AFTER_MS = 5 * 24 * 60 * 60 * 1000;
 const ASIN = /^B0[A-Z0-9]{8}$/;
 const TITLE_ID = /^[A-Z0-9]{10,20}$/;
@@ -202,83 +203,92 @@ export async function reconcileRoyaltyFloor({
         Date.parse(plan.syncedAt) > Date.parse(ledger.entries[row.titleId].verifiedAt || '')) &&
       (!ledger.entries[row.titleId]?.nextAttemptAt ||
         Date.parse(ledger.entries[row.titleId].nextAttemptAt) <= +now()));
+    // Give untouched titles a chance before revisiting previously blocked ones.
+    // A provider-wide outage still stops the tick; only a proven title-local
+    // pre-click marketplace drift permits another bounded candidate.
+    pending.sort((a, b) => Number(Boolean(ledger.entries[a.titleId])) - Number(Boolean(ledger.entries[b.titleId])));
     let applied = false;
     let attempted = false;
     let blocked = false;
     if (pending.length && +now() - Date.parse(ledger.lastSubmissionAt || '1970-01-01') >= SUBMISSION_GAP_MS) {
-      const row = pending[0];
-      let current = null;
-      let refreshError = null;
-      try { current = await sync(row.titleId, 'kindle', row.asin); }
-      catch (error) { refreshError = error; }
-      const price = current ? confirmedPrice(current, row) : null;
-      if (refreshError) {
-        // A read-only preflight failed before KDP side effects. Persist an
-        // explicit bounded retry instead of losing the entire scheduled run.
-        const code = errorCode(refreshError);
-        ledger.entries[row.titleId] = { status: 'blocked', reason: 'signed_in_refresh_failed',
-          errorCode: code, nextAttemptAt: new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString() };
-        blocked = true;
-        await persist();
-        results.push({ titleId: row.titleId, status: 'blocked',
-          reason: 'signed_in_refresh_failed', errorCode: code });
-      } else if (!price || price.price === null || !Number.isSafeInteger(price.floor)) {
-        ledger.entries[row.titleId] = { status: 'blocked', reason: 'current_identity_plan_or_price_unverifiable',
-          nextAttemptAt: new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString() };
-        blocked = true; await persist();
-        results.push({ titleId: row.titleId, status: 'blocked', reason: ledger.entries[row.titleId].reason });
-      } else if (price.price >= price.floor) {
-        ledger.entries[row.titleId] = { status: 'verified', verifiedAt: now().toISOString(),
-          verifiedMinor: price.price, reason: 'already_at_floor' };
-        await persist();
-        results.push({ titleId: row.titleId, status: 'verified_without_change' });
-      } else {
-        const errors = validateKdpPriceChanges('kindle',
-          { prices: { GBP: (price.floor / 100).toFixed(2) } }, current.royaltyPlan, current.fileSizeKb);
-        if (errors.length || price.floor > 1299) {
-          ledger.entries[row.titleId] = { status: 'needs_attention', reason: 'price_policy_invalid', errors };
-          await persist(); blocked = true;
-          results.push({ titleId: row.titleId, status: 'needs_attention', errors });
+      for (const row of pending.slice(0, MAX_PRICE_PREFLIGHT_CANDIDATES)) {
+        let continueAfterPreview = false;
+        let current = null;
+        let refreshError = null;
+        try { current = await sync(row.titleId, 'kindle', row.asin); }
+        catch (error) { refreshError = error; }
+        const price = current ? confirmedPrice(current, row) : null;
+        if (refreshError) {
+          // A read-only preflight failed before KDP side effects. Persist an
+          // explicit bounded retry instead of losing the entire scheduled run.
+          const code = errorCode(refreshError);
+          ledger.entries[row.titleId] = { status: 'blocked', reason: 'signed_in_refresh_failed',
+            errorCode: code, nextAttemptAt: new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString() };
+          blocked = true;
+          await persist();
+          results.push({ titleId: row.titleId, status: 'blocked',
+            reason: 'signed_in_refresh_failed', errorCode: code });
+        } else if (!price || price.price === null || !Number.isSafeInteger(price.floor)) {
+          ledger.entries[row.titleId] = { status: 'blocked', reason: 'current_identity_plan_or_price_unverifiable',
+            nextAttemptAt: new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString() };
+          blocked = true; await persist();
+          results.push({ titleId: row.titleId, status: 'blocked', reason: ledger.entries[row.titleId].reason });
+        } else if (price.price >= price.floor) {
+          ledger.entries[row.titleId] = { status: 'verified', verifiedAt: now().toISOString(),
+            verifiedMinor: price.price, reason: 'already_at_floor' };
+          await persist();
+          results.push({ titleId: row.titleId, status: 'verified_without_change' });
         } else {
-          // Persist before the first KDP side effect. If interrupted, reconciliation
-          // checks publication but will not double-submit a possibly successful write.
-          ledger.entries[row.titleId] = { status: 'submitting', asin: row.asin, previousMinor: price.price,
-            targetMinor: price.floor, startedAt: now().toISOString() };
-          const previousSubmissionAt = ledger.lastSubmissionAt;
-          ledger.lastSubmissionAt = now().toISOString();
-          await persist();
-          try {
-            const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title,
-              previousMinor: price.price, targetMinor: price.floor });
-            applied = outcome.published === true && !outcome.errors?.length;
-            attempted = true;
-            ledger.entries[row.titleId].status = applied ? 'submitted' : 'submission_uncertain';
-            if (!applied) ledger.entries[row.titleId].errorCode = 'submission_not_confirmed';
-          } catch (error) {
-            const entry = ledger.entries[row.titleId];
-            entry.errorCode = errorCode(error);
-            if (error instanceof KdpGuardedPricePreflightError) {
-              // The guarded flow proves no action click occurred. Unlike an
-              // ambiguous click, this can safely be retried in a later run.
-              entry.status = 'blocked';
-              entry.reason = 'guarded_pricing_preflight_failed';
-              if (error.fieldDrift) entry.fieldDrift = error.fieldDrift;
-              // The matched per-storefront amounts stay in the private ledger.
-              if (error.storefrontPriceProbe?.length) entry.storefrontPriceProbe = error.storefrontPriceProbe;
-              entry.nextAttemptAt = new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString();
-              ledger.lastSubmissionAt = previousSubmissionAt;
-              blocked = true;
-            } else {
-              entry.status = 'submission_uncertain';
+          const errors = validateKdpPriceChanges('kindle',
+            { prices: { GBP: (price.floor / 100).toFixed(2) } }, current.royaltyPlan, current.fileSizeKb);
+          if (errors.length || price.floor > 1299) {
+            ledger.entries[row.titleId] = { status: 'needs_attention', reason: 'price_policy_invalid', errors };
+            await persist(); blocked = true;
+            results.push({ titleId: row.titleId, status: 'needs_attention', errors });
+          } else {
+            // Persist before the first KDP side effect. If interrupted, reconciliation
+            // checks publication but will not double-submit a possibly successful write.
+            ledger.entries[row.titleId] = { status: 'submitting', asin: row.asin, previousMinor: price.price,
+              targetMinor: price.floor, startedAt: now().toISOString() };
+            const previousSubmissionAt = ledger.lastSubmissionAt;
+            ledger.lastSubmissionAt = now().toISOString();
+            await persist();
+            try {
+              const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title,
+                previousMinor: price.price, targetMinor: price.floor });
+              applied = outcome.published === true && !outcome.errors?.length;
               attempted = true;
+              ledger.entries[row.titleId].status = applied ? 'submitted' : 'submission_uncertain';
+              if (!applied) ledger.entries[row.titleId].errorCode = 'submission_not_confirmed';
+            } catch (error) {
+              const entry = ledger.entries[row.titleId];
+              entry.errorCode = errorCode(error);
+              if (error instanceof KdpGuardedPricePreflightError) {
+                // The guarded flow proves no action click occurred. Unlike an
+                // ambiguous click, this can safely be retried in a later run.
+                entry.status = 'blocked';
+                entry.reason = 'guarded_pricing_preflight_failed';
+                if (error.fieldDrift) entry.fieldDrift = error.fieldDrift;
+                // The matched per-storefront amounts stay in the private ledger.
+                if (error.storefrontPriceProbe?.length) entry.storefrontPriceProbe = error.storefrontPriceProbe;
+                entry.nextAttemptAt = new Date(+now() + BLOCK_RETRY_GAP_MS).toISOString();
+                ledger.lastSubmissionAt = previousSubmissionAt;
+                blocked = true;
+                continueAfterPreview = error.code === 'pricing_other_marketplace_changed' &&
+                  Boolean(error.fieldDrift?.marketFields?.length) && error.fieldDrift?.nonPriceFields?.length === 0;
+              } else {
+                entry.status = 'submission_uncertain';
+                attempted = true;
+              }
             }
+            await persist();
+            const { status: outcomeStatus, reason, errorCode: outcomeCode, fieldDrift } = ledger.entries[row.titleId];
+            results.push({ titleId: row.titleId, status: outcomeStatus, targetMinor: price.floor,
+              ...(reason ? { reason } : {}), ...(outcomeCode ? { errorCode: outcomeCode } : {}),
+              ...(fieldDrift ? { fieldDrift } : {}) });
           }
-          await persist();
-          const { status: outcomeStatus, reason, errorCode: outcomeCode, fieldDrift } = ledger.entries[row.titleId];
-          results.push({ titleId: row.titleId, status: outcomeStatus, targetMinor: price.floor,
-            ...(reason ? { reason } : {}), ...(outcomeCode ? { errorCode: outcomeCode } : {}),
-            ...(fieldDrift ? { fieldDrift } : {}) });
         }
+        if (!continueAfterPreview || attempted) break;
       }
     }
     const outstandingBlockers = Object.values(ledger.entries).filter((entry) =>

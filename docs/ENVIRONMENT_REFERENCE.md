@@ -289,10 +289,10 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `KDP_OTP_ALLOWED_SENDERS` | Yes | services/kdp/index.js:16<br>services/kdp/otpBroker.js:26 |
 | `KDP_OTP_CHALLENGE_TIMEOUT_MS` | Yes | services/kdp/otpBroker.js:19 |
 | `KDP_PASSWORD` | Yes | services/kdp/index.js:15 |
-| `KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT` | No | services/kdp/operations.js:187<br>services/kdp/printProduction.js:362 |
+| `KDP_PRINT_WEEKLY_LIMIT_PER_FORMAT` | No | services/kdp/operations.js:186<br>services/kdp/printProduction.js:362 |
 | `KDP_RESEARCH_PRICE_FLOOR_GBP_MINOR` | No | services/kdp/optimisationProposal.js:131 |
 | `KDP_RESEARCH_PRICE_FLOOR_USD_MINOR` | No | services/kdp/optimisationProposal.js:131 |
-| `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:15 |
+| `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:16 |
 | `KDP_USERNAME` | Yes | services/kdp/index.js:15 |
 | `KOYEB_GIT_SHA` | No | scripts/collectPublishingOutcomeEvidence.js:87<br>scripts/recoverWebsiteSeo.js:67<br>scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1884<br>services/ops/koyebMonitor.js:32<br>services/ops/koyebMonitor.js:104<br>+1 more |
 | `KOYEB_MONITOR_INTERVAL_MS` | No | services/ops/koyebMonitor.js:234 |

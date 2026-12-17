@@ -297,3 +297,45 @@ test('blocked preview retains only guarded marketplace and field codes in privat
   assert.equal(report.results[0].storefrontPriceProbe, undefined);
   assert.doesNotMatch(JSON.stringify({ report, ledger }), /sensitive provider detail/);
 });
+
+test('Monday royalty tick moves past proven title-local price drift, submits at most once and retains blockers', async () => {
+  const rows = [book(), book({ titleId: 'A1234567890124', asin: 'B012345679' }),
+    book({ titleId: 'A1234567890125', asin: 'B012345670' })];
+  const h = harness();
+  h.deps.snapshot = async () => snapshot(rows);
+  h.deps.catalogue = async () => rows.map((row, i) => ({ ebookId: i + 1, asin: row.asin, title: row.title }));
+  h.deps.sync = async (id) => rows.find(row => row.titleId === id);
+  const inspected = [];
+  h.deps.publish = async ({ titleId: id }) => {
+    inspected.push(id);
+    if (id === titleId) throw new KdpGuardedPricePreflightError('local price preview drift', 'pricing_other_marketplace_changed',
+      { marketFields: ['DE'], nonPriceFields: [] });
+    return { published: true, errors: [] };
+  };
+  const report = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.deepEqual(inspected, rows.slice(0, 2).map(row => row.titleId));
+  assert.deepEqual(report.results.map(row => row.status), ['blocked', 'submitted']);
+  assert.equal(report.kdpWritesPerformed, true);
+  assert.equal(report.ok, false); // the blocked title must not be hidden
+});
+
+test('Monday royalty preflight cap is three and unknown publish outcomes stop further attempts', async () => {
+  const rows = Array.from({ length: 4 }, (_, i) => book({ titleId: 'A123456789012' + (i + 3), asin: 'B01234567' + (i + 1) }));
+  for (const uncertain of [false, true]) {
+    const h = harness();
+    h.deps.snapshot = async () => snapshot(rows);
+    h.deps.catalogue = async () => rows.map((row, i) => ({ ebookId: i + 1, asin: row.asin, title: row.title }));
+    h.deps.sync = async id => rows.find(row => row.titleId === id);
+    let calls = 0;
+    h.deps.publish = async () => {
+      calls++;
+      if (uncertain) throw Error('lost response');
+      throw new KdpGuardedPricePreflightError('preview drift', 'pricing_other_marketplace_changed',
+        { marketFields: ['DE'], nonPriceFields: [] });
+    };
+    const report = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+    assert.equal(calls, uncertain ? 1 : 3);
+    assert.equal(report.kdpWriteAttempted, uncertain);
+    assert.equal(report.kdpWritesPerformed, false);
+  }
+});

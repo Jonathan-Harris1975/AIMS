@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { KdpGuardedMetadataPreflightError } from '../services/kdp/engine/kdpMetadataUpdate.ts';
 import { setupPageUrl, syncKindleOptimisationMetadata } from '../services/kdp/engine/kdpMetadata.ts';
 import { processOptimisation, queueOptimisation, runOptimisationUpdates, websiteMatchesOptimisation } from '../services/kdp/optimisationUpdates.js';
 const date = new Date('2026-11-10T12:00:00Z');
@@ -495,4 +496,81 @@ test('post-action read failure, wrong identity, mismatched slots or live-only re
     assert.equal((await processOptimisation('key', value, options)).status, 'verification_delayed');
     assert.equal(publishes, 1);
   }
+});
+
+test('new mixed research proposals queue guarded metadata and retain discretionary prices separately', async () => {
+  let stored;
+  const result = await queueOptimisation('2026-12-21', book, {
+    ...proposal, prices: { UK: { status: 'proposed', priceMinor: 699, previousMinor: 649 } },
+  }, { load: async () => null, save: async (_key, value) => { stored = structuredClone(value); } });
+  assert.equal(result.status, 'prepared');
+  assert.equal(result.deferredPricing, true);
+  assert.deepEqual(stored.details, { description: 'New description', keywords: ['new'] });
+  assert.deepEqual(stored.prices, {});
+  assert.deepEqual(stored.deferredPrices, { GBP: '6.99' });
+  assert.equal(stored.priceDeferralReason, 'exact_discretionary_pricing_path_unverified');
+});
+
+test('new price-only discretionary proposal cannot enter the generic publication wizard', async () => {
+  let stored;
+  const result = await queueOptimisation('2026-12-21', book, {
+    status: 'approved', titleId: 'A123',
+    prices: { US: { status: 'proposed', priceMinor: 799, previousMinor: 699 } },
+  }, { load: async () => null, save: async (_key, value) => { stored = structuredClone(value); } });
+  assert.equal(result.status, 'needs_attention');
+  assert.deepEqual(stored.prices, { USD: '7.99' });
+  assert.equal(stored.submissionStartedAt, undefined);
+});
+
+test('matching keyword slots do not obstruct a genuinely changed approved description', async () => {
+  const value = { ...intent(), proposal: { basis: { description: 'Old description', keywords: ['new'] } } };
+  const signedIn = { ...meta, description: 'Old description' };
+  let submitted;
+  const result = await processOptimisation('key', value, deps({
+    readBook: async () => ({ ...book, keywords: ['new'] }),
+    sync: async () => signedIn,
+    publish: async (request) => { submitted = request; return { published: true, errors: [] }; },
+  }));
+  assert.equal(result.status, 'submitted');
+  assert.deepEqual(submitted.details, { description: 'New description' });
+  assert.equal(submitted.guardedKindleMetadata, true);
+  assert.deepEqual(value.noChangeFields, ['keywords']);
+  assert.notEqual(value.changeId, 'change-1');
+  assert.equal(value.submissionAcknowledgement, undefined);
+});
+
+test('already-matching provider and catalogue fields cause no publish or invented verification', async () => {
+  const value = { ...intent(), proposal: { basis: { description: 'New description', keywords: ['new'] } } };
+  const result = await processOptimisation('key', value, deps({
+    readBook: async () => ({ ...book, description: 'New description', keywords: ['new'] }),
+    publish: async () => assert.fail('no-op must not publish'),
+    updateCatalogue: async () => assert.fail('no-op must not propagate'),
+  }));
+  assert.equal(result.status, 'expired');
+  assert.equal(result.reason, 'provider_and_catalogue_already_match');
+  assert.equal(value.verifiedAt, undefined);
+});
+
+test('a matching provider field with stale D1 is not passed off as a new change', async () => {
+  const value = { ...intent(), proposal: { basis: { description: 'Old description', keywords: ['new'] } } };
+  const result = await processOptimisation('key', value, deps({
+    readBook: async () => book,
+    sync: async () => ({ ...meta, description: 'Old description' }),
+    publish: async () => assert.fail('conflicting D1 needs reconciliation'),
+  }));
+  assert.equal(result.status, 'conflict');
+  assert.equal(result.reason, 'already_matching_provider_field_catalogue_unverified');
+});
+
+test('only a typed pre-save rejection reopens a guarded metadata intent for a bounded retry', async () => {
+  const value = intent();
+  const result = await processOptimisation('key', value, deps({
+    publish: async () => { throw new KdpGuardedMetadataPreflightError('private detail', 'metadata_description_fill_unverified'); },
+  }));
+  assert.equal(result.status, 'preflight_failed');
+  assert.equal(value.status, 'prepared');
+  assert.equal(value.submissionStartedAt, undefined);
+  assert.equal(value.nextAttemptAt, new Date(+date + 30 * 60000).toISOString());
+  assert.equal(value.preflight.errorCode, 'metadata_description_fill_unverified');
+  assert.doesNotMatch(JSON.stringify(value), /private detail/);
 });
