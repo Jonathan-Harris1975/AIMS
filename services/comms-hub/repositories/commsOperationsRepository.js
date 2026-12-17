@@ -1955,7 +1955,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const exact = rows(await this.d1.query(`WITH exact_candidates AS (
       SELECT d.decision_id,d.service_key,d.channel,d.intent_code,d.risk_band,d.policy_version,
         d.confidence_score,d.confidence_candidate_decision,d.parameter_version,d.occurred_at,
-        (SELECT min(l.subject_ref) FROM comms_hub_decision_subject_links l
+        (SELECT CASE WHEN COUNT(DISTINCT l.subject_ref)=1 THEN NULLIF(min(l.subject_ref),'') END
+          FROM comms_hub_decision_subject_links l
           WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact') AS subject_ref,
         (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id
           AND o.source_class='operator' AND o.trust_level='authoritative'

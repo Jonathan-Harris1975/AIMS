@@ -486,6 +486,15 @@ test("independent reviewer adjudication records an observed outcome once, preser
   assert.equal(evidence.calibrationRows[0].confidence_candidate_decision, "v1_keep");
   assert.equal(evidence.calibrationRows[0].label, 0);
   assert.equal(Object.hasOwn(evidence.calibrationRows[0], "subject_ref"), false);
+  // Adding a second contact must not assign the decision to either partition, even
+  // when its two linked contacts belong to opposite partitions.
+  d1.query("UPDATE comms_hub_decision_subject_links SET subject_ref='ctc_aaa2' WHERE decision_id=? AND subject_type='comms_contact'",
+    [recorded.decisionId]);
+  const period = {from: new Date(Date.now() - 86400000).toISOString(),to: new Date(Date.now() + 86400000).toISOString()};
+  assert.equal((await repository.intelligenceShadowEvidence(period)).calibrationRows[0].partition, "holdout");
+  d1.query("INSERT INTO comms_hub_decision_subject_links(decision_id,subject_type,subject_ref,created_at) VALUES (?,?,?,?)",
+    [recorded.decisionId,"comms_contact","ctc_zzz9",at]);
+  assert.deepEqual((await repository.intelligenceShadowEvidence(period)).calibrationRows, []);
   const adjudications = audits.filter(event => event.action === "intelligence_outcome_adjudication_requested");
   assert.equal(adjudications.length, 3);
   assert.ok(adjudications.every(event => event.details.independentEvidenceConfirmed && event.role === "reviewer"));
