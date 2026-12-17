@@ -1,4 +1,6 @@
-export const AUTONOMY_CHANNELS = new Set(['chat', 'email', 'form', 'facebook', 'instagram', 'youtube', 'linkedin', 'x', 'threads', 'tiktok']);
+import { COMMS_AUTONOMY_CHANNELS } from './channels.js';
+
+export const AUTONOMY_CHANNELS = new Set(COMMS_AUTONOMY_CHANNELS);
 export const HOLD_REASONS = new Set(['low_confidence', 'attachment_review', 'approval_required', 'safety_or_conduct', 'missing_information', 'automation_disabled', 'rate_limited']);
 
 export function primaryHoldReason({ intelligence = {}, approval = false, attachmentReview = false, enabled = true } = {}) {

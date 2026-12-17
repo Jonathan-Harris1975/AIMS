@@ -265,3 +265,16 @@ test("delivery drill fails closed on broken evidence and cannot override opt-out
   assert.equal(competenceReads, reads);
   assert.deepEqual(calls.delivery, []);
 });
+
+test("retired Comms channels cannot run AI or deliver retained drafts", async () => {
+  for (const channel of ["tiktok", "threads", "x", "linkedin"]) {
+    const { context, conversation, calls, worker } = fixture();
+    conversation.channel = channel;
+    const result = await runInboundConversationAutomation({ context, conversationId: conversation.id });
+    assert.equal(result.reason, "unsupported_comms_channel", channel);
+    const replyAction = delayedItem(conversation, "reply_draft", { draftId: "draft-1", autonomous: true });
+    assert.equal((await worker.execute(replyAction)).reason, "unsupported_comms_channel", channel);
+    assert.equal((await sendReplyDraft({ draftId: "draft-1", context })).sent, false, channel);
+    assert.deepEqual(calls, { ai: 0, governance: [], delivery: [], scheduled: [] });
+  }
+});

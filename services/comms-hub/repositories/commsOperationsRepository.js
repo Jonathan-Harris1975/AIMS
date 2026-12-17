@@ -5,7 +5,7 @@ import { inspectGovernedLesson, listGovernedLessons, retireGovernedLesson, syncG
 import { recordOperatorAdjudication } from "../intelligence/operatorAdjudication.js";
 import { CommsHubError } from "../errors.js";
 import { sha256Hex, stableId } from "../domain/ids.js";
-import { channelFamily } from "../domain/channels.js";
+import { channelFamily, COMMS_AUTONOMY_CHANNELS } from "../domain/channels.js";
 
 import { json, nowIso, parseJson, placeholders, rows, text } from "./commsOperationsRepositorySupport.js";
 import { CommsIdentityArchiveRepository } from "./commsIdentityArchiveRepository.js";
@@ -1723,9 +1723,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     ledgerEnabled = false, sourceRef = null, intentCode = "unknown", policyVersion = null,
     riskBand = "unknown", confidenceBand = "unknown", confidenceScore = null, confidenceCandidateDecision = null }) {
     if (!['held_for_review', 'auto_sent'].includes(outcome)) throw new TypeError('Invalid autonomy outcome.');
-    const allowedChannels = ['chat', 'email', 'form', 'facebook', 'instagram', 'youtube', 'linkedin', 'x', 'threads', 'tiktok'];
     const allowedReasons = ['low_confidence', 'attachment_review', 'approval_required', 'safety_or_conduct', 'missing_information', 'automation_disabled', 'rate_limited'];
-    const safeChannel = allowedChannels.includes(channel) ? channel : 'other';
+    const safeChannel = COMMS_AUTONOMY_CHANNELS.includes(channel) ? channel : 'other';
     const safeReason = outcome === 'auto_sent' ? null : allowedReasons.includes(reason) ? reason : 'missing_information';
     await this.d1.query(`INSERT INTO comms_hub_autonomy_outcomes
       (conversation_id, channel, outcome, reason, first_decided_at, updated_at) VALUES(?,?,?,?,?,?)
@@ -2121,12 +2120,11 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       const existing = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_decision_subject_links
         WHERE subject_type='source_action' AND subject_ref=?`, [actionRef]))[0];
       if (existing) return { recorded: true, decisionId: existing.decision_id, duplicate: true };
-      const allowedChannels = ["chat","email","form","facebook","instagram","youtube","linkedin","x","threads","tiktok","other"];
       const knownIntents = ["general_enquiry", "case_study_contribution", "podcast_contribution", "support_request",
         "commercial_enquiry", "complaint", "social_engagement", "spam", "unknown", "outreach_pitch", "outreach_reply"];
       const allowedActions = ["held","reviewed","autonomous","outreach_send","outreach_reply"];
       const allowedBands = ["low","medium","high","unknown"];
-      const safeChannel = allowedChannels.includes(channel) ? channel : "other";
+      const safeChannel = COMMS_AUTONOMY_CHANNELS.includes(channel) ? channel : "other";
       const safeIntent = knownIntents.includes(intentCode) ? intentCode : "unknown";
       const safeAction = allowedActions.includes(actionClass) ? actionClass : null;
       const safeRisk = allowedBands.includes(riskBand) ? riskBand : "unknown";

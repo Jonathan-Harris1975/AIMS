@@ -1,7 +1,9 @@
 import { log } from "../../../logger.js";
 import { scanPromptInjection } from "../domain/promptSecurity.js";
 
-export const BREAKER_CHANNELS = Object.freeze(["chat","email","form","facebook","instagram","youtube","linkedin","x","threads","tiktok"]);
+import { COMMS_AUTONOMY_CHANNELS } from "../domain/channels.js";
+
+export const BREAKER_CHANNELS = COMMS_AUTONOMY_CHANNELS;
 const CHANNELS = new Set(BREAKER_CHANNELS);
 const CRITICAL = new Set(["wrong_autonomous_action","privacy_incident","policy_breach"]);
 
