@@ -24,6 +24,15 @@ const OPTIONAL_RESTORE_TABLES = Object.freeze([
   "outreach_reply_shadow_observations",
 ]);
 
+const TOMBSTONE_TYPES = new Set([
+  "comms_contact", "comms_conversation", "outreach_target", "book_feature_opportunity", "book_feature_outbox", "source_action", "source_outcome",
+]);
+
+function readCount(rows) {
+  const count = rows?.[0]?.count;
+  return Array.isArray(rows) && rows.length === 1 && Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
 function dayPrefix(date) {
   return `${date.getUTCFullYear()}/${String(date.getUTCMonth() + 1).padStart(2, "0")}/${String(date.getUTCDate()).padStart(2, "0")}`;
 }
@@ -88,8 +97,8 @@ export class CommsHubBackupService {
     }
     const entries = await Promise.all(tables.map(async (table) => {
       const result = await this.context.backupClient.queryDatabase(databaseId, `SELECT COUNT(*) AS count FROM "${table}"`);
-      const count = Number(result[0]?.count ?? result[0]?.["COUNT(*)"] ?? 0);
-      if (!Number.isInteger(count) || count < 0) {
+      const count = readCount(result);
+      if (count === null) {
         throw new CommsHubError(502, "backup_record_count_invalid", `Could not read a valid record count for ${table}.`);
       }
       return [table, count];
@@ -239,6 +248,10 @@ export class CommsHubBackupService {
         this.context.config.d1DatabaseId,
         "SELECT subject_type, subject_ref FROM comms_hub_intelligence_subject_tombstones ORDER BY deleted_at, subject_type, subject_ref"
       );
+      if (!Array.isArray(deletedSubjects) || deletedSubjects.some((row) => !TOMBSTONE_TYPES.has(row?.subject_type)
+        || typeof row.subject_ref !== "string" || !row.subject_ref.length || row.subject_ref.length > 200)) {
+        throw new CommsHubError(502, "restore_privacy_tombstones_unavailable", "Primary deletion evidence could not be verified.");
+      }
       let privacyTombstonesConsidered = 0;
       if (tableNames.has("comms_hub_decision_subject_links") && deletedSubjects.length) {
         const batchSize = 40;
@@ -250,7 +263,7 @@ export class CommsHubBackupService {
             `DELETE FROM comms_hub_decision_subject_links WHERE ${predicate}`, params);
           const remaining = await this.context.backupClient.queryDatabase(target,
             `SELECT COUNT(*) AS count FROM comms_hub_decision_subject_links WHERE ${predicate}`, params);
-          const count = Number(remaining[0]?.count ?? remaining[0]?.["COUNT(*)"] ?? 0);
+          const count = readCount(remaining);
           if (count !== 0) throw new CommsHubError(409, "restore_privacy_tombstone_failed",
             "Restored intelligence links remain for deleted subjects.");
           privacyTombstonesConsidered += batch.length;

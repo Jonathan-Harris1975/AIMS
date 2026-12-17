@@ -8,6 +8,7 @@ import { CommsAiRepository } from "../services/comms-hub/repositories/commsAiRep
 import { CommsHubBackupService } from "../services/comms-hub/backupService.js";
 import { CommsHubProviderHealthService } from "../services/comms-hub/providerHealthService.js";
 import { CloudflareBackupClient } from "../services/comms-hub/clients/cloudflareBackupClient.js";
+import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
 
 const REQUIRED_TABLES = [
   "comms_hub_conversations",
@@ -839,3 +840,95 @@ test("Provider health persists the actual outcome for nonstandard status labels"
   assert.equal(failed.lastFailureAt, at);
   assert.equal(failed.lastSuccessAt, null);
 });
+
+
+async function isolatedPrivacyRestore(t, fault = null) {
+  const { context, d1, restoreR2 } = backupContext({ sourceObjects: {} });
+  const source = new DatabaseSync(":memory:");
+  const target = new DatabaseSync(":memory:");
+  t.after(() => { source.close(); target.close(); d1.db.close(); });
+  const schema = COMMS_HUB_REQUIRED_MIGRATIONS.map((name) =>
+    readFileSync(new URL(`../services/comms-hub/migrations/${name}.sql`, import.meta.url), "utf8")).join("\n");
+  const snapshot = `${schema}
+    INSERT INTO comms_hub_contacts (id,primary_email,display_name,created_at,updated_at)
+    VALUES ('synthetic-contact','fixture@example.com','Fixture','2026-12-01','2026-12-01');
+    INSERT INTO comms_hub_conversations
+      (id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
+    VALUES ('deleted-conversation','email','onecom','outreach_guest_article','open','synthetic-contact','fixture','source-deleted','2026-12-01','2026-12-01','2026-12-01','{}'),
+           ('retained-conversation','email','onecom','outreach_guest_article','open','synthetic-contact','control','source-retained','2026-12-01','2026-12-01','2026-12-01','{}');
+    INSERT INTO comms_hub_messages
+      (id,conversation_id,direction,sender,recipients_json,subject,body_text,provider_message_id,received_at,created_at,metadata_json)
+    VALUES ('sample-message','deleted-conversation','inbound','fixture@example.com','[]','fixture','synthetic','sample-provider','2026-12-01','2026-12-01','{}');
+    INSERT INTO outreach_reply_shadow_observations
+      (message_id,baseline_category,model_category,raw_confidence,status,comparison,observed_at)
+    VALUES ('sample-message','other','wants_guidelines',0.9,'observed','disagreement','2026-12-01');
+    INSERT INTO comms_hub_decision_records
+      (decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,occurred_at)
+    VALUES ('deleted-decision','comms_hub','email','general_enquiry','autonomous','auto_sent','low','high','2026-12-01'),
+           ('retained-decision','comms_hub','email','general_enquiry','autonomous','auto_sent','low','high','2026-12-01');
+    INSERT INTO comms_hub_decision_subject_links
+    VALUES ('deleted-decision','comms_conversation','deleted-conversation','2026-12-01'),
+           ('retained-decision','comms_conversation','retained-conversation','2026-12-01');`;
+  source.exec(snapshot);
+  const primaryId = context.config.d1DatabaseId;
+  const targetId = context.config.restoreDatabaseId;
+  const client = new CloudflareBackupClient({
+    ...context.config, cloudflareApiBaseUrl: "https://unused.invalid/client/v4", cloudflareAccountId: "test",
+  }, { fetchImpl: () => assert.fail("no network request is authorised") });
+  let archived = false;
+  client.requestJson = async (path, { sql, params }) => {
+    const useSource = path.includes(`/${primaryId}/query`);
+    assert.ok(useSource || path.includes(`/${targetId}/query`));
+    if (archived && useSource) assert.match(sql, /^SELECT /);
+    if (archived && useSource && sql.includes("SELECT subject_type, subject_ref FROM comms_hub_intelligence_subject_tombstones")) {
+      if (fault === "missing-results") return [{ success: true }];
+      if (fault === "transport") throw new Error("isolated primary read unavailable");
+    }
+    if (!useSource && fault === "missing-count" && sql.includes("comms_hub_decision_subject_links WHERE") && sql.startsWith("SELECT COUNT")) {
+      return [{ success: true, results: [] }];
+    }
+    const db = useSource ? source : target;
+    return [{ success: true, results: db.prepare(sql).all(...params) }];
+  };
+  client.exportDatabase = async () => ({ sql: Buffer.from(snapshot) });
+  client.importDatabase = async (sql, id) => {
+    assert.equal(id, targetId);
+    target.exec(sql.toString("utf8"));
+    return {};
+  };
+  context.backupClient = client;
+  const service = new CommsHubBackupService({ context });
+  const run = await service.runBackup();
+  archived = true;
+  // The post-snapshot deletion uses the real 0034 tombstone trigger.
+  source.exec("DELETE FROM comms_hub_decision_subject_links WHERE subject_ref='deleted-conversation'");
+  assert.equal(source.prepare("SELECT COUNT(*) AS n FROM comms_hub_intelligence_subject_tombstones").get().n, 1);
+  return { service, run, source, target, context, restoreR2 };
+}
+
+test("Isolated acceptance imports real 0038, removes post-snapshot subject links and clears historical shadow rows", async (t) => {
+  const { service, run, source, target } = await isolatedPrivacyRestore(t);
+  const restored = await service.validateRestore(run.id);
+  assert.equal(restored.status, "validated");
+  assert.equal(restored.details.privacyTombstonesConsidered, 1);
+  assert.equal(restored.details.outreachShadowObservationsCleared, 1);
+  assert.equal(restored.details.recordCounts.outreach_reply_shadow_observations, 1);
+  assert.deepEqual(target.prepare("SELECT subject_ref FROM comms_hub_decision_subject_links ORDER BY subject_ref").all()
+    .map((row) => row.subject_ref), ["retained-conversation"]);
+  assert.equal(target.prepare("SELECT COUNT(*) AS n FROM outreach_reply_shadow_observations").get().n, 0);
+  assert.equal(source.prepare("SELECT COUNT(*) AS n FROM outreach_reply_shadow_observations").get().n, 1);
+});
+
+for (const [fault, code] of [
+  ["missing-results", "restore_validation_query_failed"], ["transport", "restore_validation_failed"],
+  ["missing-count", "restore_privacy_tombstone_failed"],
+]) {
+  test(`Isolated acceptance must not validate restore on ${fault}`, async (t) => {
+    const { service, run, context, restoreR2 } = await isolatedPrivacyRestore(t, fault);
+    await assert.rejects(() => service.validateRestore(run.id), { code });
+    const receipt = await context.aiRepository.getBackupRun(run.id);
+    assert.equal(receipt.status, "failed");
+    assert.equal(receipt.validation_status, "failed");
+    assert.equal(restoreR2.objects.size, 0);
+  });
+}
