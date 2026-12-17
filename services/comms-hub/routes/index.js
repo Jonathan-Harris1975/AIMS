@@ -3,6 +3,7 @@ import { readOutreachDeliveryEvidence } from "../../outreach/intelligence/delive
 import { readChatHandoffObservations } from "../intelligence/chatHandoffObservations.js";
 import { readHumanTouchEvidence, recordVerifiedOwnerAction } from "../intelligence/humanTouchEvidence.js";
 import { readFaqCandidates } from "../intelligence/faqCandidates.js";
+import { readShadowPlaybooks, recordShadowPlaybookReview } from "../intelligence/shadowPlaybooks.js";
 import { readCompetenceControl, validCompetenceCell } from "../intelligence/competenceControl.js";
 import express from "express";
 import { BREAKER_CHANNELS } from "../intelligence/autonomyCircuitBreaker.js";
@@ -1470,6 +1471,33 @@ export function createCommsHubRouter({
       try { reflection = await active.operationsRepository?.latestIntelligenceReflection?.() || null; } catch { reflection = null; }
       res.set("Cache-Control", "no-store");
       return res.json({ ok: true, digest, selfModel, reflectionReport: reflection?.report || null, shadowGovernance: await readIntelligenceShadow(active, { from: modelFrom, to }) });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/intelligence/playbook-candidates", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      if (Object.keys(req.query || {}).length) {
+        throw new CommsHubError(400, "intelligence_playbook_query_invalid", "The playbook evidence period is fixed.");
+      }
+      const context = contextProvider();
+      const result = await readShadowPlaybooks(context);
+      await context.auditService.record({
+        actor: req.commsIdentity.actor, role: req.commsIdentity.role, action: "intelligence_playbook_candidates_read",
+        objectType: "intelligence_playbook_candidates", objectId: "current", requestId: req.id || null,
+        details: { state: result.state },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
+  });
+
+  router.post("/intelligence/playbook-candidates/:topic/review", permit("manage_autonomy"), async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const review = await recordShadowPlaybookReview(contextProvider(), {
+        topic: req.params.topic, input: req.body, identity: req.commsIdentity, requestId: req.id || null,
+      });
+      return res.json({ ok: true, review });
     } catch (error) { next(error); }
   });
 
