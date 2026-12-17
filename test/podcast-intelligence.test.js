@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { buildMonthlyMediaEvidence } from "../audits/utils/contentMasterMediaEvidence.js";
 import { collectPodcastIntelligence, IMPORT_KEYS, OWN_FEED, SHOWS, summariseCatalogue, summariseOwnFeed } from "../services/podcast-growth/intelligence.js";
 
 const now = new Date("2026-12-17T12:00:00.000Z");
@@ -102,4 +103,15 @@ test("unavailable sources are not silently promoted or called without credential
   assert.equal(r.performance.status, "not_configured");
   assert.equal(r.charts.status, "invalid_import");
   assert.doesNotMatch(JSON.stringify(r), /not for publication|error body/);
+});
+
+test("council media evidence points to retained chart ranks without exposing them to synthesis", () => {
+  const chart = { status: "complete", sourceUrl: "https://podcasts.apple.com/gb/charts/1318",
+    shows: [{ status: "ranked", rank: 19 }] };
+  const packet = buildMonthlyMediaEvidence({ podcastGrowth: { intelligence: { charts: { charts: [chart] } } } });
+  assert.equal(packet.podcast.chartRankings, "source-qualified-ranks-in-private-appendix");
+  assert.doesNotMatch(JSON.stringify(packet.podcast), /19|https/);
+  chart.status = "stale";
+  const stale = buildMonthlyMediaEvidence({ podcastGrowth: { intelligence: { charts: { charts: [chart] } } } });
+  assert.equal(stale.podcast.chartRankings, "not-observed");
 });
