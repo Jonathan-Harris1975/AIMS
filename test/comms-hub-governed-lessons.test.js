@@ -103,6 +103,16 @@ test("unverified evidence cannot retire a candidate and a concurrent erase canno
   await assert.rejects(f.sync(),/evidence unavailable/i);
   assert.equal(query("SELECT state FROM comms_hub_intelligence_lessons").results[0].state,"candidate");
   f.query=(sql,params)=>{
+    const result=query(sql,params);
+    if (sql.includes("HAVING COUNT(DISTINCT")) result.results[0].support_count=4;
+    return result;
+  };
+  await assert.rejects(f.sync(),{code:"intelligence_lesson_evidence_unavailable"});
+  assert.equal(query("SELECT state FROM comms_hub_intelligence_lessons").results[0].state,"candidate");
+  f.query=(sql,params)=>sql==="SELECT * FROM comms_hub_intelligence_lessons" ? {success:true} : query(sql,params);
+  await assert.rejects(f.sync(),{code:"intelligence_lesson_records_unavailable"});
+  assert.equal(query("SELECT state FROM comms_hub_intelligence_lessons").results[0].state,"candidate");
+  f.query=(sql,params)=>{
     if(sql.startsWith("WITH ranked")) query("DELETE FROM comms_hub_decision_subject_links WHERE subject_ref='contact-0-a'");
     return query(sql,params);
   };

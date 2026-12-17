@@ -53,15 +53,15 @@ function describe(row, evidence = null) {
   };
 }
 
-function confirmedEvidenceRows(result) {
+function confirmedLessonRows(result, kind = "evidence") {
   if (result?.success !== true || !Array.isArray(result.results)) {
-    throw new CommsHubError(503, "intelligence_lesson_evidence_unavailable", "Lesson evidence unavailable.");
+    throw new CommsHubError(503, `intelligence_lesson_${kind}_unavailable`, `Lesson ${kind} unavailable.`);
   }
   return result.results;
 }
 
 async function evidenceGroups(d1, bounds) {
-  const groups = confirmedEvidenceRows(await d1.query(`SELECT d.channel,d.intent_code,c.correction_category AS category,
+  const groups = confirmedLessonRows(await d1.query(`SELECT d.channel,d.intent_code,c.correction_category AS category,
     COUNT(DISTINCT l.subject_ref) AS support_count,MAX(substr(c.occurred_at,1,10)) AS last_confirmed
     ${EVIDENCE} GROUP BY d.channel,d.intent_code,c.correction_category
     HAVING COUNT(DISTINCT l.subject_ref) >= ?`, [...bounds,MIN_SUPPORT]));
@@ -79,7 +79,7 @@ function scopeKey(row) { return [row.channel,row.intent_code,row.category].join(
 export async function syncGovernedLessons(d1, {at = new Date().toISOString()} = {}) {
   const bounds = window(at);
   const evidence = await evidenceGroups(d1,bounds);
-  const current = confirmedEvidenceRows(await d1.query("SELECT * FROM comms_hub_intelligence_lessons"));
+  const current = confirmedLessonRows(await d1.query("SELECT * FROM comms_hub_intelligence_lessons"), "records");
   const byScope = new Map(current.map(row => [scopeKey(row),row]));
   const supported = new Set(evidence.map(scopeKey));
   const changes = [];
@@ -122,7 +122,7 @@ export async function inspectGovernedLesson(d1, {lessonId,at = new Date().toISOS
   const bounds = window(at);
   // Compute the privacy floor and references from the same read. A deletion
   // between aggregate and detail queries must not expose a below-floor subset.
-  const eligible = confirmedEvidenceRows(await d1.query(`WITH ranked AS (
+  const eligible = confirmedLessonRows(await d1.query(`WITH ranked AS (
     SELECT d.decision_id,c.correction_id,c.occurred_at,
       ROW_NUMBER() OVER(PARTITION BY l.subject_ref ORDER BY c.occurred_at DESC,c.correction_id) AS rank
     ${EVIDENCE} AND d.channel=? AND d.intent_code=? AND c.correction_category=?
