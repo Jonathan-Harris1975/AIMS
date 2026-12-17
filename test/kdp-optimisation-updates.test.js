@@ -252,7 +252,7 @@ test('metadata-only preflight reads exact Bookshelf identity and actual ordered 
   const value = () => ({ ...intent(), titleId });
   const accepted = value();
   assert.equal((await processOptimisation('key', accepted, options)).status, 'submitted');
-  assert.deepEqual(fetches, [detailsUrl]);
+  assert.deepEqual(fetches, [detailsUrl, detailsUrl]); // preflight, then exact post-action read only
   assert.deepEqual(accepted.previousKdp.verifiedKeywordSlots, slots('old'));
 
   returnedUrl = detailsUrl.replace(titleId, 'B12345678901');
@@ -447,4 +447,52 @@ test('holding a mixed intent does not reserve the normal tick for eligible singl
     [['mixed', 'needs_attention', 'mixed_metadata_pricing_requires_separate_intents'], ['single', 'submitted', undefined]]);
   assert.equal(reservations.length, 1);
   assert.equal(publishes, 1);
+});
+
+
+test('fresh keyword submission captures transient exact provider transition before the next scheduled poll', async () => {
+  const value = intent();
+  let reads = 0, publishes = 0, catalogue = 0;
+  const saved = [];
+  const outcome = await processOptimisation('key', value, deps({
+    sync: async () => ++reads === 1
+      ? { ...meta, kindleKeywordSlots: slots('old'), keywords: ['old'], description: 'Old description' }
+      : { ...meta, bookshelfUpdateStatus: 'live - updates in review' },
+    publish: async () => { publishes++; return { published: true, errors: [], steps: [] }; },
+    save: async (_key, data) => { saved.push(structuredClone(data)); },
+    updateCatalogue: async () => { catalogue++; },
+  }));
+  assert.equal(outcome.status, 'submitted');
+  assert.equal(reads, 2);
+  assert.equal(publishes, 1);
+  assert.equal(catalogue, 0, 'review acknowledgement alone is not publication');
+  assert.equal(saved[0].status, 'submitting');
+  assert.equal(saved[1].status, 'submitted');
+  assert.equal(saved[1].submissionAcknowledgement, undefined);
+  assert.equal(saved[2].submissionAcknowledgement.status, 'live - updates in review');
+  assert.equal(saved[2].submissionAcknowledgement.changeId, value.changeId);
+});
+
+test('post-action read failure, wrong identity, mismatched slots or live-only read never establish keyword acceptance', async () => {
+  const cases = [
+    async () => { throw Error('private browser failure'); },
+    async () => ({ ...meta, asin: 'B099999999', bookshelfUpdateStatus: 'live - updates in review' }),
+    async () => ({ ...meta, kindleKeywordSlots: slots('wrong'), bookshelfUpdateStatus: 'live - updates in review' }),
+    async () => ({ ...meta }),
+  ];
+  for (const readBack of cases) {
+    let reads = 0, publishes = 0;
+    const value = intent();
+    const options = deps({
+      sync: async () => ++reads === 1
+        ? { ...meta, kindleKeywordSlots: slots('old'), keywords: ['old'], description: 'Old description' }
+        : readBack(),
+      publish: async () => { publishes++; return { published: true, errors: [], steps: [] }; },
+      updateCatalogue: async () => assert.fail('unverified acknowledgement must not update catalogue'),
+    });
+    assert.equal((await processOptimisation('key', value, options)).status, 'submitted');
+    assert.equal(value.submissionAcknowledgement, undefined);
+    assert.equal((await processOptimisation('key', value, options)).status, 'verification_delayed');
+    assert.equal(publishes, 1);
+  }
 });
