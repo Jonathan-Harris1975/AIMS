@@ -83,16 +83,24 @@ export async function readCompetenceControl(d1,cell,at=new Date()) {
   const q=await d1.query(`WITH candidate AS (
     SELECT d.decision_id,CASE WHEN d.occurred_at>=? THEN 'recent' ELSE 'reference' END AS period,
       COALESCE(p.status,'missing') AS status,d.confidence_score AS score,
-      (SELECT min(l.subject_ref) FROM comms_hub_decision_subject_links l WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact') AS subject_ref,
+      (SELECT CASE WHEN COUNT(*)=1 THEN MIN(l.subject_ref) END FROM comms_hub_decision_subject_links l
+        WHERE l.decision_id=d.decision_id AND l.subject_type='comms_contact') AS subject_ref,
       (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id AND o.source_class IN ('system','operator')
         AND o.trust_level IN ('authoritative','trusted') AND o.outcome_code IN ('resolved','complaint','opt_out','bounce','wrong_autonomous_action','privacy_incident','policy_breach')
+        AND julianday(o.occurred_at)>=julianday(d.occurred_at) AND julianday(o.occurred_at)<julianday(clock.as_of)
+        AND (o.outcome_code<>'resolved' OR (julianday(o.occurred_at)<=julianday(p.due_at)
+          AND julianday(p.due_at)<=julianday(clock.as_of)))
         ORDER BY CASE WHEN o.outcome_code='resolved' THEN 1 ELSE 0 END,o.occurred_at DESC LIMIT 1) AS outcome,
-      CASE WHEN EXISTS(SELECT 1 FROM comms_hub_operator_corrections x WHERE x.decision_id=d.decision_id) THEN 1 ELSE 0 END AS corrected,
+      CASE WHEN EXISTS(SELECT 1 FROM comms_hub_operator_corrections x WHERE x.decision_id=d.decision_id
+        AND julianday(x.occurred_at)>=julianday(d.occurred_at) AND julianday(x.occurred_at)<julianday(clock.as_of))
+        THEN 1 ELSE 0 END AS corrected,
       (SELECT o.outcome_code FROM comms_hub_outcome_events o WHERE o.decision_id=d.decision_id AND o.source_class='operator'
         AND o.trust_level='authoritative' AND o.outcome_code IN ('resolved','complaint','wrong_autonomous_action','privacy_incident','policy_breach')
         AND julianday(o.occurred_at)>=julianday(d.occurred_at) AND julianday(o.occurred_at)<=julianday(p.due_at)
+        AND julianday(o.occurred_at)<julianday(clock.as_of) AND julianday(p.due_at)<=julianday(clock.as_of)
         ORDER BY CASE WHEN o.outcome_code='resolved' THEN 1 ELSE 0 END,o.occurred_at DESC LIMIT 1) AS adjudicated
     FROM comms_hub_decision_records d LEFT JOIN comms_hub_attribution_projection p USING(decision_id)
+    CROSS JOIN (SELECT ? AS as_of) clock
     WHERE ${filter} AND d.occurred_at>=? AND d.occurred_at<?
   ), ranked AS (
     SELECT *,ROW_NUMBER() OVER(PARTITION BY period,subject_ref ORDER BY
@@ -100,7 +108,7 @@ export async function readCompetenceControl(d1,cell,at=new Date()) {
     FROM candidate WHERE subject_ref IS NOT NULL
   ) SELECT period,status,score,outcome,corrected,adjudicated,
     CASE WHEN substr(subject_ref,-1) IN ('0','1','2','3','4','5','6','7') THEN 'holdout' ELSE 'training' END AS partition
-    FROM ranked WHERE rank=1 ORDER BY period,decision_id LIMIT 5001`,[recent,...key,reference,current]);
+    FROM ranked WHERE rank=1 ORDER BY period,decision_id LIMIT 5001`,[recent,to,...key,reference,current]);
   const harm=await d1.query(`SELECT COUNT(DISTINCT d.decision_id) AS count FROM comms_hub_decision_records d
     JOIN comms_hub_outcome_events o USING(decision_id) WHERE ${filter}
       AND o.occurred_at>=? AND o.occurred_at<? AND o.source_class IN ('system','operator')
