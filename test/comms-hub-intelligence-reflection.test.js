@@ -85,3 +85,56 @@ test("reflection migration stores idempotent aggregate reports with bounded rete
   assert.equal(database.prepare(`SELECT retain_days FROM comms_hub_retention_policies WHERE policy_key=?`).get("intelligence_reflection_365").retain_days, 365);
   database.close();
 });
+
+test("weekly shadow promotion checkpoints persist exact proposal identity without advancement or rearm", async () => {
+  let current = null, hasCandidate = true, saves = 0;
+  const repository = {
+    latestIntelligenceReflection: async () => current,
+    intelligenceCompetenceRows: async () => ({ rows: [], total: 0, truncated: false }),
+    intelligenceCorrectionCount: async () => 0,
+    syncIntelligenceLessons: async () => ({changed:0}),
+    listIntelligenceLessons: async () => null,
+    intelligenceShadowEvidence: async () => ({
+      rows:hasCandidate ? [{service_key:"comms_hub",channel:"chat",intent_code:"general_enquiry",trusted_outcome:"complaint"}] : [],
+      calibrationRows: [],
+    }),
+    saveIntelligenceReflection: async ({weekKey,report}) => {
+      saves++;
+      current = {week_key:weekKey,report:JSON.parse(JSON.stringify(report))};
+      return current;
+    },
+  };
+  const config = { intelligenceLedgerEnabled:true, intelligenceShadowEnabled:true };
+  const service = new CommsHubHousekeepingService({context:{config,operationsRepository:repository}});
+  const first = await service.runIntelligenceReflection({at:new Date("2026-12-15T06:00:00Z")});
+  assert.equal(first.generated,true);
+  const checkpoint = current.report.shadowPromotionCheckpoint;
+  assert.equal(checkpoint.stage,"offline");
+  assert.equal(checkpoint.mode,"shadow_only");
+  assert.equal(checkpoint.diagnostic.offlineFixture,"passed");
+  assert.equal(checkpoint.diagnostic.governedHoldout,"missing_holdout");
+  assert.equal(checkpoint.promotionEligible,false);
+  assert.equal(checkpoint.changesApplied,0);
+  assert.deepEqual(current.report.changesMade,[]);
+  await service.runIntelligenceReflection({at:new Date("2026-12-16T06:00:00Z")});
+  assert.equal(saves,1);
+  await service.runIntelligenceReflection({at:new Date("2026-12-22T06:00:00Z")});
+  assert.equal(current.report.shadowPromotionCheckpoint.stage,"expired");
+  assert.equal(current.report.shadowPromotionCheckpoint.candidateRef,checkpoint.candidateRef);
+  assert.equal(current.report.shadowPromotionCheckpoint.openedAt,checkpoint.openedAt);
+  assert.deepEqual(current.report.shadowPromotionCheckpoint.simulatedRollback,checkpoint.previous);
+  hasCandidate=false;
+  config.intelligenceShadowEnabled=false;
+  repository.intelligenceShadowEvidence = async () => { throw new Error("capture must not run while switched off"); };
+  await service.runIntelligenceReflection({at:new Date("2026-12-29T06:00:00Z")});
+  assert.equal(current.report.shadowPromotionCheckpoint.diagnostic,null);
+  assert.equal(current.report.shadowGovernance,undefined);
+  config.intelligenceShadowEnabled=true;
+  hasCandidate=true;
+  repository.intelligenceShadowEvidence = async () => ({
+    rows:[{service_key:"comms_hub",channel:"chat",intent_code:"general_enquiry",trusted_outcome:"complaint"}], calibrationRows:[],
+  });
+  await service.runIntelligenceReflection({at:new Date("2027-01-05T06:00:00Z")});
+  assert.equal(current.report.shadowPromotionCheckpoint.stage,"expired");
+  assert.equal(current.report.shadowPromotionCheckpoint.openedAt,checkpoint.openedAt);
+});
