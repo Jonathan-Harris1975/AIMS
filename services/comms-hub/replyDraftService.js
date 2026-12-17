@@ -158,10 +158,10 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt,
     ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
     confidenceBand: draftMetadata.smartLayers?.responseIntelligence?.confidenceBand,
-        policyVersion: draftMetadata.smartLayers?.responseIntelligence?.version,
-        intentCode: draftMetadata.smartLayers?.responseIntelligence?.intentCode,
-        riskBand: draft.risk_level,
-        confidenceScore: context.config?.intelligenceShadowEnabled === true ? draftMetadata.smartLayers?.responseIntelligence?.confidence : null,
+    policyVersion: draftMetadata.smartLayers?.responseIntelligence?.version,
+    intentCode: draftMetadata.smartLayers?.responseIntelligence?.intentCode,
+    riskBand: draft.risk_level,
+    confidenceScore: context.config?.intelligenceShadowEnabled === true ? draftMetadata.smartLayers?.responseIntelligence?.confidence : null,
     confidenceCandidateDecision: context.config?.intelligenceShadowEnabled === true ? cell.confidenceCandidateDecision : null,
     sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
   const formDecision = draftMetadata?.smartLayers?.formDecision || null;
