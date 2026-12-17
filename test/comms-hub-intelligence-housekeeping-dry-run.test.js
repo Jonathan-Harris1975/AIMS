@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CommsHubHousekeepingService } from "../services/comms-hub/housekeepingService.js";
+import { stableId } from "../services/comms-hub/domain/ids.js";
 
 test("daily rehearsal skips intelligence mutations without consuming the live window", async () => {
   const at = new Date("2026-12-21T06:00:00.000Z");
@@ -28,8 +29,8 @@ test("daily rehearsal skips intelligence mutations without consuming the live wi
       listIntelligenceLessons: async () => [],
       saveIntelligenceReflection: async ({ weekKey }) => {
         writes.push("reflection_report");
-        reflection = { week_key: weekKey };
-        return { duplicate: false };
+        reflection = { week_key: weekKey, report_id: stableId("rfl", weekKey) };
+        return { ...reflection, duplicate: false };
       },
     },
     housekeepingRepository: {

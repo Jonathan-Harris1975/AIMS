@@ -36,6 +36,15 @@ function failure(error) {
   };
 }
 
+function reflectionReceipt(stored, window) {
+  if (!stored || stored.week_key !== window.key || stored.report_id !== stableId("rfl", window.key)) {
+    throw new CommsHubError(502, "intelligence_reflection_not_persisted", "No retained report receipt exists for the reflection week.", {
+      failureClass: "recoverable", retryable: true,
+    });
+  }
+  return { weekKey: window.key, reportId: stored.report_id };
+}
+
 function reflectionWeekWindow(at) {
   const date = new Date(at);
   const weekday = date.getUTCDay() || 7;
@@ -316,7 +325,9 @@ export class CommsHubHousekeepingService {
     }
     const window = reflectionWeekWindow(at);
     const previous = await this.context.operationsRepository.latestIntelligenceReflection();
-    if (previous?.week_key === window.key) return { generated: false, reused: true, weekKey: window.key };
+    if (previous?.week_key === window.key) {
+      return { generated: false, reused: true, ...reflectionReceipt(previous, window) };
+    }
     const ninetyDaysAgo = new Date(at.getTime() - 90 * 86400000).toISOString();
     const [competence, corrections] = await Promise.all([
       this.context.operationsRepository.intelligenceCompetenceRows({ from: ninetyDaysAgo, to: at.toISOString() }),
@@ -349,7 +360,13 @@ export class CommsHubHousekeepingService {
     const stored = await this.context.operationsRepository.saveIntelligenceReflection({
       weekKey: window.key, report: persistedReport, at: at.toISOString(),
     });
-    return { generated: Boolean(stored && !stored.duplicate), reused: Boolean(stored?.duplicate), weekKey: window.key, competenceCells: competenceCells.length };
+    const receipt = reflectionReceipt(stored, window);
+    if (typeof stored.duplicate !== "boolean") {
+      throw new CommsHubError(502, "intelligence_reflection_insert_unverified", "Reflection generation outcome is unavailable.", {
+        failureClass: "recoverable", retryable: true,
+      });
+    }
+    return { generated: !stored.duplicate, reused: stored.duplicate, ...receipt, competenceCells: competenceCells.length };
   }
 
   async executeStage(name, input) {
