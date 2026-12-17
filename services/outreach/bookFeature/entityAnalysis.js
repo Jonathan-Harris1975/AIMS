@@ -54,31 +54,63 @@ function prepareCandidate(candidate) {
   return { id: stableCandidateId(candidate), name: candidate.name, occurrences };
 }
 
-function validateBatchResult(raw, inputs) {
-  const parsed = parseStructuredJson(raw, "Book Feature entity analysis");
-  if (!Array.isArray(parsed.entities) || parsed.entities.length !== inputs.length) {
-    throw new Error("Book Feature entity analysis did not classify every candidate exactly once.");
+const OUTPUT_REJECTIONS = Object.freeze({
+  invalid_json: "Book Feature entity analysis was not valid JSON.",
+  candidate_count: "Book Feature entity analysis did not classify every candidate exactly once.",
+  invalid_row: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  unknown_candidate_id: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  duplicate_candidate_id: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  invalid_entity_type: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  invalid_sentiment: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  invalid_mention_type: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  invalid_confidence: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  invalid_rationale: "Book Feature entity analysis returned an invalid or ungrounded classification.",
+  omitted_candidate: "Book Feature entity analysis omitted one or more candidates.",
+  validation_error: "Book Feature entity analysis could not validate its output.",
+});
+
+function invalidOutput(reason, batchOrdinal, rowOrdinal = null) {
+  // Job persistence retains error.message. Use only code-owned strings and
+  // array ordinals, never raw provider output, manuscript data, or parse errors.
+  const location = rowOrdinal === null ? `batch=${batchOrdinal}` : `batch=${batchOrdinal}, row=${rowOrdinal}`;
+  return Object.assign(new Error(`${OUTPUT_REJECTIONS[reason]} [reason=${reason}, ${location}]`), {
+    code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID",
+    reason,
+    batchOrdinal,
+    rowOrdinal,
+  });
+}
+
+function validateBatchResult(raw, inputs, batchOrdinal) {
+  let parsed;
+  try { parsed = parseStructuredJson(raw, "Book Feature entity analysis"); }
+  catch { throw invalidOutput("invalid_json", batchOrdinal); }
+
+  if (!Array.isArray(parsed?.entities) || parsed.entities.length !== inputs.length) {
+    throw invalidOutput("candidate_count", batchOrdinal);
   }
   const expectedIds = new Set(inputs.map((candidate) => candidate.id));
   const seen = new Set();
-  const rows = parsed.entities.map((entity) => {
-    if (!entity || !expectedIds.has(entity.id) || seen.has(entity.id) ||
-        !ENTITY_TYPES.has(entity.entityType) || !SENTIMENTS.has(entity.sentiment) ||
-        !MENTION_TYPES.has(entity.mentionType) || !Number.isInteger(entity.confidence) ||
-        entity.confidence < 0 || entity.confidence > 100 || typeof entity.rationale !== "string" ||
-        entity.rationale.length > 300) {
-      throw new Error("Book Feature entity analysis returned an invalid or ungrounded classification.");
-    }
+  const rows = parsed.entities.map((entity, index) => {
+    const reject = reason => { throw invalidOutput(reason, batchOrdinal, index + 1); };
+    if (!entity) reject("invalid_row");
+    if (!expectedIds.has(entity.id)) reject("unknown_candidate_id");
+    if (seen.has(entity.id)) reject("duplicate_candidate_id");
+    if (!ENTITY_TYPES.has(entity.entityType)) reject("invalid_entity_type");
+    if (!SENTIMENTS.has(entity.sentiment)) reject("invalid_sentiment");
+    if (!MENTION_TYPES.has(entity.mentionType)) reject("invalid_mention_type");
+    if (!Number.isInteger(entity.confidence) || entity.confidence < 0 || entity.confidence > 100) reject("invalid_confidence");
+    if (typeof entity.rationale !== "string" || entity.rationale.length > 300) reject("invalid_rationale");
     seen.add(entity.id);
     const source = inputs.find((candidate) => candidate.id === entity.id);
     return { ...entity, name: source.name, occurrences: source.occurrences,
       validation: "candidate_unverified", identityStatus: "unverified", contactStatus: "not_assessed" };
   });
-  if (seen.size !== expectedIds.size) throw new Error("Book Feature entity analysis omitted one or more candidates.");
+  if (seen.size !== expectedIds.size) throw invalidOutput("omitted_candidate", batchOrdinal);
   return rows;
 }
 
-async function classifyBatch(inputs, { request = resilientRequest } = {}) {
+async function classifyBatch(inputs, batchOrdinal, { request = resilientRequest } = {}) {
   let response;
   try {
     response = await request("commsHubBookFeatureResearch", {
@@ -105,11 +137,10 @@ async function classifyBatch(inputs, { request = resilientRequest } = {}) {
     });
   }
   try {
-    return validateBatchResult(response?.content, inputs);
-  } catch (cause) {
-    throw Object.assign(new Error(cause.message, { cause }), {
-      code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID",
-    });
+    return validateBatchResult(response?.content, inputs, batchOrdinal);
+  } catch (error) {
+    if (error?.code === "BOOK_FEATURE_ENTITY_OUTPUT_INVALID") throw error;
+    throw invalidOutput("validation_error", batchOrdinal);
   }
 }
 
@@ -123,7 +154,7 @@ export async function analyseCandidateContext(candidates, options = {}) {
   const entities = [];
   for (let offset = 0; offset < prepared.length; offset += MAX_CANDIDATES_PER_REQUEST) {
     const batch = prepared.slice(offset, offset + MAX_CANDIDATES_PER_REQUEST);
-    entities.push(...await classifyBatch(batch, options));
+    entities.push(...await classifyBatch(batch, 1 + offset / MAX_CANDIDATES_PER_REQUEST, options));
   }
   return { entities, classification: "context_classified_identity_unverified", batches: Math.ceil(prepared.length / MAX_CANDIDATES_PER_REQUEST) };
 }
