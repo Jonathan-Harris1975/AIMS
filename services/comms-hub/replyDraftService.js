@@ -1,5 +1,5 @@
 import { checkCompetenceDeliveryGate } from "./intelligence/competenceControl.js";
-import { checkAutonomousDeliveryBreaker } from "./intelligence/autonomyCircuitBreaker.js";
+import { checkAutonomousDeliveryBreaker, checkAutonomousInputPoison } from "./intelligence/autonomyCircuitBreaker.js";
 import { CommsHubError } from "./errors.js";
 import { stableId } from "./domain/ids.js";
 import { requireApproval } from "./approvalService.js";
@@ -127,6 +127,7 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   if (Number(draft.requires_approval) !== 1) await assertFormAttachmentsSafe(context, conversation);
   const cell = draftMetadata.smartLayers?.responseIntelligence || {};
   const breaker = autonomous ? await checkAutonomousDeliveryBreaker(context, conversation.channel)
+    || await checkAutonomousInputPoison(context, {channel:conversation.channel,messages:conversation.messages,security:draftMetadata.security})
     || await checkCompetenceDeliveryGate(context,{channel:conversation.channel,intent:cell.intentCode,risk:draft.risk_level,policyVersion:cell.version}) : null;
   if (breaker) {
     await recordHold("safety_or_conduct");
