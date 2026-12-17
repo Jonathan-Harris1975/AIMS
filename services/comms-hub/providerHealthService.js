@@ -1,3 +1,4 @@
+import { commsProviderRoutingShadowEnabled } from "../shared/utils/commsProviderRoutingShadow.js";
 import { aiConfig } from "../../ai-config.js";
 import { stableId } from "./domain/ids.js";
 
@@ -202,6 +203,9 @@ export class CommsHubProviderHealthService {
     const { checkedAt, providers, evidenceStoreAvailable } = await this.currentHealth();
     const rank = { unavailable: 4, rate_limited: 3, degraded: 2, unknown: 1, healthy: 0 };
     const overall = providers.reduce((worst, item) => rank[item.status] > rank[worst] ? item.status : worst, "healthy");
+    const routingShadow = commsProviderRoutingShadowEnabled()
+      ? (await import("../shared/utils/ai-service.js")).getCommsProviderRoutingShadow()
+      : { state: "disabled", changesRouting: false, routes: [] };
     return {
       overall: providers.length ? overall : "unknown",
       providers,
@@ -211,6 +215,7 @@ export class CommsHubProviderHealthService {
       evidenceStoreAvailable,
       evidenceStaleAfterMs: this.context.config.providerHealthStaleMs,
       passiveMonitoring: true,
+      routingShadow,
     };
   }
 }

@@ -251,6 +251,38 @@ test("invalid remediation preserves valid sections; recovery uses exact inputs a
   }), /digest mismatch/);
 });
 
+test("sealed Comms Hub advisory never reaches Council inputs and reaches RAMS only as future guidance", async () => {
+  const f = fixture();
+  const runId = "hkr_" + "a".repeat(26);
+  const advisory = { schemaVersion: "comms-ops-advisory/v1", runId, observedAt: f.snapshot.capturedAt,
+    signals: ["cost_coverage_gap"] };
+  const snapshot = makeContentSourceSnapshot({ ...f.snapshot, commsAdvisory: advisory });
+  await persistContentSourceSnapshot(snapshot, f.store);
+  const loaded = await loadContentSourceSnapshot("content-original", "2026-12", f);
+  assert.equal(loaded.digest, snapshot.digest);
+  assert.deepEqual(loaded.commsAdvisory, advisory);
+  assert.notEqual(loaded.digest, f.snapshot.digest);
+  const claim = await claimContentFinalisation(loaded, f);
+  const runner = ioFixture(f);
+  const model = runner.io.request;
+  runner.io.request = async (route, options) => {
+    assert.doesNotMatch(JSON.stringify(options.messages), new RegExp(runId));
+    return model(route, options);
+  };
+  await __contentMasterPipelineTestHooks.finaliseContentSnapshot(loaded, claim, runner.io);
+  assert.equal(runner.dispatches.length, 1);
+  const delivered = await f.read({ key: runner.dispatches[0].auditJsonKey });
+  assert.equal(delivered.council.masterIssueLedger.length, 1);
+  const [finding] = delivered.council.masterIssueLedger;
+  assert.equal(finding.classification, "future_guidance");
+  assert.deepEqual(finding.affectedPaths, []);
+  assert.equal(finding.allowedFixClass, "");
+  assert.equal((await f.store.read(claim.key)).value.council.masterIssueLedger.length, 0);
+  const snapshotKey = contentFinalisationKeys("content-original", "2026-12").snapshot;
+  f.objects.get(snapshotKey).value.commsAdvisory.signals[0] = "provider_degradation";
+  await assert.rejects(loadContentSourceSnapshot("content-original", "2026-12", f), /digest mismatch/);
+});
+
 test("a later independent validation hold preserves all validated sections for bounded verification-only recovery", async () => {
   const f = fixture();
   await persistContentSourceSnapshot(f.snapshot, f.store);

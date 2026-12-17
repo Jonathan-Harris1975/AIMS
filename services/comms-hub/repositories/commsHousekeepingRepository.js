@@ -100,6 +100,32 @@ export class CommsHousekeepingRepository {
       coverage: byCampaign.length ? "recorded_entries_only" : null, byCampaign };
   }
 
+  async readOperationsAdvisory({ before, after }) {
+    const result = await this.d1.query(`WITH latest AS (
+      SELECT id, completed_at, stages_json FROM comms_hub_housekeeping_runs
+        WHERE run_type = 'daily' AND status = 'complete' AND dry_run = 0
+          AND started_at >= ? AND completed_at BETWEEN ? AND ? AND started_at <= completed_at
+        ORDER BY started_at DESC, id DESC LIMIT 1
+    )
+    SELECT l.id AS run_id, l.completed_at,
+      json_extract(t.value, '$.operations.backlog.ambiguous_deliveries') AS ambiguous,
+      json_extract(t.value, '$.operations.backlog.aged_sending') AS aged_sending,
+      json_extract(t.value, '$.operations.backlog.exhausted_leases') AS exhausted,
+      json_extract(t.value, '$.operations.providerCounts.degraded') AS degraded,
+      json_extract(t.value, '$.operations.providerCounts.rate_limited') AS rate_limited,
+      json_extract(t.value, '$.operations.providerCounts.unavailable') AS unavailable,
+      EXISTS (SELECT 1 FROM json_each(t.value, '$.operations.outreachCost.byCampaign') AS c
+        WHERE json_type(c.value, '$.unknown') = 'integer'
+          AND json_extract(c.value, '$.unknown') > 0) AS cost_gap
+    FROM latest l, json_each(CASE WHEN json_valid(l.stages_json) THEN l.stages_json ELSE '[]' END) AS t
+    WHERE json_extract(t.value, '$.name') = 'telemetry'
+      AND json_type(t.value, '$.ok') = 'true' AND json_type(t.value, '$.dryRun') = 'false'
+      AND json_extract(t.value, '$.operations.state') = 'observed'
+      AND json_type(t.value, '$.operations.dryRun') = 'false'
+    LIMIT 2`, [after, after, before]);
+    return result?.success !== false && result?.results?.length === 1 ? result.results[0] : null;
+  }
+
   async beginRun({ id, windowKey, runType, dryRun, actor, startedAt }) {
     const inserted = await this.d1.query(
       `INSERT OR IGNORE INTO comms_hub_housekeeping_runs

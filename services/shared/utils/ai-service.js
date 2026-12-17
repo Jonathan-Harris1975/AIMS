@@ -1,3 +1,4 @@
+import { commsProviderAttemptOutcome, commsProviderRoutingShadow, commsProviderRoutingShadowEnabled, commsProviderRoutingShadowRoutes } from "./commsProviderRoutingShadow.js";
 import { createAuditCapacityQueue } from "./auditCapacity.js";
 import { claimRepairAction, currentTaskRepairBudget } from "./taskRepairBudget.js";
 import { prepareRepairRequest } from "./repairHistory.js";
@@ -515,6 +516,7 @@ async function callOpenRouterAttempt({ routeKey, providerId, model, apiKey, mess
       usage,
       id: json?.id,
       model: json?.model || model,
+      modelReported: typeof json?.model === "string" && json.model.length > 0,
       serviceTier: json?.service_tier ?? null,
       durationMs: Date.now() - startedAt,
     };
@@ -583,6 +585,11 @@ async function requestWithProviders(routeName, {
   const repairRequest = prepareRepairRequest(routeKey, messages, { stage: section });
   messages = repairRequest.messages;
   const chain = getProviderChainForRoute(routeKey);
+  const observeCommsRoute = commsProviderRoutingShadowEnabled()
+    && commsProviderRoutingShadowRoutes.includes(routeKey) && typeof validateContent === "function"
+    && ["json_object", "json_schema"].includes(response_format?.type)
+    && hasStrictCommsRoutingPrivacy(routeKey, response_format)
+    && parseBoolean(process.env.AI_STICKY_PROVIDER_ROUTING, false) !== true;
   const requestedMaxRetries = Number.isFinite(Number(maxRetries)) ? Number(maxRetries) : MAX_RETRIES;
   const effectiveMaxRetries = Math.min(1, Math.max(0, requestedMaxRetries));
   const effectiveRetryBaseMs = Number.isFinite(Number(retryBaseMs)) ? Number(retryBaseMs) : RETRY_BASE_MS;
@@ -692,6 +699,11 @@ async function requestWithProviders(routeName, {
           });
         }
         recordProviderOutcome({ routeKey, provider: providerId, ok: true, durationMs: result.durationMs, status: "success" });
+        if (observeCommsRoute && !compatibilityRelaxationUsed) {
+          commsProviderRoutingShadow.record({ routeKey, provider: providerId, model: provider.name,
+            outcome: result.modelReported && result.model === provider.name ? "accepted" : "other_failure",
+            durationMs: result.durationMs, responseCostUsd: result.usage?.cost });
+        }
         __record(sessionId, routeName, providerId, result.model || provider.name);
         __lastSuccessProvider.set(routeKey, providerId);
         __maybePrintSummary(sessionId, routeName);
@@ -719,6 +731,11 @@ async function requestWithProviders(routeName, {
         if (err?.code === "AI_PROVIDER_ATTEMPT_DENIED") { repairRequest.complete(null, "failed"); throw err; }
         if (signal?.aborted) {
           throw signal.reason instanceof Error ? signal.reason : err;
+        }
+
+        if (observeCommsRoute && !compatibilityRelaxationUsed) {
+          commsProviderRoutingShadow.record({ routeKey, provider: providerId, model: provider.name,
+            outcome: commsProviderAttemptOutcome(err) });
         }
 
         // Provider routing can select an endpoint that supports the model but
@@ -852,6 +869,20 @@ async function requestWithProviders(routeName, {
   err.attemptedProviders = attempted;
   repairRequest.complete(null, "failed");
   throw err;
+}
+
+function hasStrictCommsRoutingPrivacy(routeKey, response_format = { type: "json_object" }) {
+  const options = getOpenRouterProviderOptions({ routeKey, response_format });
+  return options?.zdr === true && options.data_collection === "deny" && options.require_parameters === true;
+}
+
+export function getCommsProviderRoutingShadow() {
+  if (!commsProviderRoutingShadowEnabled()) return { state: "disabled", changesRouting: false, routes: [] };
+  const sticky = parseBoolean(process.env.AI_STICKY_PROVIDER_ROUTING, false) === true;
+  return { state: "observe_only", changesRouting: false,
+    routes: commsProviderRoutingShadowRoutes.map(routeKey => commsProviderRoutingShadow.assess(routeKey,
+      (aiConfig.routeModels[routeKey] ?? []).slice(0, 2).map(provider => ({ provider, model: getProviderConfig(provider)?.name })),
+      { strictPrivacy: hasStrictCommsRoutingPrivacy(routeKey), sticky })) };
 }
 
 export function getProviderDiagnosticsForRoute(routeName) {

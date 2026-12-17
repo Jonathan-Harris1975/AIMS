@@ -1,3 +1,4 @@
+import { contentCommsAdvisoryEntries, readContentCommsAdvisory } from "./contentMasterCommsAdvisory.js";
 import { headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
 import { CONTENT_MASTER_COUNCIL_MEMBERS, buildContentMasterHtml, loadContentMasterSources,
   renderContentMasterPdf, runContentMasterCouncil, validateContentMasterSynthesis } from "./contentMasterCouncil.js";
@@ -98,12 +99,14 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
 
   // Collect actual read-only media QA before synthesis; source outages do not
   // break the required audit inputs and never trigger new provider or KDP work.
-  const [podcastGrowth, visualQuality] = await Promise.all([
+  const capturedAt = new Date().toISOString();
+  const [podcastGrowth, visualQuality, commsAdvisory] = await Promise.all([
     collectMonthlyGrowthEvidence().catch(() => normaliseMonthlyGrowthEvidence()),
     collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
+    readContentCommsAdvisory({ capturedAt }),
   ]);
   const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality, newsletterAudit: sources.newsletter?.report || {} });
-  const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality, mediaEvidence, generatedAt });
+  const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality, mediaEvidence, generatedAt, capturedAt, commsAdvisory });
   await persistContentSourceSnapshot(snapshot);
   const claim = await claimContentFinalisation(snapshot);
   if (!claim.claimed) throw new Error(claim.reason);
@@ -133,7 +136,13 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     });
     await updateContentFinalisation(claim, state => ({ ...state, council, councilDigest: contentEvidenceDigest(council) }));
   }
-  const sourceHtml = io.buildHtml({ sessionId, generatedAt, council });
+  // Append only after the model review. The sealed advisory cannot affect model inputs,
+  // source sufficiency, scores, operational dispatch policy or executable repair.
+  const advisories = contentCommsAdvisoryEntries(snapshot.commsAdvisory, capturedAt);
+  const publishedCouncil = advisories.length
+    ? { ...council, masterIssueLedger: [...council.masterIssueLedger, ...advisories] }
+    : council;
+  const sourceHtml = io.buildHtml({ sessionId, generatedAt, council: publishedCouncil });
   const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality);
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
@@ -169,7 +178,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     sourceCheckpoint: { key: contentFinalisationKeys(sessionId, auditMonth).snapshot, digest: snapshot.digest },
     finalisation: { policy: CONTENT_FINALISATION_POLICY, recovered: recovery, finalisedAt: new Date().toISOString(),
       attempt: claim.state.attempts.length, fullSourceAttemptsChanged: false },
-    council,
+    council: publishedCouncil,
     podcastGrowth,
     visualQuality,
     mediaEvidence,
