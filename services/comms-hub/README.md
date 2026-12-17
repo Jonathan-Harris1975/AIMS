@@ -23,7 +23,7 @@ The AI layer supports analysis, priority, response proposals, channel capability
 
 ## Knowledge grounding and book discovery
 
-Comms Hub uses two complementary knowledge sources. Cloudflare AI Search (`COMMS_HUB_AI_SEARCH_INSTANCES`) grounds general website/content answers from approved indexed material. The bundled Jonathan Harris ebook catalogue is a separate first-party authoritative source for book availability and book recommendations.
+Comms Hub uses two complementary knowledge sources. Cloudflare AI Search (`COMMS_HUB_AI_SEARCH_INSTANCES`) grounds general website/content answers from approved indexed material. The production allowlist comprises `jonathan_harris_online`, `transcripts` and `blog`; unrelated indexes remain unapproved. Existing deployment overrides take precedence, so confirm the effective runtime allowlist after rollout. The bundled Jonathan Harris ebook catalogue is a separate first-party authoritative source for book availability and book recommendations.
 
 Book discovery is deterministic at the final drafting step when verified catalogue candidates exist. AIMS selects from the local catalogue, records those books as first-party evidence, uses the exact canonical `jonathan-harris.online/ebooks/` URLs and does not substitute third-party titles from model memory. Broad requests such as “what books are available on artificial intelligence?” return a curated general-AI starting set; specific industry requests use scored catalogue matching. If a specific request has no verified match, the model is instructed to ask a short clarifying question rather than invent a title.
 
