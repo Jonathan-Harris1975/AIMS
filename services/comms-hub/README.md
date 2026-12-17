@@ -219,7 +219,10 @@ The additional `COMMS_HUB_INTELLIGENCE_COMPETENCE_GATE_ENABLED=false` restrictio
 requires the existing circuit breaker, ledger and shadow flags. When explicitly
 enabled, the final autonomous delivery boundary evaluates the exact current
 channel/intent/risk/policy-version cell using distinct live linked contacts and
-mature attribution cohorts (14-day lag). Any recent independently trusted harm,
+mature attribution cohorts (14-day lag). Credit requires one contact link and
+a resolution within its closed attribution window. Future facts cannot
+influence historical evaluations; late trusted harm can still trip the separate
+recent-harm check. Any recent independently trusted harm,
 statistically separated harm or override rate, override ceiling or independently
 labelled holdout calibration drift demotes the affected cell to T0. Unknown,
 truncated or insufficient evidence holds at T0/T1 rather than being a measured

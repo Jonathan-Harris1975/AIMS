@@ -72,7 +72,7 @@ test("D1 current-cell evidence collapses repeated contact, excludes proxy, wrong
   const db=new DatabaseSync(":memory:");
   for(const version of COMMS_HUB_REQUIRED_MIGRATIONS) db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`,import.meta.url),"utf8"));
   const query=(sql,params=[])=>({results:db.prepare(sql).all(...params)});
-  const add=(id,contact,outcome,{policy=cell.policyVersion,trust="authoritative",eventAt="2026-11-22T09:00:00.000Z"}={})=>{
+  const add=(id,contact,outcome,{policy=cell.policyVersion,trust="authoritative",eventAt="2026-11-22T09:00:00.000Z",dueAt="2026-12-05T09:00:00.000Z"}={})=>{
     query(`INSERT INTO comms_hub_decision_records(decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,confidence_score,occurred_at)
       VALUES (?,'comms_hub','email','general_enquiry','autonomous','auto_sent','low','high',?,0.9,'2026-11-21T09:00:00.000Z')`,[id,policy]);
     query("INSERT INTO comms_hub_decision_subject_links VALUES (?,'comms_contact',?,'2026-11-21T09:00:00.000Z')",[id,contact]);
@@ -91,6 +91,20 @@ test("D1 current-cell evidence collapses repeated contact, excludes proxy, wrong
   assert.equal(result.recent.observations,2);
   assert.equal(result.recent.labelled,1);
   assert.equal(result.recent.harms,1);
+  assert.equal(result.immediateHarm,0);
+  add("late-resolution","late","resolved",{eventAt:"2026-12-09T09:00:00.000Z"});
+  add("future-resolution","future","resolved",{eventAt:"2026-12-18T09:00:00.000Z",dueAt:"2026-12-20T09:00:00.000Z"});
+  add("early-resolution","early","resolved",{eventAt:"2026-11-20T09:00:00.000Z"});
+  add("ambiguous-resolution","ambiguous-1","resolved");
+  query("INSERT INTO comms_hub_decision_subject_links VALUES ('ambiguous-resolution','comms_contact','ambiguous-2','2026-11-21T09:00:00.000Z')");
+  add("late-grace","valid","resolved",{eventAt:"2026-12-05T09:00:00.000Z"});
+  query("INSERT INTO comms_hub_operator_corrections VALUES ('future-correction','late-grace','factual','edited','reviewer','2026-12-18T09:00:00.000Z')");
+  query("INSERT INTO comms_hub_operator_corrections VALUES ('predecision-correction','late-grace','factual','edited','reviewer','2026-11-20T09:00:00.000Z')");
+  result=await readCompetenceControl({query},cell,now);
+  assert.equal(result.recent.observations,6);
+  assert.equal(result.recent.labelled,2);
+  assert.equal(result.recent.harms,1);
+  assert.equal(result.recent.overrides,0);
   assert.equal(result.immediateHarm,0);
   add("f","new-harm","complaint",{eventAt:"2026-12-10T08:00:00.000Z"});
   result=await readCompetenceControl({query},cell,now);
