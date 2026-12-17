@@ -2090,6 +2090,14 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       if (!["comms_hub", "outreach"].includes(serviceKey) || !/^src_[0-9a-hjkmnp-tv-z]{26}$/.test(String(sourceRef || ""))) {
         return { recorded: false };
       }
+      // Current Outreach intake is a controlled handoff only. A generic
+      // 'accepted' claim is not evidence of an authorised prospect send or an
+      // editorial outcome. A real lane requires version-bound provenance.
+      const isOutreach = serviceKey === "outreach";
+      if (isOutreach && (controlledTest !== true || channel !== "email" ||
+        intentCode !== "outreach_pitch" || actionClass !== "outreach_send")) {
+        return { recorded: false };
+      }
       const actionRef = String(sourceRef);
       const existing = rows(await this.d1.query(`SELECT decision_id FROM comms_hub_decision_subject_links
         WHERE subject_type='source_action' AND subject_ref=?`, [actionRef]))[0];
@@ -2108,7 +2116,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       if (!safeAction) return { recorded: false };
       const decisionId = stableId("dec", serviceKey, actionRef);
       const outcomeEventId = stableId("oev", decisionId, safeDecision);
-      const isControlledTest = serviceKey === "outreach" && controlledTest === true;
+      const isControlledTest = isOutreach;
       const status = isControlledTest ? "confounded" : "pending";
       const dueAt = isControlledTest ? null : attributionDeadline(at, safeChannel, safeAction === "held" ? "held_for_review" : safeDecision);
       const statusEventId = stableId("ats", decisionId, status);
