@@ -89,8 +89,15 @@ test("load only the exact prior completed report and carry its January anchor", 
 test("model projection is bounded and contains no URLs, private identifiers or arbitrary source text", () => {
   const rows = measureActionableEvidence({}, snapshot(at, 2), at);
   const model = modelEvidenceBrief(Array(20).fill({ ...rows[0], source: "https://private.example", label: "private recipient" }));
-  assert.equal(JSON.parse(model).length, 6);
-  assert.doesNotMatch(model, /https:|private|<script>/);
+  const parsed = JSON.parse(model);
+  assert.equal(parsed.length, 6);
+  for (const row of parsed) {
+    assert.equal(row.length, 4);
+    assert.match(row[0], /^[a-z0-9_.:-]+$/u);
+    assert.equal(typeof row[1], "number");
+    assert.equal(typeof row[2], "number");
+    assert.match(row[3], /^\d{4}-\d{2}-\d{2}$/u);
+  }
   const value = actionableReport("2027-01", rows, null, council);
   const html = renderActionableEvidence(value);
   assert.match(html, /January 2027/);
