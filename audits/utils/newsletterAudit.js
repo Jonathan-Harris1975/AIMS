@@ -1,3 +1,4 @@
+import { collectNewsletterIntelligence, renderNewsletterIntelligence } from "../../services/newsletter/intelligence/index.js";
 import { editorialQuality, renderEditorialQuality } from "./editorialQuality.js";
 import { info, warn } from "../../logger.js";
 import { listKeys, getObjectAsText } from "../../services/shared/utils/r2-client.js";
@@ -128,6 +129,9 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
  const sample=selectNewsletterImageSample(loaded.issues,5),imageReviews=[];
  for(const issue of sample.selected)imageReviews.push(await reviewNewsletterImage(issue,profile,{auditImage,readImage}));
  const audience=await summariseAudience(profile),campaignPerformance=await summariseCampaignPerformance(loaded.issues);
+ const intelligence = await collectNewsletterIntelligence({
+  publication:profile.id,now:window.end,issues:loaded.issues,campaignPerformance,
+ });
  const editorialSummary={issueCount:editorialReviews.length,reviewed:editorialReviews.filter(r=>r.status==="reviewed").length,
   unverified:editorialReviews.filter(r=>r.status==="unverified"||r.status==="partial").length,
   pass:editorialReviews.filter(r=>r.disposition==="pass").length,revise:editorialReviews.filter(r=>r.disposition==="revise").length,
@@ -138,7 +142,8 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
   window:{start:window.start.toISOString(),end:window.end.toISOString(),timezone:"UTC",interpretation:"rolling 30 x 24-hour interval"},
   sourceMethod:"private R2 issue artefacts and AIMS delivery status API",
   qa:summariseQa(loaded.issues),audience,campaignPerformance,sourceCoverage:loaded.coverage,
-  editorialQuality: deterministicEditorial,editorialSummary,editorialReviews,imageReviews,imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
+  editorialQuality: deterministicEditorial,...(intelligence?{intelligence}:{}),editorialSummary,editorialReviews,imageReviews,
+  imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
 }
 
 export function renderNewsletterAuditHtml(report){
@@ -169,7 +174,8 @@ export function renderNewsletterAuditHtml(report){
   "<p>factual accuracy remains unverified without retained source content.</p>"+
   "<table border=\"1\" cellpadding=\"6\"><tr><th>Profile</th><th>Issues</th><th>QA pass rate</th><th>Average iterations (sum/denominator)</th>"+
   "<th>Quarantined</th><th>Campaign status</th><th>Delivery evidence</th><th>Source coverage</th></tr>"+rows+
-  "</table>"+sections+report.profiles.map(p=>renderEditorialQuality(p.displayName+" deterministic editorial evidence",p.editorialQuality)).join("")+"</body></html>";
+  "</table>"+sections+report.profiles.map(p=>renderEditorialQuality(p.displayName+" deterministic editorial evidence",p.editorialQuality)
+   +renderNewsletterIntelligence(p.intelligence)).join("")+"</body></html>";
 }
 
 export async function runNewsletterAudit({sessionId="newsletter-audit-"+Date.now(),request,auditImage,readImage,now=new Date()}={}){
