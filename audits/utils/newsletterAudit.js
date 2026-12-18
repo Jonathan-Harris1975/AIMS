@@ -142,7 +142,8 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
   window:{start:window.start.toISOString(),end:window.end.toISOString(),timezone:"UTC",interpretation:"rolling 30 x 24-hour interval"},
   sourceMethod:"private R2 issue artefacts and AIMS delivery status API",
   qa:summariseQa(loaded.issues),audience,campaignPerformance,sourceCoverage:loaded.coverage,
-  editorialQuality: deterministicEditorial,...(intelligence?{intelligence}:{}),editorialSummary,editorialReviews,imageReviews,imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
+  editorialQuality: deterministicEditorial,...(intelligence?{intelligence}:{}),editorialSummary,editorialReviews,imageReviews,
+  imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
 }
 
 export function renderNewsletterAuditHtml(report){
