@@ -179,15 +179,6 @@ function normaliseUrlSpeech(text = "") {
     );
 }
 
-// Technical filenames contain dots that are not sentence boundaries. Speak the
-// filename before the sentence splitter can turn it into a broken join.
-// Only the unambiguous Markdown suffix permits an already-inserted space.
-function normaliseSpokenFilenames(text = "") {
-  return String(text || "")
-    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.[ \t]*(md|markdown|txt|json|js|ts|py|csv|yaml|yml|xml|html|css|sh|toml|ini|cfg|conf|env|lock)\b/gi, "$1 dot $2")
-    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(log)\b/g, "$1 dot log");
-}
-
 function repairPunctuationGlitches(text = "") {
   return String(text || "").replace(
     /\b([a-z]{1,8})\.\s+([a-z][a-z]{1,})\b/g,
@@ -205,6 +196,15 @@ function sentenceCase(text = "") {
 function maxSentenceWords() {
   const parsed = Number(process.env.PODCAST_TRANSCRIPT_MAX_SENTENCE_WORDS || 25);
   return Number.isFinite(parsed) && parsed >= 12 ? Math.floor(parsed) : 25;
+}
+
+// Technical filenames contain dots that are not sentence boundaries. Speak the
+// filename before the sentence splitter can turn it into a broken join.
+// Only the unambiguous Markdown suffix permits an already-inserted space.
+function normaliseSpokenFilenames(text = "") {
+  return String(text || "")
+    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.[ \t]*(md)\b/g, "$1 dot M D")
+    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(log)\b/g, "$1 dot log");
 }
 
 function splitSentenceAtBoundary(sentence = "") {
