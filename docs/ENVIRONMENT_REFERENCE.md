@@ -11,21 +11,21 @@ This inventory makes the runtime configuration contract auditable without duplic
 | Variable | Curated template | Production references |
 | --- | --- | --- |
 | `AIMS_ALLOW_UNAUTHENTICATED_DEV` | Yes | services/shared/middleware/suiteAuth.js:91 |
-| `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:200<br>services/ops/index.js:461<br>+1 more |
+| `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:200<br>services/ops/index.js:465<br>+1 more |
 | `AIMS_BUSY_CONCURRENCY_THRESHOLD` | No | services/shared/utils/lifecycle.js:15 |
 | `AIMS_FAILURE_ALERT_THRESHOLD` | Yes | services/shared/utils/operationalExcellence.js:5 |
-| `AIMS_INTERNAL_BASE_URL` | Yes | services/ops/index.js:460 |
+| `AIMS_INTERNAL_BASE_URL` | Yes | services/ops/index.js:464 |
 | `AIMS_OPERATION_ASYNC_JOB_TIMEOUT_MS` | Yes | services/ops/asyncOperation.js:10 |
-| `AIMS_OPERATION_ASYNC_MAX_POLL_ERRORS` | No | services/ops/index.js:551 |
-| `AIMS_OPERATION_ASYNC_NOT_FOUND_GRACE_MS` | No | services/ops/index.js:552 |
-| `AIMS_OPERATION_ASYNC_POLL_INTERVAL_MS` | Yes | services/ops/index.js:548 |
-| `AIMS_OPERATION_ASYNC_REQUEST_TIMEOUT_MS` | Yes | services/ops/index.js:550 |
-| `AIMS_OPERATION_DISPATCH_TIMEOUT_MS` | No | services/ops/index.js:483 |
-| `AIMS_OPERATION_FRIDAY_PM_DELAY_MS` | Yes | services/ops/index.js:232 |
+| `AIMS_OPERATION_ASYNC_MAX_POLL_ERRORS` | No | services/ops/index.js:555 |
+| `AIMS_OPERATION_ASYNC_NOT_FOUND_GRACE_MS` | No | services/ops/index.js:556 |
+| `AIMS_OPERATION_ASYNC_POLL_INTERVAL_MS` | Yes | services/ops/index.js:552 |
+| `AIMS_OPERATION_ASYNC_REQUEST_TIMEOUT_MS` | Yes | services/ops/index.js:554 |
+| `AIMS_OPERATION_DISPATCH_TIMEOUT_MS` | No | services/ops/index.js:487 |
+| `AIMS_OPERATION_FRIDAY_PM_DELAY_MS` | Yes | services/ops/index.js:233 |
 | `AIMS_OPERATION_NEWSLETTER_ENABLED` | Yes | scripts/contentDeliveryDiagnostics.js:234 |
 | `AIMS_OPERATION_OUTREACH_ENABLED` | Yes | services/outreach/services/batchService.js:250 |
 | `AIMS_OPERATION_STALE_AFTER_MS` | Yes | audits/utils/brandSocialPublishingEvidence.js:387<br>audits/utils/brandSocialPublishingEvidence.js:405 |
-| `AIMS_OPERATION_TASK_TIMEOUT_MS` | Yes | services/ops/index.js:484 |
+| `AIMS_OPERATION_TASK_TIMEOUT_MS` | Yes | services/ops/index.js:488 |
 | `AIMS_STARTUP_GRACE_MS` | No | services/shared/utils/lifecycle.js:14 |
 | `AI_MODEL_BLOCKLIST` | Yes | services/shared/utils/ai-service.js:91 |
 | `AI_MODEL_DEFAULT` | No | scripts/verifyHeadroomProduction.js:17 |
@@ -296,7 +296,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `KDP_RESEARCH_PRICE_FLOOR_USD_MINOR` | No | services/kdp/optimisationProposal.js:131 |
 | `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:16 |
 | `KDP_USERNAME` | Yes | services/kdp/index.js:15 |
-| `KOYEB_GIT_SHA` | No | scripts/collectPublishingOutcomeEvidence.js:87<br>scripts/recoverWebsiteSeo.js:67<br>scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1884<br>services/ops/koyebMonitor.js:32<br>services/ops/koyebMonitor.js:104<br>+1 more |
+| `KOYEB_GIT_SHA` | No | scripts/collectPublishingOutcomeEvidence.js:87<br>scripts/recoverWebsiteSeo.js:67<br>scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1884<br>services/ops/index.js:865<br>services/ops/koyebMonitor.js:32<br>+2 more |
 | `KOYEB_MONITOR_INTERVAL_MS` | No | services/ops/koyebMonitor.js:234 |
 | `KOYEB_SERVICE` | No | services/ops/koyebMonitor.js:101 |
 | `KOYEB_SERVICE_ID` | No | services/ops/koyebMonitor.js:101 |

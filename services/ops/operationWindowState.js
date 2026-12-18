@@ -1,5 +1,6 @@
 import { flushStateWrites, readJsonStateFresh, writeJsonState } from "../shared/utils/stateFile.js";
 
+import { podcastRepairEligible } from "./podcastRepairRecovery.js";
 import { CONTENT_AM_RECOVERY_TIMES, PODCAST_FRIDAY_RECOVERY_TIMES } from "./contentRecoverySchedule.js";
 
 const STATE_FILE = "operation-window-state.json";
@@ -124,13 +125,14 @@ export function operationWindowPollStatus(receipt, {
   maxAttempts = 3,
   recoveryCooldownMs = 60_000,
   recoveryRevision = "",
+  podcastRepairFingerprint = null,
 } = {}) {
   if (!receipt) return receipt;
   const active = ACTIVE_STATUSES.has(receipt.status);
   const needsRecovery = operationWindowNeedsRecovery(receipt, { staleAfterMs, nowMs });
   if (active ? !needsRecovery : !RECOVERABLE_STATUSES.has(receipt.status)) return receipt;
   const decision = evaluateOperationWindowClaim(receipt, {
-    staleAfterMs, nowMs, allowRecovery, maxAttempts, recoveryCooldownMs, recoveryRevision,
+    staleAfterMs, nowMs, allowRecovery, maxAttempts, recoveryCooldownMs, recoveryRevision, podcastRepairFingerprint,
   });
   if (!active) {
     if (!decision.claimable) return receipt;
@@ -188,6 +190,7 @@ export function evaluateOperationWindowClaim(existing, {
   staleAfterMs = 0,
   nowMs = Date.now(),
   recoveryRevision = "",
+  podcastRepairFingerprint = null,
 } = {}) {
   if (!existing) {
     return { claimable: true, attempt: 1, recovery: false };
@@ -196,8 +199,9 @@ export function evaluateOperationWindowClaim(existing, {
   const currentAttempt = Math.max(1, Number(existing.attempt || 1));
   // A repaired deployment cannot override a permanent provider rejection or
   // uncertain handoff: replaying those may duplicate a real publication.
+  const codeRepair = podcastRepairEligible(existing, { fingerprint: podcastRepairFingerprint, allowRecovery, nowMs });
   const failedTasks = (existing.results || []).filter((result) => result?.ok === false);
-  if (!force && failedTasks.length && failedTasks.every((result) => result.retryable === false)
+  if (!force && !codeRepair && failedTasks.length && failedTasks.every((result) => result.retryable === false)
       && !(allowRecovery && normalise(recoveryRevision)
         && normalise(recoveryRevision) !== normalise(existing.recoveryRevision)
         && RECOVERABLE_STATUSES.has(existing.status)
@@ -221,7 +225,7 @@ export function evaluateOperationWindowClaim(existing, {
   // the receipt records the revision so repeated scheduler calls cannot loop.
   const podcastRevisionRecovery = allowRecovery && revisionChanged && failedPodcast
     && RECOVERABLE_STATUSES.has(existing.status);
-  if (!podcastRevisionRecovery && !operationWindowNeedsRecovery(existing, { staleAfterMs, nowMs })) {
+  if (!codeRepair && !podcastRevisionRecovery && !operationWindowNeedsRecovery(existing, { staleAfterMs, nowMs })) {
     return {
       claimable: false,
       reason: TERMINAL_STATUSES.has(existing.status)
@@ -242,7 +246,7 @@ export function evaluateOperationWindowClaim(existing, {
   // same-day backstop slots each unlock at most one *additional* claim; no
   // high-frequency replays can consume tomorrow's recovery allowance.
   const availableAttempts = attemptLimit + sameDayBackstopAllowance(existing, Number(nowMs));
-  if (currentAttempt >= availableAttempts && !revisionRecovery) {
+  if (currentAttempt >= availableAttempts && !revisionRecovery && !codeRepair) {
     return {
       claimable: false,
       reason: "same-day-window-recovery-exhausted",
@@ -274,6 +278,7 @@ export function evaluateOperationWindowClaim(existing, {
     recovery: true,
     recoveryRevision: requestedRevision || existingRevision || null,
     revisionRecovery,
+    podcastRepairRecovery: codeRepair,
     recoveredFromExecutionId: existing.executionId || null,
   };
 }
@@ -295,6 +300,8 @@ export async function claimOperationWindow({
   recoveryCooldownMs = 60_000,
   staleAfterMs = 0,
   recoveryRevision = "",
+  podcastRepairFingerprint = null,
+  executionRevision = null,
 } = {}) {
   const cleanId = normalise(id);
   if (!cleanId) throw new Error("operation window id is required");
@@ -308,6 +315,7 @@ export async function claimOperationWindow({
     recoveryCooldownMs,
     staleAfterMs,
     recoveryRevision,
+    podcastRepairFingerprint,
   });
   if (!decision.claimable) {
     return {
@@ -328,6 +336,9 @@ export async function claimOperationWindow({
     recovery: Boolean(decision.recovery),
     recoveryRevision: decision.recoveryRevision || normalise(recoveryRevision) || null,
     revisionRecovery: Boolean(decision.revisionRecovery),
+    executionRevision: /^[a-f0-9]{40}$/.test(executionRevision || "") ? executionRevision : null,
+    podcastRepairFingerprint,
+    podcastRepairRecoveryUsed: existing?.podcastRepairRecoveryUsed === true || decision.podcastRepairRecovery === true,
     recoveredFromExecutionId: decision.recoveredFromExecutionId || null,
     status: "accepted",
     startedAt: timestamp,
