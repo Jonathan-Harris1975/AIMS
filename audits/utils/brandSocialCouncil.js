@@ -1,3 +1,4 @@
+import { renderEditorialQuality } from "./editorialQuality.js";
 import { AUDIT_COUNCILS } from "./auditCouncilGovernance.js";
 import { loadPublishingEvidence } from "./brandSocialPublishingEvidence.js";
 import { refreshPublishingOutcomes } from "../../services/social/publishingOutcomes.js";
@@ -569,6 +570,7 @@ function buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBund
       podcast: findings.filter((item) => ["aims_r2_podcast", "podcast_transcript_pipeline"].includes(item.sourceOwner)).map((item) => item.title),
       rams: ["Consume this master report as on-brand future_guidance/manual_review only. Do not create repo patches from council findings without deterministic file-level evidence."],
     },
+    editorialQuality: socialReport.editorialQuality,
     coverage: {
       sourcesLoaded: {
         onBrand: sourceReports.onBrand.loaded,
@@ -637,6 +639,7 @@ strong{font-size:24px;display:block}.pill{display:inline-block;border-radius:999
             scores.podcastEpisodeScore)}</strong></div><div class="kpi"><span>Transcripts</span><strong>${formatNumber(scores.podcastTranscriptScore)}</strong></div></div></section>
 <section><h2>Council members</h2><table><thead><tr><th>Role</th><th>Evidence status</th><th>Review</th></tr></thead><tbody>${report.councilMembers.map((member) => `<tr><td>${escapeHtml(
   member.role)}</td><td>${escapeHtml(member.evidenceStatus)}</td><td>${escapeHtml(member.reviewNote)}</td></tr>`).join("\n")}</tbody></table></section>
+${renderEditorialQuality("Social editorial evidence", report.editorialQuality)}
 <section><h2>Publishing reliability</h2><p>${escapeHtml(report.publishingReliability?.status || "unverified")}</p><ul>${arr(
   report.publishingReliability?.limitations).map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul>
 <p>Original slots and actual destination publication observations:</p><pre>${escapeHtml(JSON.stringify(report.publishingReliability?.publishingSlo || {

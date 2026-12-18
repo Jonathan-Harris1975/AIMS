@@ -1,3 +1,4 @@
+import { editorialQuality, renderEditorialQuality } from "./editorialQuality.js";
 import { info, warn } from "../../logger.js";
 import { listKeys, getObjectAsText } from "../../services/shared/utils/r2-client.js";
 import { buildAuditPrefix } from "./auditPaths.js";
@@ -120,6 +121,8 @@ export async function summariseCampaignPerformance(issues,{statusLookup=getCampa
 
 async function buildProfileSection(profile,window,{request,auditImage,readImage}={}){
  const loaded=await loadIssueRecordsForProfile(profile,window);
+ const deterministicEditorial = await editorialQuality(loaded.issues.map(issue => ({ text: issue.editorialText })), "newsletter",
+  { complete: loaded.coverage.status === "complete" });
  const editorialReviews=[];
  for(const issue of loaded.issues)editorialReviews.push(await reviewNewsletterEditorial(issue,profile,{request}));
  const sample=selectNewsletterImageSample(loaded.issues,5),imageReviews=[];
@@ -135,7 +138,7 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
   window:{start:window.start.toISOString(),end:window.end.toISOString(),timezone:"UTC",interpretation:"rolling 30 x 24-hour interval"},
   sourceMethod:"private R2 issue artefacts and AIMS delivery status API",
   qa:summariseQa(loaded.issues),audience,campaignPerformance,sourceCoverage:loaded.coverage,
-  editorialSummary,editorialReviews,imageReviews,imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
+  editorialQuality: deterministicEditorial,editorialSummary,editorialReviews,imageReviews,imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
 }
 
 export function renderNewsletterAuditHtml(report){
@@ -166,7 +169,7 @@ export function renderNewsletterAuditHtml(report){
   "<p>factual accuracy remains unverified without retained source content.</p>"+
   "<table border=\"1\" cellpadding=\"6\"><tr><th>Profile</th><th>Issues</th><th>QA pass rate</th><th>Average iterations (sum/denominator)</th>"+
   "<th>Quarantined</th><th>Campaign status</th><th>Delivery evidence</th><th>Source coverage</th></tr>"+rows+
-  "</table>"+sections+"</body></html>";
+  "</table>"+sections+report.profiles.map(p=>renderEditorialQuality(p.displayName+" deterministic editorial evidence",p.editorialQuality)).join("")+"</body></html>";
 }
 
 export async function runNewsletterAudit({sessionId="newsletter-audit-"+Date.now(),request,auditImage,readImage,now=new Date()}={}){
@@ -184,7 +187,7 @@ export async function runNewsletterAudit({sessionId="newsletter-audit-"+Date.now
   publishAuditText({key:prefix+"/report.html",text:html,contentType:"text/html; charset=utf-8"})]);
  const latest=await publishAuditLatest({auditType:AUDIT_TYPE,sessionId,payload:{schemaVersion:"newsletter-audit-latest/v2",partial:!evidenceComplete,reportPrefix:prefix,
   reportUrl:htmlArtifact.url,reportJsonUrl:json.url,profiles:profileSections.map(p=>({profileId:p.profileId,qa:p.qa,
-   campaignPerformance:p.campaignPerformance,sourceCoverage:p.sourceCoverage,editorialSummary:p.editorialSummary,imageSample:p.imageSample}))}});
+   campaignPerformance:p.campaignPerformance,sourceCoverage:p.sourceCoverage,editorialQuality:p.editorialQuality,editorialSummary:p.editorialSummary,imageSample:p.imageSample}))}});
  info("audit.newsletter.complete",{sessionId,reportPrefix:prefix,profileCount:profileSections.length});
  return{ok:true,auditType:AUDIT_TYPE,auditCompletionState:report.auditCompletionState,sessionId,reportPrefix:prefix,
   reportUrl:htmlArtifact.url,reportJsonUrl:json.url,latestUrl:latest.url,profiles:profileSections};

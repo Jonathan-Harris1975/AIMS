@@ -1,6 +1,7 @@
+import { editorialQuality, compareEditorialMonths, editorialComparisonBaseline, renderEditorialQuality } from "./editorialQuality.js";
 import crypto from "node:crypto";
-import { buildAuditPrefix } from "./auditPaths.js";
-import { publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
+import { buildAuditPrefix, buildLatestKey } from "./auditPaths.js";
+import { publishAuditJson, publishAuditLatest, publishAuditText, readAuditJson } from "./publishAuditArtifacts.js";
 import { auditShortsThumbnails, getSocialThumbnailAuditStatus } from "./socialThumbnailAudit.js";
 
 const AUDIT_TYPE = "social-performance";
@@ -215,6 +216,7 @@ function buildAnalyticsUrl(config, { platform, fromDate, toDate, page }) {
 async function fetchPlatformAnalytics(config, account, platform, dateRange) {
   const records = [];
   const errors = [];
+  let paginationCapped = false;
   for (let page = 1; page <= config.maxPages; page += 1) {
     try {
       const url = buildAnalyticsUrl(config, { ...dateRange, platform, page });
@@ -222,13 +224,14 @@ async function fetchPlatformAnalytics(config, account, platform, dateRange) {
       const pageRecords = extractRecords(payload);
       records.push(...pageRecords);
       if (!hasNextPage(payload, pageRecords, page, config.pageSize)) break;
+      if (page === config.maxPages) paginationCapped = true;
     } catch (error) {
       errors.push({ platform, page, status: error.status || null, message: error.message });
       break;
     }
   }
 
-  return { platform, accountId: account.id, accountLabel: account.label, records, errors };
+  return { platform, accountId: account.id, accountLabel: account.label, records, errors, paginationCapped };
 }
 
 async function collectZernioAnalytics(config, dateRange) {
@@ -304,6 +307,10 @@ function flattenRecord(record, context) {
       publishedAt,
       observedPublishedAt: row.platformPostId && merged.publishedAt ? merged.publishedAt : null,
       content,
+      engagementCounters: ["likes", "comments", "shares", "saves", "clicks"].filter(key => {
+        const raw = merged.analytics?.[key];
+        return (typeof raw === "number" || (typeof raw === "string" && raw.trim())) && Number.isFinite(Number(raw)) && Number(raw) >= 0;
+      }),
       metrics,
       errorMessage: row.errorMessage || record.errorMessage || null,
     };
@@ -481,7 +488,29 @@ posts, Blotato lanes, and manual posts cleanly.",
   return recommendations;
 }
 
-function buildSocialPerformanceSummary({ collections, missingAccounts, dateRange, config }) {
+// Select only dated platform publications; attribution remains advisory and time alone never assigns an AM/PM slot.
+export function socialEditorialDocuments(rows, period) {
+  const seen = new Set();
+  const documents = [];
+  for (const row of rows) {
+    if (row.errorMessage || trim(row.status).toLowerCase() !== "published") continue;
+    const stamp = safeDate(row.observedPublishedAt ?? "");
+    const date = stamp ? isoDate(stamp) : null;
+    if (!date || date < period.fromDate || date > period.toDate || !row.platformPostId) continue;
+    const key = JSON.stringify([row.platform, row.platformPostId]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const basis = ["reach", "impressions", "views"].find(name => row.metrics[name] > 0);
+    const counters = row.engagementCounters || [];
+    const engagement = counters.reduce((sum, name) => sum + toNumber(row.metrics[name]), 0);
+    const format = trim(row.mediaType).toLowerCase() || "unknown";
+    documents.push({ text: row.content, groups: { platform: row.platform, lane: row.contentLane, pipeline: row.sourcePipeline, format },
+      comparison: basis && format !== "unknown" && counters.length ? { basis: counters.join("+") + " / " + basis, rate: engagement / row.metrics[basis] } : null });
+  }
+  return documents;
+}
+
+async function buildSocialPerformanceSummary({ collections, missingAccounts, dateRange, config }) {
   const rows = collections.flatMap((collection) =>
     collection.records.flatMap((record) => flattenRecord(record, collection))
   );
@@ -497,8 +526,17 @@ function buildSocialPerformanceSummary({ collections, missingAccounts, dateRange
   const byLane = aggregateBy(rows, (row) => row.contentLane).sort((a, b) => a.key.localeCompare(b.key));
   const byAccountGroup = aggregateBy(rows, (row) => row.accountGroup).sort((a, b) => a.key.localeCompare(b.key));
 
+  const editorial = await editorialQuality(socialEditorialDocuments(rows, dateRange), "social", {
+    complete: !missingAccounts.length && !collectionErrors.length && !collections.some(row => row.paginationCapped),
+  });
+  editorial.period = dateRange;
+  editorial.comparisonScope = JSON.stringify([config.source, collections.map(row => [row.accountId, row.platform].join(":")).sort()]);
+  editorial.sourceRows = rows.length;
+  editorial.scopeNote = "Dated platform publications sampled; lane/pipeline are inferred. AM/PM is not asserted without slot receipts.";
+
   return {
     reportName: config.reportName,
+    editorialQuality: editorial,
     auditType: AUDIT_TYPE,
     generatedAt: new Date().toISOString(),
     period: dateRange,
@@ -647,6 +685,7 @@ fit:cover}@media print{section{break-inside:avoid;page-break-inside:avoid}}
           report.totals.metrics.clicks)}</strong></div><div class="kpi"><span>Avg engagement</span><strong>${toNumber(report.totals.metrics.engagementRateAvg).toFixed(
             2)}%</strong></div></div></section>
 <section><h2>Recommendations</h2><ol>${recommendations}</ol></section>
+${renderEditorialQuality("Social editorial quality", report.editorialQuality)}
 <section><h2>Shorts thumbnail evidence</h2>${thumbnailAuditRows(report.thumbnailAudit || {})}</section>
 <section><h2>Performance by platform</h2><table><thead><tr><th>Platform</th><th>Posts</th><th>Impressions</th><th>Reach</th><th>Views</th><th>Likes</th><th>Comments</th><th>\
 Shares</th><th>Saves</th><th>Clicks</th><th>Avg engagement</th></tr></thead><tbody>${aggregateRows(report.byPlatform)}</tbody></table></section>
@@ -668,7 +707,14 @@ export async function runZernioSocialPerformanceReport(options = {}) {
   const sessionId = trim(options.sessionId) || `zernio-${crypto.randomUUID()}`;
   const reportPrefix = buildAuditPrefix(AUDIT_TYPE, sessionId);
   const collected = await collectZernioAnalytics(config, dateRange);
-  const report = buildSocialPerformanceSummary({ ...collected, dateRange, config });
+  const report = await buildSocialPerformanceSummary({ ...collected, dateRange, config });
+  const previous = await readAuditJson({ key: buildLatestKey(AUDIT_TYPE) }).catch(() => null);
+  const previousEditorial = previous?.editorialQuality;
+  const baseline = previousEditorial?.period?.fromDate === dateRange.fromDate ? previousEditorial.comparisonBaseline : previousEditorial;
+  report.editorialQuality.trend = compareEditorialMonths(report.editorialQuality, baseline);
+  if (report.editorialQuality.trend.status === "comparable") {
+    report.editorialQuality.comparisonBaseline = editorialComparisonBaseline(baseline);
+  }
   report.thumbnailAudit = await auditShortsThumbnails({ rows: report.rawRows, reportPrefix });
   const html = renderSocialPerformanceHtml(report);
 
@@ -681,6 +727,7 @@ export async function runZernioSocialPerformanceReport(options = {}) {
       generatedAt: report.generatedAt,
       period: report.period,
       totals: report.totals,
+      editorialQuality: report.editorialQuality,
       byPlatform: report.byPlatform,
       bySourcePipeline: report.bySourcePipeline,
       byLane: report.byLane,
@@ -709,6 +756,7 @@ export async function runZernioSocialPerformanceReport(options = {}) {
       summaryUrl: summaryJson.url,
       period: report.period,
       totals: report.totals,
+      editorialQuality: report.editorialQuality,
       thumbnailAudit: report.thumbnailAudit ? {
         enabled: report.thumbnailAudit.enabled,
         mode: report.thumbnailAudit.mode || null,
