@@ -198,6 +198,15 @@ function maxSentenceWords() {
   return Number.isFinite(parsed) && parsed >= 12 ? Math.floor(parsed) : 25;
 }
 
+// Technical filenames contain dots that are not sentence boundaries. Speak the
+// filename before the sentence splitter can turn it into a broken join.
+// Only the unambiguous Markdown suffix permits an already-inserted space.
+function normaliseSpokenFilenames(text = "") {
+  return String(text || "")
+    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.[ \t]*(md)\b/g, "$1 dot M D")
+    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(log)\b/g, "$1 dot log");
+}
+
 function splitSentenceAtBoundary(sentence = "") {
   const trimmed = String(sentence || "").trim();
   const words = trimmed.split(/\s+/).filter(Boolean);
@@ -307,6 +316,7 @@ export default function editAndFormat(text) {
 
   // deterministic polish before sentence splitting
   out = normaliseUrlSpeech(out);
+  out = normaliseSpokenFilenames(out);
   out = repairPunctuationGlitches(out);
   out = normaliseAntiHypePhrases(out);
   out = normaliseBritishSpelling(out);

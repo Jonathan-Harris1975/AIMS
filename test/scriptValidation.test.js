@@ -181,3 +181,21 @@ test("AI expansion preserves quoted and paragraph sentence starts", () => {
   assert.match(formatted, /\?\s*\u201d Artificial intelligence/);
   assert.match(formatted, /\n\nArtificial intelligence needs evidence/);
 });
+
+test("spoken filenames do not create a transcript punctuation blocker", () => {
+  const input = "Find the top three errors in app.log. Save a summary to report.md. Check the output.";
+  const formatted = editAndFormat(input);
+  assert.equal(formatted, "Find the top three errors in app dot log. Save a summary to report dot M D. Check the output.");
+  assert.deepEqual(findBrokenPunctuationJoins(formatted), []);
+  assert.equal(editAndFormat(formatted), formatted);
+  assert.equal(validateTranscriptStructure(makeTranscript(formatted)).ok, true);
+});
+
+test("an already split Markdown filename is repaired without relaxing genuine broken joins", () => {
+  const formatted = editAndFormat("Save the summary to report. md. Compare the results.");
+  assert.equal(formatted, "Save the summary to report dot M D. Compare the results.");
+  assert.deepEqual(findBrokenPunctuationJoins(formatted), []);
+  const actualBrokenJoin = editAndFormat("The report. contains several errors.");
+  assert.match(actualBrokenJoin, /report\. contains/);
+  assert.equal(findBrokenPunctuationJoins(actualBrokenJoin).length, 1);
+});
