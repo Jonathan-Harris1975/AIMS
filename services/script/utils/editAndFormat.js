@@ -184,7 +184,7 @@ function normaliseUrlSpeech(text = "") {
 // Only the unambiguous Markdown suffix permits an already-inserted space.
 function normaliseSpokenFilenames(text = "") {
   return String(text || "")
-    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.[ \t]*(md)\b/g, "$1 dot M D")
+    .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.[ \t]*(md|markdown|txt|json|js|ts|py|csv|yaml|yml|xml|html|css|sh|toml|ini|cfg|conf|env|lock)\b/gi, "$1 dot $2")
     .replace(/\b([a-zA-Z0-9][a-zA-Z0-9_-]*)\.(log)\b/g, "$1 dot log");
 }
 
