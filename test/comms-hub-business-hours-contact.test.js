@@ -16,6 +16,7 @@ import {
   humanHandoffStatus,
   recordCallbackEmail,
 } from '../services/comms-hub/humanContactService.js';
+import { conversationStrategyPromptGuidance } from '../services/comms-hub/conversationStrategyService.js';
 import { CommsHubEmailService } from '../services/comms-hub/emailService.js';
 import { CommsHubChatService } from '../services/comms-hub/chatService.js';
 import { handleSocialDmHumanContact } from '../services/comms-hub/socialService.js';
@@ -133,53 +134,85 @@ test('processed Jotform response uses the same delayed weekday business-hours ru
   assert.ok(Number(parts.hour) >= 9 && Number(parts.hour) < 17);
 });
 
-test('website hand-off outside hours stays automated and offers the Contact Me form instead', async () => {
-  const contactFormUrl = 'https://form.jotform.com/260281179574362';
-  const state = { session: null, messages: [], actions: new Map(), aliases: [] };
-  const context = {
-    now: () => '2026-08-16T18:00:00.000Z', // Sunday
-    config: {
-      chatEnabled: true, chatMaxMessageChars: 4000, chatMaxMessagesPerMinute: 12, chatHistoryLimit: 100,
-      chatAiWorkflowEnabled: false, aiEnabled: false, smartConductEnabled: true, badLanguageBlockEnabled: true,
-      conductReviewStrikeThreshold: 2, conductAutomationBlockThreshold: 2, autonomousRepliesEnabled: false,
-      coginPalApiBaseUrl: '', humanHandoffBusinessHoursOnly: true,
-      businessTimeZone: 'Europe/London', businessStartHour: 9, businessEndHour: 17, callbackEmailCaptureEnabled: false,
-      jotformForms: { contact: { url: contactFormUrl } },
-    },
-    coginPal: { async readWebhook() { return { nonce: 'n1', payloadSha256: 'sha', payload: { sessionId: 's1', visitorId: 'v1', websiteId: 'jonathan-harris.online',
-       requestHuman: true, message: { id: 'm1', text: 'Can I speak to Jonathan?' } } }; } },
-    operationsRepository: {
-      async getChatSession() { return state.session; }, async countRecentChatInbound() { return 0; },
-      async persistChannelMessage(input) { state.messages.push(input.message); return { duplicate: false }; }, async ensureConversationOperations() {},
-      async upsertChatSession(input) { state.session = { conversation_id: input.conversationId, provider_session_id: input.providerSessionId, website_id: input.websiteId,
-         visitor_id: input.visitorId, mode: 'automation', metadata_json: JSON.stringify(input.metadata || {}) }; return state.session; },
-      async updateChatTakeover({ mode }) { state.session.mode = mode; return state.session; },
-      async addContactAlias(alias) { state.aliases.push(alias); return alias; }, async indexSearchDocument() {},
-      async getChatSessionByConversation() { return state.session; }, async getConversationOperations() { return { operational_status: 'open' }; },
-      async claimChannelOutboundAction({ idempotencyKey }) { if (state.actions.has(idempotencyKey)) return { acquired: false, duplicate: true, existing: state.actions.get(
-        idempotencyKey) }; const row = { provider_message_id: null }; state.actions.set(idempotencyKey, row); return { acquired: true, duplicate: false, action: row }; },
-      async recordOutboundMessage(input) { state.messages.push({ direction: 'outbound', bodyText: input.bodyText, providerMessageId: input.providerMessageId }); },
-      async completeChannelOutboundAction({ idempotencyKey, providerMessageId }) { state.actions.get(idempotencyKey).provider_message_id = providerMessageId; }, async failChannelOutboundAction() {},
-    },
-    repository: { async getConversation(id) { return { id, channel: 'chat', status: 'open', messages: state.messages.map((m) => ({ direction: m.direction, body_text:
-       m.bodyText, received_at: m.receivedAt })) }; } },
-    workflowEngineService: { async evaluate() {} }, auditService: { async record() {} }, notificationService: { async create() {} },
-    aiWorkflowService: { async analyseConversation() {} }, governanceService: { async attemptAutonomousReply() {} },
-  };
-  const service = new CommsHubChatService({ context });
-  const result = await service.acceptWebhook({});
-  assert.equal(result.takeoverRequested, false);
-  assert.equal(result.handoffAvailable, false);
-  assert.equal(result.emailCaptureOffered, false);
-  assert.equal(result.contactFormUrl, contactFormUrl);
-  assert.equal(state.session.mode, 'automation');
-  assert.match(state.messages.at(-1).bodyText, /Contact Me form/i);
-  assert.match(state.messages.at(-1).bodyText, new RegExp(contactFormUrl.replaceAll('.', '\\.')));
-  assert.doesNotMatch(state.messages.at(-1).bodyText, /leave an email address/i);
-  await assert.rejects(
-    () => service.takeover({ conversationId: result.conversationId, mode: 'human', actor: 'jonathan' }),
-    (error) => error.code === 'chat_handoff_outside_business_hours'
-  );
+for (const { at, inHours } of [
+  { at: '2026-08-16T18:00:00.000Z', inHours: false },
+  { at: '2026-12-17T10:00:00.000Z', inHours: true },
+  { at: '2026-12-25T10:00:00.000Z', inHours: true },
+  { at: '2026-12-28T10:00:00.000Z', inHours: true },
+  { at: '2027-01-01T10:00:00.000Z', inHours: true },
+]) {
+  test(`website hand-off distinguishes a request from a human takeover at ${at}`, async () => {
+    const contactFormUrl = 'https://form.jotform.com/260281179574362';
+    const state = { session: null, messages: [], actions: new Map(), aliases: [] };
+    const context = {
+      now: () => at,
+      config: {
+        chatEnabled: true, chatMaxMessageChars: 4000, chatMaxMessagesPerMinute: 12, chatHistoryLimit: 100,
+        chatAiWorkflowEnabled: false, aiEnabled: false, smartConductEnabled: true, badLanguageBlockEnabled: true,
+        conductReviewStrikeThreshold: 2, conductAutomationBlockThreshold: 2, autonomousRepliesEnabled: false,
+        coginPalApiBaseUrl: '', humanHandoffBusinessHoursOnly: true,
+        businessTimeZone: 'Europe/London', businessStartHour: 9, businessEndHour: 17, callbackEmailCaptureEnabled: false,
+        jotformForms: { contact: { url: contactFormUrl } },
+      },
+      coginPal: { async readWebhook() { return { nonce: 'n1', payloadSha256: 'sha', payload: { sessionId: 's1', visitorId: 'v1', websiteId: 'jonathan-harris.online',
+         requestHuman: true, message: { id: 'm1', text: 'Can I speak to Jonathan?' } } }; } },
+      operationsRepository: {
+        async getChatSession() { return state.session; }, async countRecentChatInbound() { return 0; },
+        async listChatMessages() { return state.messages; },
+        async persistChannelMessage(input) { state.messages.push(input.message); return { duplicate: false }; }, async ensureConversationOperations() {},
+        async upsertChatSession(input) { state.session = { conversation_id: input.conversationId, provider_session_id: input.providerSessionId, website_id: input.websiteId,
+           visitor_id: input.visitorId, mode: 'automation', metadata_json: JSON.stringify(input.metadata || {}) }; return state.session; },
+        async updateChatTakeover({ mode }) { state.session.mode = mode; return state.session; },
+        async addContactAlias(alias) { state.aliases.push(alias); return alias; }, async indexSearchDocument() {},
+        async getChatSessionByConversation() { return state.session; }, async getConversationOperations() { return { operational_status: 'open' }; },
+        async claimChannelOutboundAction({ idempotencyKey }) { if (state.actions.has(idempotencyKey)) return { acquired: false, duplicate: true, existing: state.actions.get(
+          idempotencyKey) }; const row = { provider_message_id: null }; state.actions.set(idempotencyKey, row); return { acquired: true, duplicate: false, action: row }; },
+        async recordOutboundMessage(input) { state.messages.push({ direction: 'outbound', bodyText: input.bodyText, providerMessageId: input.providerMessageId }); },
+        async completeChannelOutboundAction({ idempotencyKey, providerMessageId }) { state.actions.get(idempotencyKey).provider_message_id = providerMessageId; }, async failChannelOutboundAction() {},
+      },
+      repository: { async getConversation(id) { return { id, channel: 'chat', status: 'open', messages: state.messages.map((m) => ({ direction: m.direction, body_text:
+         m.bodyText, received_at: m.receivedAt })) }; } },
+      workflowEngineService: { async evaluate() {} }, auditService: { async record() {} }, notificationService: { async create() {} },
+      aiWorkflowService: { async analyseConversation() {} }, governanceService: { async attemptAutonomousReply() {} },
+    };
+    const service = new CommsHubChatService({ context });
+    const result = await service.acceptWebhook({});
+    assert.equal(result.takeoverRequested, inHours);
+    const pending = await service.syncWebhook({});
+    assert.equal(pending.humanConnected, false);
+    assert.equal(pending.takeoverRequested, inHours);
+    if (inHours) {
+      assert.equal(result.contactFormUrl, null);
+      assert.equal(state.session.mode, 'takeover_requested');
+      assert.match(state.messages.at(-1).bodyText, /flag this conversation for Jonathan/i);
+      assert.match(state.messages.at(-1).bodyText, /can.t confirm he.s free/i);
+      assert.doesNotMatch(state.messages.at(-1).bodyText, /available for a live hand-off now/i);
+      await service.takeover({ conversationId: result.conversationId, mode: 'human', actor: 'jonathan' });
+      const joined = await service.syncWebhook({});
+      assert.equal(joined.humanConnected, true);
+      assert.equal(joined.takeoverRequested, false);
+      return;
+    }
+    assert.equal(result.handoffAvailable, false);
+    assert.equal(result.emailCaptureOffered, false);
+    assert.equal(result.contactFormUrl, contactFormUrl);
+    assert.equal(state.session.mode, 'automation');
+    assert.match(state.messages.at(-1).bodyText, /Contact Me form/i);
+    assert.equal(state.messages.at(-1).bodyText,
+      `Jonathan isn’t available for a live hand-off right now. The best structured route is the Contact Me form: ${contactFormUrl}`);
+    assert.doesNotMatch(state.messages.at(-1).bodyText, /leave an email address/i);
+    await assert.rejects(
+      () => service.takeover({ conversationId: result.conversationId, mode: 'human', actor: 'jonathan' }),
+      (error) => error.code === 'chat_handoff_outside_business_hours'
+    );
+  });
+}
+
+test('AI guidance never substitutes a weekday clock for live human presence', () => {
+  const prompt = conversationStrategyPromptGuidance({ enabled: true, objective: 'human_handoff', handoff: { available: true } });
+  assert.match(prompt, /offer to request a hand-off/i);
+  assert.match(prompt, /do not say Jonathan is online/i);
+  assert.doesNotMatch(prompt, /live hand-off to Jonathan is available/i);
 });
 
 
@@ -204,49 +237,60 @@ idempotency_key, next_attempt_at, created_by, created_at, updated_at) VALUES (?,
 });
 
 
-test('social DM human request outside hours offers the Contact Me form without implying live availability', async () => {
-  const contactFormUrl = 'https://form.jotform.com/260281179574362';
-  const sent = [];
-  const notifications = [];
-  const event = {
-    threadType: 'dm', direction: 'inbound', bodyText: 'Can I speak to Jonathan?',
-    conversationId: 'social-dm-1', contactId: 'contact-social-1', platform: 'instagram', messageId: 'social-message-1',
-  };
-  const conversation = {
-    id: event.conversationId, channel: 'social_dm', status: 'open',
-    messages: [{ direction: 'inbound', body_text: event.bodyText }],
-  };
-  const context = {
-    now: () => '2026-08-16T18:00:00.000Z',
-    config: {
-      socialMonitorOnly: false, badLanguageBlockEnabled: true,
-      businessTimeZone: 'Europe/London', businessStartHour: 9, businessEndHour: 17,
-      callbackEmailCaptureEnabled: false,
-      jotformForms: { contact: { url: contactFormUrl } },
-    },
-    repository: {
-      async getConversation() { return conversation; },
-      async getSocialThreadByConversation() { return { platform: 'instagram', credential_family: 'meta', thread_type: 'dm', account_id: 'acct-1', provider_thread_id: 'thread-1' }; },
-      async claimOutboundAction() { return { acquired: true, duplicate: false }; },
-      async recordConfirmedSocialReply() {},
-      async completeOutboundAction() {}, async failOutboundAction() {},
-    },
-    operationsRepository: {
-      async getConversationOperations() { return { operational_status: 'open' }; },
-      async addContactAlias(alias) { return alias; },
-    },
-    notificationService: { async create(input) { notifications.push(input); return input; } },
-    auditService: { async record() {} },
-    zernio: { meta: { async sendMessage(input) { sent.push(input); return { success: true, data: { messageId: 'provider-reply-1' } }; } } },
-  };
-  await handleSocialDmHumanContact(event, context);
-  assert.equal(notifications.length, 0);
-  assert.equal(sent.length, 1);
-  assert.match(sent[0].message, /Contact Me form/i);
-  assert.match(sent[0].message, new RegExp(contactFormUrl.replaceAll('.', '\\.')));
-  assert.doesNotMatch(sent[0].message, /leave an email address/i);
-  assert.doesNotMatch(sent[0].message, /available for hand-off now/i);
-});
+for (const inHours of [false, true]) {
+  test(`social DM hand-off is honest and does not repeat the reply (in hours: ${inHours})`, async () => {
+    const contactFormUrl = 'https://form.jotform.com/260281179574362';
+    const sent = [];
+    const notifications = [];
+    const event = {
+      threadType: 'dm', direction: 'inbound', bodyText: 'Can I speak to Jonathan?',
+      conversationId: 'social-dm-1', contactId: 'contact-social-1', platform: 'instagram', messageId: 'social-message-1',
+    };
+    const conversation = {
+      id: event.conversationId, channel: 'social_dm', status: 'open',
+      messages: [{ direction: 'inbound', body_text: event.bodyText }],
+    };
+    const context = {
+      now: () => inHours ? '2026-12-17T10:00:00.000Z' : '2026-08-16T18:00:00.000Z',
+      config: {
+        socialMonitorOnly: false, badLanguageBlockEnabled: true,
+        businessTimeZone: 'Europe/London', businessStartHour: 9, businessEndHour: 17,
+        callbackEmailCaptureEnabled: false,
+        jotformForms: { contact: { url: contactFormUrl } },
+      },
+      repository: {
+        async getConversation() { return conversation; },
+        async getSocialThreadByConversation() { return { platform: 'instagram', credential_family: 'meta', thread_type: 'dm', account_id: 'acct-1', provider_thread_id: 'thread-1' }; },
+        async claimOutboundAction() { return { acquired: true, duplicate: false }; },
+        async recordConfirmedSocialReply(input) { conversation.messages.push({ direction: 'outbound', body_text: input.bodyText }); },
+        async completeOutboundAction() {}, async failOutboundAction() {},
+      },
+      operationsRepository: {
+        async getConversationOperations() { return { operational_status: 'open' }; },
+        async addContactAlias(alias) { return alias; },
+      },
+      notificationService: { async create(input) { notifications.push(input); return input; } },
+      auditService: { async record() {} },
+      zernio: { meta: { async sendMessage(input) { sent.push(input); return { success: true, data: { messageId: 'provider-reply-1' } }; } } },
+    };
+    await handleSocialDmHumanContact(event, context);
+    assert.equal(notifications.length, inHours ? 1 : 0);
+    assert.equal(sent.length, 1);
+    if (inHours) {
+      assert.match(sent[0].message, /flag this conversation for Jonathan/i);
+      assert.match(sent[0].message, /can.t confirm he.s free/i);
+    } else {
+      assert.match(sent[0].message, /Contact Me form/i);
+      assert.equal(sent[0].message,
+        `Jonathan isn’t available for a live hand-off right now. The best structured route is the Contact Me form: ${contactFormUrl}`);
+    }
+    assert.doesNotMatch(sent[0].message, /leave an email address/i);
+    assert.doesNotMatch(sent[0].message, /available for (?:a )?(?:live )?hand-off now/i);
+    conversation.messages.push({ direction: 'inbound', body_text: event.bodyText });
+    await handleSocialDmHumanContact({ ...event, messageId: 'social-message-2' }, context);
+    assert.equal(sent.length, 1);
+  });
+}
 
 test('temporary acceptance window expires and expedited replies are limited to the authorised test inbox', () => {
   const during = '2026-12-09T03:00:00Z';

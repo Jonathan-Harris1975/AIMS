@@ -12,11 +12,20 @@ export function londonTime(date = new Date()) {
   return Object.fromEntries(parts.filter((p) => p.type !== "literal").map((p) => [p.type, p.value]));
 }
 
+// The owner explicitly authorised the existing Monday 21 December slots only.
+// Keep all other Mondays and the ordinary weekly cadence unchanged.
+export function isMondayClosureWindow(date) {
+  const t = londonTime(date);
+  const minutes = Number(t.hour) * 60 + Number(t.minute);
+  return t.year === "2026" && t.month === "12" && t.day === "21" && t.weekday === "Mon" &&
+    minutes >= 720 && minutes < 900;
+}
+
 export function inWeeklyWindow(date, phase) {
   const t = londonTime(date);
   const days = phase === "audit" ? ["Mon"] : phase === "update" ? ["Tue", "Wed", "Thu"] : [];
   const minutes = Number(t.hour) * 60 + Number(t.minute);
-  return days.includes(t.weekday) && minutes >= 720 && minutes < 900;
+  return (days.includes(t.weekday) || (phase === "update" && isMondayClosureWindow(date))) && minutes >= 720 && minutes < 900;
 }
 
 /** A cursor is the last attempted ebook ID, persisted by the caller. */

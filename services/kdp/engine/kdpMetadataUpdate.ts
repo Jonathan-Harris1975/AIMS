@@ -644,17 +644,25 @@ export async function updateBookMetadataOnPage(
   return finalizeMetadataSave(page, titleId, format, changes, fillResult)
 }
 
+/** Only raised when the guarded path has not clicked Save or Publish. */
+export class KdpGuardedMetadataPreflightError extends KdpClientError {
+  constructor(message: string, code: string) {
+    super(message, code)
+    this.name = 'KdpGuardedMetadataPreflightError'
+  }
+}
+
 /** Save just the approved Kindle description/keywords, with no release-setting or recovery mutations. */
 export async function saveGuardedKindleOptimisation(
   page: Page, titleId: string, changes: KdpMetadataChanges,
 ): Promise<KdpMetadataUpdateResult> {
   if (!exactSetupStep(page.url(), titleId, 'details')) {
-    throw new KdpClientError('The Kindle details editor was not the exact requested title.', 'metadata_details_route_mismatch')
+    throw new KdpGuardedMetadataPreflightError('The Kindle details editor was not the exact requested title.', 'metadata_details_route_mismatch')
   }
   const fill = await fillDetailsPage(page, 'kindle', changes)
   const expectedFields = Object.keys(changes)
   if (fill.skipped.length || expectedFields.some((field) => !fill.filled.includes(field))) {
-    throw new KdpClientError('A requested Kindle metadata field could not be filled.', 'metadata_fields_not_filled')
+    throw new KdpGuardedMetadataPreflightError('A requested Kindle metadata field could not be filled.', 'metadata_fields_not_filled')
   }
   if (changes.keywords) {
     const slots = await page.evaluate(() => Array.from({ length: 7 }, (_, i) => {
@@ -664,7 +672,20 @@ export async function saveGuardedKindleOptimisation(
     }))
     const intended = keywordSlots(changes.keywords)
     if (!intended || slots.some((value, i) => value === null || value.trim() !== intended[i])) {
-      throw new KdpClientError('Not all seven Kindle keyword slots match the requested edit.', 'metadata_keyword_fill_unverified')
+      throw new KdpGuardedMetadataPreflightError('Not all seven Kindle keyword slots match the requested edit.', 'metadata_keyword_fill_unverified')
+    }
+  }
+  if (changes.description !== undefined) {
+    // The existing Kindle parser reads this exact submitted field. Do not
+    // trust a generic editor/hidden-field fill flag before the first Save.
+    const description = await page.evaluate(() => {
+      const fields = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        'input[name="data[description]"], textarea[name="data[description]"]')
+      return fields.length === 1 ? fields[0].value : null
+    })
+    if (description === null || !normaliseDescription(description) ||
+        normaliseDescription(description) !== normaliseDescription(plainTextToDescriptionHtml(changes.description))) {
+      throw new KdpGuardedMetadataPreflightError('The exact Kindle description form did not match the approved edit.', 'metadata_description_fill_unverified')
     }
   }
   await clickExactKindleMetadataAction(page, 'save')
