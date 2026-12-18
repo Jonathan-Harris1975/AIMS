@@ -3,10 +3,11 @@
 import { fetchWithTimeout } from "../shared/http-client.js";
 import { hasPodcastIndexCredentials, searchPodcastsByTerm } from "../shared/utils/podcastIndexClient.js";
 import { getObjectAsText, putPrivateJson } from "../shared/utils/r2-client.js";
+import { collectPodcastIntelligence, OWN_FEED, SHOWS } from "./intelligence.js";
 
 const APPLE_SEARCH_URL = "https://itunes.apple.com/search";
-export const TURINGS_TORCH_APPLE_ID = 1862839712;
-export const TURINGS_TORCH_RSS_URL = "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml";
+export const TURINGS_TORCH_APPLE_ID = SHOWS[0].id;
+export const TURINGS_TORCH_RSS_URL = OWN_FEED;
 export const SEARCH_TERMS = Object.freeze([
   "artificial intelligence podcast",
   "AI news podcast",
@@ -15,6 +16,12 @@ export const SEARCH_TERMS = Object.freeze([
 const BUCKET = "audits";
 const PREFIX = "audits/podcast-growth/discovery";
 const MAX_RESULTS = 25;
+const INTELLIGENCE_SCHEMA = "podcast-intelligence/v1";
+
+function unavailableIntelligence(now) {
+  return { schemaVersion: INTELLIGENCE_SCHEMA, status: "unavailable", observedAt: new Date(now).toISOString(),
+    limitations: ["Podcast intelligence sources could not be verified."] };
+}
 
 const clean = (value, max = 160) => String(value == null ? "" : value).replace(/\s+/g, " ").trim().slice(0, max);
 const asArray = (value) => Array.isArray(value) ? value : [];
@@ -122,6 +129,8 @@ export async function collectPodcastGrowthSnapshot({
   indexCredentialsAvailable = hasPodcastIndexCredentials(),
   readText = getObjectAsText,
   persist = putPrivateJson,
+  collectIntelligence = collectPodcastIntelligence,
+  fetchImpl,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 } = {}) {
   const day = snapshotDay(now);
@@ -146,6 +155,10 @@ export async function collectPodcastGrowthSnapshot({
     // New day or storage unavailable: an explicit API invocation may still proceed.
   }
 
+  // Run independent read-only evidence collection alongside existing discovery.
+  const intelligenceJob = Promise.resolve().then(() => collectIntelligence({ now, fetchImpl, readText, indexCredentialsAvailable }))
+    .then(value => value?.schemaVersion === INTELLIGENCE_SCHEMA && ["complete", "partial", "unavailable"].includes(value.status)
+      ? value : unavailableIntelligence(now)).catch(() => unavailableIntelligence(now));
   const evidence = [];
   const limitations = [];
   const attemptedProviders = ["apple-itunes-search"];
@@ -169,20 +182,26 @@ export async function collectPodcastGrowthSnapshot({
     }
   }
 
+  const intelligence = await intelligenceJob;
+  const discoveryStatus = evidence.length === 0 ? "unavailable" : limitations.length ? "partial" : "complete";
+  const hasIntelligence = ["complete", "partial"].includes(intelligence.status);
+  const status = discoveryStatus === "unavailable" && !hasIntelligence ? "unavailable" :
+    discoveryStatus === "complete" && intelligence.status === "complete" ? "complete" : "partial";
   const report = {
     schemaVersion: "podcast-growth-discovery/v1",
     generatedAt: new Date(now).toISOString(),
     date: day,
-    status: evidence.length === 0 ? "unavailable" : limitations.length ? "partial" : "complete",
+    status, discoveryStatus,
     sourcePolicy: "public-API-samples-not-listener-metrics-or-certified-rankings",
     show: { title: "Turing's Torch: AI Weekly", appleCollectionId: TURINGS_TORCH_APPLE_ID, feedUrl: TURINGS_TORCH_RSS_URL },
     terms: uniqueTerms,
     providers: [...new Set(evidence.map((item) => item.provider))],
     attemptedProviders,
     evidence,
+    intelligence,
     limitations,
   };
-  if (!evidence.length) return { ...report, persisted: false };
+  if (status === "unavailable") return { ...report, persisted: false };
   try {
     await persist(BUCKET, dailyKey(day), report);
     await persist(BUCKET, PREFIX + "/latest.json", report);
@@ -197,7 +216,10 @@ export function podcastGrowthReadiness() {
   return {
     ok: true,
     service: "podcast-growth",
-    mode: "read-only-public-search",
+    mode: "read-only-podcast-evidence",
+    competitorCatalogue: "fixed-apple-identities-via-podcast-index",
+    performanceEvidence: "authorised-private-import",
+    chartEvidence: "source-qualified-private-import",
     appleSearch: "free-public-API",
     podcastIndex: hasPodcastIndexCredentials() ? "configured" : "unconfigured",
     storage: "private-R2-audits",

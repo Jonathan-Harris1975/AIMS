@@ -10,6 +10,10 @@ export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = 
   const videoCount = ["observed", "no-evidence"].includes(video.status) ? count(video.completedRenders) : null;
   const frames = bounded(video.renderedFrameEvidence, videoCount);
   const discovery = podcastGrowth.discovery || {};
+  const intelligence = podcastGrowth.intelligence || {};
+  const observedChart = Array.isArray(intelligence.charts?.charts) && intelligence.charts.charts.some(chart =>
+    Boolean(chart?.sourceUrl) && ["complete", "partial"].includes(chart.status) && Array.isArray(chart.shows)
+    && chart.shows.some(show => show?.status === "ranked" && Number.isSafeInteger(show.rank) && show.rank > 0));
   const measure = Array.isArray(discovery.observations) && ["partial", "complete"].includes(discovery.status)
     ? discovery.observations.length : null;
   return {
@@ -59,10 +63,10 @@ export function buildMonthlyMediaEvidence({ podcastGrowth = {}, visualQuality = 
       ],
     },
     podcast: {
-      source: "retained public search API discovery samples",
+      source: "retained public search API discovery samples and separate private intelligence appendix",
       snapshotDate: date(discovery.snapshotDate),
       searchSamples: count(measure),
-      chartRankings: "not-observed",
+      chartRankings: observedChart ? "source-qualified-ranks-in-private-appendix" : "not-observed",
       fullEpisodeAudioQuality: "not-observed",
       audienceAndBookSaleAttribution: "not-observed",
     },
