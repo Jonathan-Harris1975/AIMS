@@ -1,3 +1,4 @@
+import { renderNewsletterIntelligence } from "../../services/newsletter/intelligence/index.js";
 import { renderEditorialQuality } from "./editorialQuality.js";
 import { contentCommsAdvisoryEntries, readContentCommsAdvisory } from "./contentMasterCommsAdvisory.js";
 import { headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
@@ -153,11 +154,13 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
       profileId: profile.profileId, displayName: profile.displayName, evidence: profile.editorialQuality,
     })),
   };
+  const newsletterIntelligence = Array.isArray(profiles) ? profiles.find(profile => profile?.profileId === "ai-edge")?.intelligence : undefined;
   const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality)
     + renderEditorialQuality("Social editorial evidence", editorial.social)
     + renderEditorialQuality("Podcast transcript editorial evidence", editorial.podcast)
     + renderEditorialQuality("Blog editorial evidence", editorial.blog)
-    + editorial.newsletter.map(profile => renderEditorialQuality(profile.displayName + " editorial evidence", profile.evidence)).join("");
+    + editorial.newsletter.map(profile => renderEditorialQuality(profile.displayName + " editorial evidence", profile.evidence)).join("")
+    + renderNewsletterIntelligence(newsletterIntelligence);
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
     : sourceHtml + appendix;
@@ -194,6 +197,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
       attempt: claim.state.attempts.length, fullSourceAttemptsChanged: false },
     council: publishedCouncil,
     editorialQuality: editorial,
+    ...(newsletterIntelligence ? { newsletterIntelligence } : {}),
     podcastGrowth,
     visualQuality,
     mediaEvidence,
