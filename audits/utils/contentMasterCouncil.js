@@ -1,3 +1,4 @@
+import { modelEvidenceBrief } from "./contentActionableEvidence.js";
 import { AUDIT_COUNCILS, CONTENT_FIX_CLASSES, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
   hasCanonicalCouncilSeats, holdCouncilRepair, isExactCouncilPath, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
 import { applyMonthlyMediaEvidenceLimits } from "./contentMasterMediaEvidence.js";
@@ -128,6 +129,7 @@ export function editorialModelSourceReport(report) {
   if (!report || typeof report !== "object" || Array.isArray(report)) return report;
   const filtered = { ...report };
   delete filtered.editorialQuality;
+  delete filtered.editorialWindow;
   if (Array.isArray(filtered.profiles)) {
     filtered.profiles = filtered.profiles.map(profile => {
       if (!profile || typeof profile !== "object" ||
@@ -351,7 +353,17 @@ export async function runContentMasterCouncil(sources, request = null, mediaEvid
       else for (const child of Object.values(value)) if (child && typeof child === "object") collectFindings(child, source);
     };
     for (const [source, bundle] of Object.entries(evidence)) collectFindings(bundle.report, source);
-    const parsed = await synthesiseAuditSections(resilientRequest, {
+    const brief = modelEvidenceBrief(arr(checkpoint.actionableMeasurements));
+    const ordinary = (route, options) => {
+      if (!brief || route !== "auditFinalReport" || !/^content-master-editorial-board-remediation(?:-correction)?$/u.test(options.section)) {
+        return resilientRequest(route, options);
+      }
+      const note = "\nAdvisory measurements only [metric, value, sample size, UTC date]: " + brief +
+        ". Use only to prioritise already cited findings. No new finding, score, diagnosis or repair authority follows from these measures.";
+      const messages = options.messages.map(message => message.role === "user" ? { ...message, content: message.content + note } : message);
+      return resilientRequest(route, { ...options, messages, actionableBaseMessages: options.messages });
+    };
+    const parsed = await synthesiseAuditSections(ordinary, {
       sections: [
         ["editorial", ["synthesisState", "executiveSummary", "scorecard", "councilVerdict", "laneFindings", "crossChannelFindings"],
           "Use one short executive verdict and at most three findings per lane. Give every score a score from 0–10 or null with a clear evidence limitation; never use an empty basis."],

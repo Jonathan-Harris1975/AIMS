@@ -1,3 +1,4 @@
+import { validatePriorActionableEvidence } from "./contentActionableEvidence.js";
 import crypto from "node:crypto";
 import { validateCommsAdvisory } from "./contentMasterCommsAdvisory.js";
 import { getObjectAsTextWithMetadata, putPrivateJson } from "../../services/shared/utils/r2-client.js";
@@ -44,7 +45,7 @@ export const contentFinalisationStore = {
 };
 
 export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
-  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory }) {
+  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory, priorActionableEvidence }) {
   contentFinalisationKeys(sessionId, auditMonth);
   const references = [];
   for (const name of SOURCE_NAMES) {
@@ -66,7 +67,8 @@ export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sour
   const value = { schemaVersion: "content-source-snapshot/v1", validationPolicy: CONTENT_FINALISATION_POLICY.version,
     reportSchema: CONTENT_FINALISATION_POLICY.reportSchema, sessionId, auditMonth, generatedAt, capturedAt,
     sourceSessions, references, sources, podcastGrowth, visualQuality, mediaEvidence,
-    ...(commsAdvisory === undefined ? {} : { commsAdvisory: validateCommsAdvisory(commsAdvisory, capturedAt) }) };
+    ...(commsAdvisory === undefined ? {} : { commsAdvisory: validateCommsAdvisory(commsAdvisory, capturedAt) }),
+    ...(priorActionableEvidence === undefined ? {} : { priorActionableEvidence: validatePriorActionableEvidence(priorActionableEvidence, auditMonth) }) };
   return { ...value, digest: contentEvidenceDigest(value) };
 }
 
@@ -177,6 +179,11 @@ export async function updateContentFinalisation(claim, update, { allowExpired = 
 export function budgetContentCouncilRequest(claim, request) {
   return async (route, options) => {
     if (!["auditFinalReport", "auditEvidenceReview"].includes(route)) throw new Error("Unexpected Content Council model route");
+    const { actionableBaseMessages, ...rest } = options;
+    const used = claim.state.attempts.at(-1)?.inputCharacters;
+    const extendedSize = JSON.stringify(options.messages).length;
+    const overHeadroom = !Number.isSafeInteger(used) || used + extendedSize > CONTENT_FINALISATION_POLICY.maxInputCharacters - 14_000;
+    options = { ...rest, messages: Array.isArray(actionableBaseMessages) && overHeadroom ? actionableBaseMessages : rest.messages };
     const tokens = Number(options.max_tokens);
     const characters = JSON.stringify(options.messages).length;
     const requestId = crypto.randomUUID();

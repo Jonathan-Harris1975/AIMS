@@ -504,7 +504,9 @@ export function socialEditorialDocuments(rows, period) {
     const counters = row.engagementCounters || [];
     const engagement = counters.reduce((sum, name) => sum + toNumber(row.metrics[name]), 0);
     const format = trim(row.mediaType).toLowerCase() || "unknown";
-    documents.push({ text: row.content, groups: { platform: row.platform, lane: row.contentLane, pipeline: row.sourcePipeline, format },
+    const platformFormat = format !== "unknown" && /^[a-z0-9_-]{1,24}$/u.test(format) && /^[a-z0-9_-]{1,20}$/u.test(row.platform)
+      ? row.platform + ":" + format : null;
+    documents.push({ text: row.content, groups: { platform: row.platform, lane: row.contentLane, pipeline: row.sourcePipeline, format, platformFormat },
       comparison: basis && format !== "unknown" && counters.length ? { basis: counters.join("+") + " / " + basis, rate: engagement / row.metrics[basis] } : null });
   }
   return documents;

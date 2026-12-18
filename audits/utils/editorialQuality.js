@@ -160,7 +160,7 @@ export async function editorialQuality(documents, profile, { complete = true, en
     }
     const overall = summarise(rows);
     const groups = {};
-    for (const key of ["platform", "lane", "pipeline", "format", "slot"]) {
+    for (const key of ["platform", "lane", "pipeline", "format", "platformFormat", "slot"]) {
       const map = new Map();
       for (const row of rows) {
         const value = row.groups?.[key];

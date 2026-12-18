@@ -1,7 +1,8 @@
+import { actionableReport, loadPriorActionableEvidence, measureActionableEvidence, renderActionableEvidence } from "./contentActionableEvidence.js";
 import { renderNewsletterIntelligence } from "../../services/newsletter/intelligence/index.js";
 import { renderEditorialQuality } from "./editorialQuality.js";
 import { contentCommsAdvisoryEntries, readContentCommsAdvisory } from "./contentMasterCommsAdvisory.js";
-import { headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
+import { auditKeyFromPublicUrl, headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
 import { CONTENT_MASTER_COUNCIL_MEMBERS, buildContentMasterHtml, loadContentMasterSources,
   renderContentMasterPdf, runContentMasterCouncil, validateContentMasterSynthesis } from "./contentMasterCouncil.js";
 import { CONTENT_FINALISATION_POLICY, contentFinalisationKeys, contentFinalisationStore, contentEvidenceDigest,
@@ -102,13 +103,15 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
   // Collect actual read-only media QA before synthesis; source outages do not
   // break the required audit inputs and never trigger new provider or KDP work.
   const capturedAt = new Date().toISOString();
-  const [podcastGrowth, visualQuality, commsAdvisory] = await Promise.all([
+  const [podcastGrowth, visualQuality, commsAdvisory, priorActionableEvidence] = await Promise.all([
     collectMonthlyGrowthEvidence().catch(() => normaliseMonthlyGrowthEvidence()),
     collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
     readContentCommsAdvisory({ capturedAt }),
+    loadPriorActionableEvidence(auditMonth, readAuditJson, auditKeyFromPublicUrl),
   ]);
   const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality, newsletterAudit: sources.newsletter?.report || {} });
-  const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality, mediaEvidence, generatedAt, capturedAt, commsAdvisory });
+  const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
+    mediaEvidence, generatedAt, capturedAt, commsAdvisory, priorActionableEvidence });
   await persistContentSourceSnapshot(snapshot);
   const claim = await claimContentFinalisation(snapshot);
   if (!claim.claimed) throw new Error(claim.reason);
@@ -125,6 +128,10 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     readArtifact: key => getObjectAsBuffer("audits", key, { maxBytes: 32 * 1024 * 1024 }),
     read: readAuditJson, head: headAuditArtifact, dispatch: dispatchContentAuditToRams, ...dependencies };
   const request = dependencies.request || (await import("../../services/shared/utils/ai-service.js")).resilientRequest;
+  const snapshotKey = contentFinalisationKeys(sessionId, auditMonth).snapshot;
+  // Old sealed inputs are recovered exactly as before this advisory was introduced.
+  const hasActionableContract = Object.hasOwn(snapshot, "priorActionableEvidence");
+  const observations = hasActionableContract ? measureActionableEvidence(sources, podcastGrowth, capturedAt, snapshot.references, snapshotKey) : [];
   let council = claim.state.council;
   try {
   if (council?.synthesisState === "Complete" && council.councilVerification?.status === "verified" &&
@@ -132,7 +139,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     validateContentMasterSynthesis(council, Object.keys(sources).concat("mediaEvidence"));
   } else {
     council = await runContentMasterCouncil(sources, budgetContentCouncilRequest(claim, request), mediaEvidence, {
-      previous: claim.state.sections, reviews: claim.state.reviews,
+      previous: claim.state.sections, reviews: claim.state.reviews, actionableMeasurements: observations,
       onReview: reviews => updateContentFinalisation(claim, state => ({ ...state, reviews })),
       onSectionAccepted: sections => updateContentFinalisation(claim, state => ({ ...state, sections })),
     });
@@ -145,6 +152,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     ? { ...council, masterIssueLedger: [...council.masterIssueLedger, ...advisories] }
     : council;
   const sourceHtml = io.buildHtml({ sessionId, generatedAt, council: publishedCouncil });
+  const actionableEvidence = hasActionableContract ? actionableReport(auditMonth, observations, snapshot.priorActionableEvidence, council) : null;
   const profiles = sources.newsletter?.report?.profiles;
   const editorial = {
     social: sources.socialPerformance?.report?.editorialQuality,
@@ -160,7 +168,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     + renderEditorialQuality("Podcast transcript editorial evidence", editorial.podcast)
     + renderEditorialQuality("Blog editorial evidence", editorial.blog)
     + editorial.newsletter.map(profile => renderEditorialQuality(profile.displayName + " editorial evidence", profile.evidence)).join("")
-    + renderNewsletterIntelligence(newsletterIntelligence);
+    + renderNewsletterIntelligence(newsletterIntelligence) + (actionableEvidence ? renderActionableEvidence(actionableEvidence) : "");
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
     : sourceHtml + appendix;
@@ -197,6 +205,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
       attempt: claim.state.attempts.length, fullSourceAttemptsChanged: false },
     council: publishedCouncil,
     editorialQuality: editorial,
+    ...(actionableEvidence ? { actionableEvidence } : {}),
     ...(newsletterIntelligence ? { newsletterIntelligence } : {}),
     podcastGrowth,
     visualQuality,

@@ -1,6 +1,7 @@
 // services/podcast-growth/monthlyEvidence.js
 // Evidence-only monthly appendix. No external search, model or KDP writes.
 import { readLatestPodcastGrowthSnapshot, TURINGS_TORCH_APPLE_ID } from "./organicDiscovery.js";
+import { OWN_FEED } from "./intelligence.js";
 import { getBookSalesEvidence } from "./bookSalesEvidence.js";
 
 const esc = (v) => String(v == null ? "" : v)
@@ -82,6 +83,7 @@ function normaliseFeedQuality(feedQuality) {
     advisoryOnly: true,
     sampledEpisodes: count(v.sampledEpisodes),
     sampleCapped: v.sampleCapped === true,
+    wholeOwnFeed: v.source === OWN_FEED && v.sampleCapped === false,
     duplicateTitleGroups: arrayCount(v.duplicateTitleGroups),
     duplicateLinkGroups: arrayCount(v.duplicateLinkGroups),
     genericTitleCount: count(v.genericTitleCount),
