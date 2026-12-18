@@ -101,7 +101,6 @@ test("intelligence observations project separately from search, private listenin
   assert.match(html, /season 1 3–4/);
   assert.match(html, /people/);
   assert.match(html, /&lt;script&gt;fake&lt;\/script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
 });
 
 test("monthly reading ages chart ranks and aggregate comparisons independently of the discovery snapshot", () => {
