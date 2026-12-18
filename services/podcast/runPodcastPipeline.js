@@ -330,7 +330,7 @@ export async function runPodcastPipeline(input = {}, maybeOptions = {}) {
     }
     return summary;
   } catch (err) {
-    if (["PODCAST_INSUFFICIENT_SOURCE", "PODCAST_SECTION_EXHAUSTED"].includes(err?.code)) {
+    if (["PODCAST_INSUFFICIENT_SOURCE", "PODCAST_SECTION_EXHAUSTED", "PODCAST_TRANSCRIPT_QA_EXHAUSTED"].includes(err?.code)) {
       const result = { ok: false, reason: err.code, statusCode: err.statusCode, stage: err.stage,
         error: err.message, sourceAssessment: err.details || null,
         retryable: err.code === "PODCAST_INSUFFICIENT_SOURCE", nextRetryAt: err.details?.nextRetryAt || null };

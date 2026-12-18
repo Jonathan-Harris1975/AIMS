@@ -302,7 +302,7 @@ async function orchestrateScriptImpl(input) {
         logger: error,
       });
       if (!reviewed.ok) {
-        throw new Error(`Podcast transcript failed after review council: ${(reviewed.gate?.defects || []).join("; ")}`);
+        throw Object.assign(new Error(`Podcast transcript failed after review council: ${(reviewed.gate?.defects || []).join("; ")}`), { code: "PODCAST_TRANSCRIPT_QA_EXHAUSTED", statusCode: 422, stage: "script" });
       }
       finalCandidate = String(reviewed.artifact?.text || finalCandidate).trim();
       transcriptGate = reviewed.gate;

@@ -22,6 +22,7 @@ import {
   NEWSLETTER_RECOVERY_REVISION,
   persistOperationWindow,
 } from "./operationWindowState.js";
+import { podcastRepairFingerprint } from "./podcastRepairRecovery.js";
 import { info, warn } from "../../logger.js";
 import { readPublishingOutcomes, refreshPublishingOutcomes } from "../social/publishingOutcomes.js";
 
@@ -253,6 +254,9 @@ function publicJob(job) {
   return {
     id: job.id,
     executionId: job.executionId || null,
+    executionRevision: job.executionRevision || null,
+    podcastRepairFingerprint: job.podcastRepairFingerprint || null,
+    podcastRepairRecoveryUsed: job.podcastRepairRecoveryUsed === true,
     window: job.window,
     status: job.status,
     attempt: Math.max(1, Number(job.attempt || 1)),
@@ -856,7 +860,9 @@ router.post("/run/:window", async (req, res, next) => {
       : tasks.some(([taskName]) => taskName === "newsletter-generate")
         ? NEWSLETTER_RECOVERY_REVISION
         : OPERATION_RECOVERY_REVISION;
-    const claimOptions = { allowRecovery, maxAttempts, recoveryCooldownMs, staleAfterMs, recoveryRevision };
+    const claimOptions = { allowRecovery, maxAttempts, recoveryCooldownMs, staleAfterMs, recoveryRevision,
+      podcastRepairFingerprint: windowName === "friday-pm" ? podcastRepairFingerprint() : null,
+      executionRevision: process.env.KOYEB_GIT_SHA || null };
     // A content window owns one London-calendar-day execution. The local map
     // is only a fast path; durable state below is the authority across restarts,
     // rolling deployments and multiple Koyeb instances.
@@ -924,6 +930,9 @@ router.post("/run/:window", async (req, res, next) => {
     const job = {
       id,
       executionId,
+      executionRevision: durableClaim.receipt?.executionRevision || null,
+      podcastRepairFingerprint: durableClaim.receipt?.podcastRepairFingerprint || null,
+      podcastRepairRecoveryUsed: durableClaim.receipt?.podcastRepairRecoveryUsed === true,
       attempt: durableClaim.receipt?.attempt || 1,
       recovery: Boolean(durableClaim.receipt?.recovery),
       recoveryRevision: durableClaim.receipt?.recoveryRevision || null,
@@ -996,6 +1005,7 @@ router.get("/jobs/:id", async (req, res, next) => {
         allowRecovery: booleanEnv("AIMS_OPERATION_AUTO_RECOVERY_ENABLED", true),
         maxAttempts: integerEnv("AIMS_OPERATION_MAX_ATTEMPTS", 3, { min: 1, max: 10 }),
         recoveryCooldownMs: integerEnv("AIMS_OPERATION_RECOVERY_COOLDOWN_MS", 60_000, { max: 24 * 60 * 60_000 }),
+        podcastRepairFingerprint: receipt.window === "friday-pm" ? podcastRepairFingerprint() : null,
         recoveryRevision: receipt.window === "friday-pm"
           ? PODCAST_RECOVERY_REVISION
           : (OPERATION_WINDOWS[receipt.window] || []).some(([name]) => name === "newsletter-generate")
