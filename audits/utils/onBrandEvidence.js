@@ -1,3 +1,4 @@
+import { pngHash } from "./renderedContent/metrics.js";
 import { editorialQuality } from "./editorialQuality.js";
 import { XMLParser } from "fast-xml-parser";
 import { fetchPublishedPostsHistory } from "../../services/zernio/utils/zernioClient.js";
@@ -389,6 +390,7 @@ export async function collectPodcastTranscriptEvidence({ include, windowStart, w
         date: knownDate ? toIso(knownDate) : null,
         lastModified: object.lastModified || null,
         sourceFormat: isHtml ? "html" : "txt",
+        ...(includeEditorial && isHtml ? { renderedInputSha256: pngHash(Buffer.from(rawText)) } : {}),
         textExcerpt: excerpt(transcriptText, 10000),
         textCharCount: transcriptText.length,
         htmlFeatureFlags,

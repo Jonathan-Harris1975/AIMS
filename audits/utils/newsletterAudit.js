@@ -1,3 +1,5 @@
+import { selectContentCandidate } from "./renderedContent/index.js";
+import { pngHash } from "./renderedContent/metrics.js";
 import { collectNewsletterIntelligence, renderNewsletterIntelligence } from "../../services/newsletter/intelligence/index.js";
 import { editorialQuality, renderEditorialQuality } from "./editorialQuality.js";
 import { info, warn } from "../../logger.js";
@@ -129,6 +131,13 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
  const sample=selectNewsletterImageSample(loaded.issues,5),imageReviews=[];
  for(const issue of sample.selected)imageReviews.push(await reviewNewsletterImage(issue,profile,{auditImage,readImage}));
  const audience=await summariseAudience(profile),campaignPerformance=await summariseCampaignPerformance(loaded.issues);
+ const renderedQaCandidate = profile.id === "ai-edge" ? selectContentCandidate("newsletter", loaded.issues.flatMap(issue => {
+  const campaign = issue.campaign;
+  const sentAt = validDate(campaign?.sentAt);
+  if (campaign?.listId !== profile.id || !inWindow(sentAt, window) || typeof issue.emailHtml !== "string" || !issue.emailHtml.trim()) return [];
+  return [{ key: issue.htmlKey, sha256: pngHash(Buffer.from(issue.emailHtml)), observedAt: campaign.sentAt,
+   hero: { key: issue.metadata?.heroImageKey, url: issue.metadata?.heroImageUrl } }];
+ })) : null;
  const intelligence = await collectNewsletterIntelligence({
   publication:profile.id,now:window.end,issues:loaded.issues,campaignPerformance,
  });
@@ -143,7 +152,7 @@ async function buildProfileSection(profile,window,{request,auditImage,readImage}
   sourceMethod:"private R2 issue artefacts and AIMS delivery status API",
   qa:summariseQa(loaded.issues),audience,campaignPerformance,sourceCoverage:loaded.coverage,
   editorialQuality: deterministicEditorial,...(intelligence?{intelligence}:{}),editorialSummary,editorialReviews,imageReviews,
-  imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method)};
+  imageSample:summariseNewsletterImages(loaded.issues,imageReviews,sample.method),...(renderedQaCandidate ? { renderedQaCandidate } : {})};
 }
 
 export function renderNewsletterAuditHtml(report){

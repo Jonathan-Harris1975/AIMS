@@ -45,7 +45,7 @@ export const contentFinalisationStore = {
 };
 
 export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
-  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory, priorActionableEvidence }) {
+  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory, priorActionableEvidence, renderedContentQa }) {
   contentFinalisationKeys(sessionId, auditMonth);
   const references = [];
   for (const name of SOURCE_NAMES) {
@@ -68,7 +68,8 @@ export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sour
     reportSchema: CONTENT_FINALISATION_POLICY.reportSchema, sessionId, auditMonth, generatedAt, capturedAt,
     sourceSessions, references, sources, podcastGrowth, visualQuality, mediaEvidence,
     ...(commsAdvisory === undefined ? {} : { commsAdvisory: validateCommsAdvisory(commsAdvisory, capturedAt) }),
-    ...(priorActionableEvidence === undefined ? {} : { priorActionableEvidence: validatePriorActionableEvidence(priorActionableEvidence, auditMonth) }) };
+    ...(priorActionableEvidence === undefined ? {} : { priorActionableEvidence: validatePriorActionableEvidence(priorActionableEvidence, auditMonth) }),
+    ...(renderedContentQa === undefined ? {} : { renderedContentQa }) };
   return { ...value, digest: contentEvidenceDigest(value) };
 }
 
