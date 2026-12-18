@@ -5,6 +5,7 @@
 import { buildRssXml } from "./xmlBuilder.js";
 import { buildLegacyItunesKeywordsCsv, buildPodcastDiscoveryMetadata, normaliseDiscoveryTerms } from "./discoveryMetadata.js";
 import { R2_PUBLIC_BASE_URL_RSS_RESOLVED } from "../shared/utils/r2-client.js";
+import { canonicalOwnedPodcastEpisodePage } from "../shared/utils/podcastEpisodePage.js";
 import { info, warn } from "../../logger.js";
 
 // Keep the show-level cover URL versioned so podcast directories refresh it.
@@ -15,6 +16,10 @@ const LEGACY_PODCAST_SHOW_COVER_URL = "https://podcast-coverart.jonathan-harris.
 // PodSEO hopr.fm counts podcast downloads by redirecting RSS audio enclosures.
 // Keep the original R2 audio URL in episode metadata; only published RSS is prefixed.
 const PODSEO_HOPR_PREFIX = "https://hopr.fm/k/e4dxbwh0/";
+// Verified archived collision. Do not rewrite unrelated legacy URLs: some were
+// explicit, and the historical alias may not be reconstructible from the title.
+const COLLIDING_EPISODE_PAGE = "https://jonathan-harris.online/podcast/episodes/agentic-ai-model-hype-and-mcp-and-agent-skills/";
+const COLLIDING_EPISODE_SESSIONS = new Set(["TT-2026-11-27", "TT-2026-12-04"]);
 
 export function podcastChannelImageUrl(env = process.env) {
   const configured = String(env.PODCAST_IMAGE_URL || "").trim().replace(/^"+|"+$/g, "");
@@ -276,7 +281,10 @@ export function mapMetaToEpisode(meta, channelDiscovery = {}) {
   );
 
   const transcript = resolveTranscript(meta, sessionId);
-  const episodePageUrl = buildEpisodePageUrl(meta, sessionId);
+  const candidatePageUrl = buildEpisodePageUrl(meta, sessionId);
+  const episodePageUrl = candidatePageUrl === COLLIDING_EPISODE_PAGE && COLLIDING_EPISODE_SESSIONS.has(sessionId)
+    ? canonicalOwnedPodcastEpisodePage(candidatePageUrl, sessionId)
+    : candidatePageUrl;
   const link = isAbsoluteHttpUrl(episodePageUrl) ? episodePageUrl : "";
 
   if (!link) {

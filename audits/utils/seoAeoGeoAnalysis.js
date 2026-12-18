@@ -1943,7 +1943,10 @@ const FINAL_SECTIONS = [
 const SECTION_GUIDANCE = {
   judgement: "Return the completion state, a brief executive summary and overall verdict, only the requested score table, and short scope and inventory summaries. " +
     "Use at most two sentences for each summary. Use estateLabels for at most eight short labels. Do not list the underlying URLs, compare pages individually or repeat evidence rows.",
-  findings: "Each ranked issue must include these keys: " + REQUIRED_ISSUE_KEYS.join(", ") + ".",
+  findings: "Use at most six distinct ranked issues. Group repeated symptoms by root cause and prioritise confirmed critical/high findings. " +
+    "Use one short observation per populated audit lens; do not repeat the issue ledger or list URLs there. " +
+    "Give one precise evidence anchor, one remediation and one verification step per issue. Each ranked issue must include these keys: " +
+    REQUIRED_ISSUE_KEYS.join(", ") + ".",
 };
 
 const SECTION_OUTPUT_CONTRACT = "\n\nSECTION OUTPUT CONTRACT:\n" +
@@ -1960,6 +1963,13 @@ const SECTION_RETRY = {
     "Each block has one 0-100 score and a headline of at most 20 words. Use at most eight short estate labels.",
     "Do not emit route-level rows, URLs, copied evidence or duplicate records; the local builder retains exact route coverage and source evidence.",
   ].join(" "),
+  truncatedFindings: [
+    "The previous findings response exceeded the output limit. Return only findingsByAuditLens and rankedIssueLedger.",
+    "Return at most four aggregated root causes, prioritising confirmed critical/high findings. Preserve every required issue key.",
+    "Use one short observation per populated lens; do not duplicate ledger items there.",
+    "Use at most 20 words per narrative field and one exact evidence reference, remediation and verification step per issue.",
+    "Do not echo the route inventory or evidence reviews; the local builder retains the underlying coverage.",
+  ].join(" "),
   incomplete: "Reassess completion using authoritativeCoverage, not fragment boundaries or deliberate exclusions. " +
     "Return auditCompletionState exactly Complete if the supplied evidence supports completion. " +
     "If evidence is genuinely missing, keep an incomplete status and name the missing in-scope evidence in scopeInputsMethod. Do not hide a real gap.",
@@ -1969,13 +1979,16 @@ async function requestForensicSection({ resilientRequest, payload, section, name
   let retryReason;
   for (let attempt = 0; attempt < 2; attempt++) {
     let raw;
+    const retryGuidance = retryReason === "truncated"
+      ? (name === "judgement" ? "truncatedJudgement" : name === "findings" ? "truncatedFindings" : retryReason)
+      : retryReason;
     try {
       raw = await callAuditForensic({
         resilientRequest, payload, section: `${section}-${name}${retryReason ? `-retry-${retryReason}` : ""}`,
         messages: [
           { role: "system", content: SYSTEM_PROMPT + SECTION_OUTPUT_CONTRACT.replace("{keys}", keys.join(", ")) +
             (SECTION_GUIDANCE[name] ? "\n" + SECTION_GUIDANCE[name] : "") +
-            (retryReason ? "\n" + SECTION_RETRY[retryReason === "truncated" && name === "judgement" ? "truncatedJudgement" : retryReason] : "") },
+            (retryGuidance ? "\n" + SECTION_RETRY[retryGuidance] : "") },
           { role: "user", content: userPrompt },
           ...(rankedIssueLedger ? [{ role: "user", content:
             "Use these final ranked issues for consistent references: " + JSON.stringify(rankedIssueLedger) }] : []),

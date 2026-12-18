@@ -23,6 +23,7 @@ import {
   publishAuditJson,
   publishAuditText,
   readAuditJson,
+  readBoundedAuditJson,
 } from "./publishAuditArtifacts.js";
 import {
   buildWebsiteAuditHtml,
@@ -33,6 +34,7 @@ import {
 } from "./websiteAuditCouncil.js";
 import { assertRamsWebsiteDispatchConfigured, dispatchWebsiteAuditToRams } from "./ramsWebsiteDispatch.js";
 import { compactWebsiteAuditPolicy, websiteAuditDefaultExclusions } from "./websiteAuditPolicy.js";
+import { buildWebsiteDiscoveryEvidence, loadWebsiteDiscoveryImport } from "./websiteDiscoveryEvidence.js";
 import { buildWebsiteIssue170Coverage, issue170CoverageLedger } from "./websiteIssue170Coverage.js";
 import {
   acceptWebsiteSeoRecoverySource, budgetWebsiteSeoRecoveryRequest, claimWebsiteSeoRecoveryDispatch,
@@ -751,6 +753,8 @@ async function loadChildStageOnce(parentSessionId, stage, parentJob) {
       || null,
     summary: report.summary || summary,
     coverage: report.coverage || coverage,
+    // Use the independently retained coverage artefact, not the model's report appendix.
+    ...(stage.auditType === "seo-aeo-geo" ? { discoverySourceCoverage: coverage } : {}),
     evidence: report.evidence || evidence,
     execution: report.execution || execution,
     preflight: report.preflight || preflight,
@@ -898,6 +902,12 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
     );
     const stageReports = { digitalGrowth, seoAeoGeo, mobileUx };
     sourceStageHealth = evaluateWebsiteAuditStageHealth(stageReports);
+    const origin = current.websiteUrl || DEFAULT_WEBSITE_URL;
+    const advisoryInput = recovery ? { importState: "linked_recovery_no_new_import" }
+      : await loadWebsiteDiscoveryImport({ origin, generatedAt, read: readBoundedAuditJson });
+    const websiteDiscovery = buildWebsiteDiscoveryEvidence({
+      origin, generatedAt, sessionId: parentSessionId, stageReports, ...advisoryInput,
+    });
     const linkedRecovery = recovery ? websiteSeoRecoveryProvenance(recovery, await loadWebsiteSeoRecoverySnapshot(recovery)) : null;
     const council = await runWebsiteAuditCouncil(stageReports, recovery ? { linkedRecovery, loadAi: async () => {
       const ai = await import("../../services/shared/utils/ai-service.js");
@@ -940,6 +950,7 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
       council,
       stageReports,
       linkedRecovery,
+      websiteDiscovery,
     });
     const pdfBuffer = await renderWebsiteAuditPdf(html);
 
@@ -960,6 +971,7 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
       issue170Coverage,
       sourceStageHealth,
       sourceStages: compactWebsiteAuditInputs(stageReports),
+      ...(websiteDiscovery ? { websiteDiscovery } : {}),
       sourceArtifactDiagnostics: Object.fromEntries(
         Object.entries(stageReports).map(([key, value]) => [key, value.artifactLoadDiagnostics || null])
       ),

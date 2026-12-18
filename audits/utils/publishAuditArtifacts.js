@@ -56,8 +56,9 @@ export function assertAuditR2Config() {
   };
 }
 
-function getClient() {
+function getClient(options = {}) {
   return new S3Client({
+    ...options,
     region: process.env.R2_REGION || "auto",
     endpoint: process.env.R2_ENDPOINT,
     credentials: {
@@ -189,6 +190,39 @@ export async function readAuditText({ key }) {
 export async function readAuditJson({ key }) {
   const text = await readAuditText({ key });
   return JSON.parse(text);
+}
+
+// Advisory imports must not inherit generic audit read retries or buffer an unbounded object.
+export async function readBoundedAuditJson({ key, signal, maxBytes = 128 * 1024 }) {
+  const cleanKey = normaliseAuditKey(key);
+  if (!cleanKey || !signal || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 128 * 1024) {
+    throw new Error("Invalid bounded audit import");
+  }
+  const { bucket } = assertAuditR2Config();
+  const client = getClient({ maxAttempts: 1 });
+  try {
+    const { Body, ContentLength } = await client.send(new GetObjectCommand({ Bucket: bucket, Key: cleanKey }), { abortSignal: signal });
+    const abort = () => Body?.destroy?.();
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      if (!Body?.[Symbol.asyncIterator] || ContentLength > maxBytes) throw new Error("Audit import body is missing or too large");
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of Body) {
+        signal.throwIfAborted();
+        const buffer = Buffer.from(chunk);
+        bytes += buffer.length;
+        if (bytes > maxBytes) throw new Error("Audit import body exceeded its byte ceiling");
+        chunks.push(buffer);
+      }
+      signal.throwIfAborted();
+      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } finally {
+      signal.removeEventListener("abort", abort);
+      Body?.destroy?.();
+    }
+  } finally { client.destroy(); }
 }
 
 async function putObject({ key, body, contentType, ifMatch, ifNoneMatch }) {
