@@ -1,6 +1,6 @@
 # Editorial quality evidence in AIMS audits
 
-Editorial quality is advisory. It does not set pass/fail, stop or rewrite content, change a schedule, configure a service, add model calls or independently issue a RAMS instruction.
+Editorial quality is advisory. It does not set pass/fail, stop or rewrite content, change a schedule, configure a service, add model calls or independently issue a RAMS instruction. The Content Master appendix is rendered from the retained source reports, outside the model review and remediation inputs.
 
 | Audit | Source | Measurement rules |
 | --- | --- | --- |

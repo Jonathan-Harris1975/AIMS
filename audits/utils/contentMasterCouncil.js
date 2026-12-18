@@ -121,10 +121,28 @@ export async function loadContentMasterSources(){const entries=await Promise.all
    const sources=Object.fromEntries(entries.map(x=>[x.label,x]));
    return {...sources,...publishedContentSources(sources.onBrand),publishedContent: await loadPublishedContentBundle()};}
 
+// The deterministic sections are rendered from the original source checkpoint.
+// Keep separately reported metrics outside the chunked provider review, so an
+// extra page of measurements cannot add requests or produce remediation.
+export function editorialModelSourceReport(report) {
+  if (!report || typeof report !== "object" || Array.isArray(report)) return report;
+  const filtered = { ...report };
+  delete filtered.editorialQuality;
+  if (Array.isArray(filtered.profiles)) {
+    filtered.profiles = filtered.profiles.map(profile => {
+      if (!profile || typeof profile !== "object" || !Object.hasOwn(profile, "editorialQuality")) return profile;
+      const current = { ...profile };
+      delete current.editorialQuality;
+      return current;
+    });
+  }
+  return filtered;
+}
+
 function compactSources(sources){
   const out={};
   for(const [key,b] of Object.entries(sources||{})){
-    out[key]={status:b.status,latest:b.latest,report:b.report,errors:b.errors,evidenceStatus:b.evidenceStatus,evidenceError:b.evidenceError};
+    out[key]={status:b.status,latest:b.latest,report:editorialModelSourceReport(b.report),errors:b.errors,evidenceStatus:b.evidenceStatus,evidenceError:b.evidenceError};
   }
   return out;
 }

@@ -106,3 +106,13 @@ test("a long retained transcript is scored before excerpting, without unbounding
   assert.equal(podcast.overall.styleRules.find(rule => rule.id === "inflated-claim").hits, 1);
   assert.equal((await editorialQuality([{ text }], "social", { engines: fake })).overall.analysed, 0);
 });
+
+test("advisory evidence never creates additional model review chunks or changes prior source material", async () => {
+  const { editorialModelSourceReport } = await import("../audits/utils/contentMasterCouncil.js");
+  const { evidenceChunks } = await import("../audits/utils/stagedAuditReview.js");
+  const original = { coverage: { complete: true }, profiles: [{ profileId: "ai-edge", editorialReviews: ["existing review"] }] };
+  const advisory = { status: "measured", data: "bounded advisory information".repeat(2_000) };
+  const detailed = { ...original, editorialQuality: advisory, profiles: [{ ...original.profiles[0], editorialQuality: advisory }] };
+  assert.deepEqual(evidenceChunks({ source: editorialModelSourceReport(detailed) }), evidenceChunks({ source: original }));
+  assert.deepEqual(detailed.profiles[0].editorialQuality, advisory);
+});
