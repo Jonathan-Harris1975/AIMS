@@ -1,3 +1,4 @@
+import { selectContentCandidate } from "./renderedContent/index.js";
 import { renderEditorialQuality } from "./editorialQuality.js";
 import crypto from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
@@ -554,6 +555,8 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     ...(auditType === TRANSCRIPT_AUDIT_TYPE ? {
       editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" }, editorialWindow,
     } : {}),
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { renderedQaCandidate: selectContentCandidate("transcript",
+      arr(evidence.items).filter(i => i.sourceFormat === "html").map(i => ({ key: i.r2Key, sha256: i.renderedInputSha256, observedAt: i.date }))) } : {}),
     executiveVerdict: {
       status: counts.critical || counts.high ? "Action required in AIMS/R2 generator lane" : findings.length ? "Monitor future-output guardrails" : "No material AIMS/R2 findings",
       summary: findings.length

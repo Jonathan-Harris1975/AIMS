@@ -130,13 +130,16 @@ export function editorialModelSourceReport(report) {
   const filtered = { ...report };
   delete filtered.editorialQuality;
   delete filtered.editorialWindow;
+  delete filtered.renderedQaCandidate;
   if (Array.isArray(filtered.profiles)) {
     filtered.profiles = filtered.profiles.map(profile => {
       if (!profile || typeof profile !== "object" ||
-          (!Object.hasOwn(profile, "editorialQuality") && !Object.hasOwn(profile, "intelligence"))) return profile;
+          (!Object.hasOwn(profile, "editorialQuality") && !Object.hasOwn(profile, "intelligence") &&
+            !Object.hasOwn(profile, "renderedQaCandidate"))) return profile;
       const current = { ...profile };
       delete current.editorialQuality;
       delete current.intelligence;
+      delete current.renderedQaCandidate;
       return current;
     });
   }
