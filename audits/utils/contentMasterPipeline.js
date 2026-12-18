@@ -1,3 +1,4 @@
+import { renderEditorialQuality } from "./editorialQuality.js";
 import { contentCommsAdvisoryEntries, readContentCommsAdvisory } from "./contentMasterCommsAdvisory.js";
 import { headAuditArtifact, readAuditJson, publishAuditBuffer, publishAuditJson, publishAuditLatest, publishAuditText } from "./publishAuditArtifacts.js";
 import { CONTENT_MASTER_COUNCIL_MEMBERS, buildContentMasterHtml, loadContentMasterSources,
@@ -143,7 +144,20 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     ? { ...council, masterIssueLedger: [...council.masterIssueLedger, ...advisories] }
     : council;
   const sourceHtml = io.buildHtml({ sessionId, generatedAt, council: publishedCouncil });
-  const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality);
+  const profiles = sources.newsletter?.report?.profiles;
+  const editorial = {
+    social: sources.socialPerformance?.report?.editorialQuality,
+    podcast: sources.podcastTranscript?.report?.editorialQuality,
+    blog: sources.publishedContent?.report?.editorialQuality,
+    newsletter: (Array.isArray(profiles) ? profiles : []).filter(profile => profile && typeof profile === "object").map(profile => ({
+      profileId: profile.profileId, displayName: profile.displayName, evidence: profile.editorialQuality,
+    })),
+  };
+  const appendix = renderMonthlyGrowthAppendix(podcastGrowth) + renderVisualQualityAppendix(visualQuality)
+    + renderEditorialQuality("Social editorial evidence", editorial.social)
+    + renderEditorialQuality("Podcast transcript editorial evidence", editorial.podcast)
+    + renderEditorialQuality("Blog editorial evidence", editorial.blog)
+    + editorial.newsletter.map(profile => renderEditorialQuality(profile.displayName + " editorial evidence", profile.evidence)).join("");
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
     : sourceHtml + appendix;
@@ -179,6 +193,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     finalisation: { policy: CONTENT_FINALISATION_POLICY, recovered: recovery, finalisedAt: new Date().toISOString(),
       attempt: claim.state.attempts.length, fullSourceAttemptsChanged: false },
     council: publishedCouncil,
+    editorialQuality: editorial,
     podcastGrowth,
     visualQuality,
     mediaEvidence,

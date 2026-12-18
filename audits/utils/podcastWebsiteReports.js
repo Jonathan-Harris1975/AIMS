@@ -1,3 +1,4 @@
+import { renderEditorialQuality } from "./editorialQuality.js";
 import crypto from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
 import { buildAuditPrefix, buildLatestKey } from "./auditPaths.js";
@@ -518,6 +519,7 @@ background:#f3f4f6;border-radius:12px;padding:14px;font-size:12px}@media print{s
     report.sourceCoverage.itemsInspected)}</strong></div><div class="kpi"><span>Findings</span><strong>${escapeHtml(
       findings.length)}</strong></div><div class="kpi"><span>Status</span><strong>${escapeHtml(report.sourceCoverage.status)}</strong></div></div></section>
 ${skillLensHtml}
+${report.auditType === TRANSCRIPT_AUDIT_TYPE ? renderEditorialQuality("Transcript editorial quality", report.editorialQuality) : ""}
 <section><h2>RAMS-readable findings</h2>${findingHtml}</section>
 <section><h2>Source coverage</h2><pre>${escapeHtml(JSON.stringify(report.sourceCoverage, null, 2))}</pre></section>
 </main>
@@ -549,6 +551,7 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceOwner,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
     executiveVerdict: {
       status: counts.critical || counts.high ? "Action required in AIMS/R2 generator lane" : findings.length ? "Monitor future-output guardrails" : "No material AIMS/R2 findings",
       summary: findings.length
@@ -587,6 +590,7 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceCoverage,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
     executiveVerdict: report.executiveVerdict,
     findingCount: findings.length,
     ramsPolicy: report.ramsPolicy,
@@ -607,6 +611,7 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceCoverage,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
     executiveVerdict: report.executiveVerdict,
     findingCount: findings.length,
     ramsPolicy: report.ramsPolicy,
@@ -642,6 +647,7 @@ export async function runPodcastTranscriptWebsiteReport(options = {}) {
   const windowStart = options.windowStart ? new Date(options.windowStart) : new Date(windowEnd.getTime() - lookbackDays * 86400000);
   const evidence = await collectPodcastTranscriptEvidence({
     include: true,
+    includeEditorial: true,
     windowStart,
     windowEnd,
     maxTranscripts: options.maxItems || DEFAULT_MAX_ITEMS,

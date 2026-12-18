@@ -1,3 +1,4 @@
+import { editorialQuality } from "./editorialQuality.js";
 import { XMLParser } from "fast-xml-parser";
 import { fetchPublishedPostsHistory } from "../../services/zernio/utils/zernioClient.js";
 import * as r2Client from "../../services/shared/utils/r2-client.js";
@@ -322,7 +323,7 @@ async function readJsonMaybe(bucket, key) {
   }
 }
 
-export async function collectPodcastTranscriptEvidence({ include, windowStart, windowEnd, maxTranscripts = 3 } = {}) {
+export async function collectPodcastTranscriptEvidence({ include, windowStart, windowEnd, maxTranscripts = 3, includeEditorial = false } = {}) {
   if (!include) {
     return { sourceType: "podcast_transcript", status: "blocked", items: [], evidenceMethod: "disabled by request", limitations: ["includePodcastTranscripts was false."] };
   }
@@ -342,6 +343,7 @@ export async function collectPodcastTranscriptEvidence({ include, windowStart, w
     }
 
     const items = [];
+    const editorialDocuments = [];
     for (const object of transcriptObjects.slice(0, 20)) {
       const key = object.key;
       const sessionId = object.sessionId;
@@ -351,6 +353,7 @@ export async function collectPodcastTranscriptEvidence({ include, windowStart, w
       const rawText = await getObjectAsText("transcript", key);
       const isHtml = /\.html$/i.test(key);
       const transcriptText = extractTranscriptText(rawText, { isHtml });
+      if (includeEditorial) editorialDocuments.push({ text: transcriptText });
       const canonicalMatch = rawText.match(/<link\b(?=[^>]*rel=["']canonical["'])(?=[^>]*href=["']([^"']+)["'])[^>]*>/i);
       const metaDescriptionMatch = rawText.match(/<meta\b(?=[^>]*name=["']description["'])(?=[^>]*content=["']([^"']+)["'])[^>]*>/i);
       const titleMatch = rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -396,6 +399,9 @@ export async function collectPodcastTranscriptEvidence({ include, windowStart, w
 
     return {
       sourceType: "podcast_transcript",
+      ...(includeEditorial ? { editorialQuality: await editorialQuality(editorialDocuments, "podcast", {
+        complete: transcriptObjects.length <= 20 && items.length < maxTranscripts && items.every(item => item.date),
+      }) } : {}),
       status: items.length ? "complete" : "partial",
       items,
       evidenceMethod: "R2 transcript bucket object scan, LastModified sort, latest .html/.txt read, transcript-body extraction for HTML, optional meta bucket lookup.",
