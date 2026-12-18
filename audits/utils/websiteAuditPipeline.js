@@ -35,6 +35,7 @@ import {
 import { assertRamsWebsiteDispatchConfigured, dispatchWebsiteAuditToRams } from "./ramsWebsiteDispatch.js";
 import { compactWebsiteAuditPolicy, websiteAuditDefaultExclusions } from "./websiteAuditPolicy.js";
 import { buildWebsiteDiscoveryEvidence, loadWebsiteDiscoveryImport } from "./websiteDiscoveryEvidence.js";
+import { loadWebsiteDiscoveryRetainedProviderSamples } from "./websiteDiscoveryProviderLedger.js";
 import { buildWebsiteIssue170Coverage, issue170CoverageLedger } from "./websiteIssue170Coverage.js";
 import {
   acceptWebsiteSeoRecoverySource, budgetWebsiteSeoRecoveryRequest, claimWebsiteSeoRecoveryDispatch,
@@ -903,11 +904,16 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
     const stageReports = { digitalGrowth, seoAeoGeo, mobileUx };
     sourceStageHealth = evaluateWebsiteAuditStageHealth(stageReports);
     const origin = current.websiteUrl || DEFAULT_WEBSITE_URL;
-    const advisoryInput = recovery ? { importState: "linked_recovery_no_new_import" }
-      : await loadWebsiteDiscoveryImport({ origin, generatedAt, read: readBoundedAuditJson });
+    const [advisoryInput, providerSamples] = await Promise.all([
+      recovery ? { importState: "linked_recovery_no_new_import" }
+        : loadWebsiteDiscoveryImport({ origin, generatedAt, read: readBoundedAuditJson }),
+      !recovery && (origin === "https://jonathan-harris.online" || origin === "https://jonathan-harris.online/")
+        ? loadWebsiteDiscoveryRetainedProviderSamples(generatedAt) : [],
+    ]);
     const websiteDiscovery = buildWebsiteDiscoveryEvidence({
       origin, generatedAt, sessionId: parentSessionId, stageReports, ...advisoryInput,
     });
+    if (websiteDiscovery && providerSamples.length) websiteDiscovery.retainedProviderSamples = providerSamples;
     const linkedRecovery = recovery ? websiteSeoRecoveryProvenance(recovery, await loadWebsiteSeoRecoverySnapshot(recovery)) : null;
     const council = await runWebsiteAuditCouncil(stageReports, recovery ? { linkedRecovery, loadAi: async () => {
       const ai = await import("../../services/shared/utils/ai-service.js");

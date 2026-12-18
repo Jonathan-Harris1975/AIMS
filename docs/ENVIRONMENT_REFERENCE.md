@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **545**
-- Present in curated templates: **410**
+- Runtime variables referenced in production code: **549**
+- Present in curated templates: **414**
 - Not present in curated templates: **135**
 
 | Variable | Curated template | Production references |
@@ -70,10 +70,10 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ARTWORK_VISUAL_QA_PARSE_ATTEMPTS` | No | services/artwork/utils/artworkVisualQa.js:205 |
 | `ARTWORK_VISUAL_QA_REQUIRED` | Yes | services/artwork/artwork.js:334 |
 | `ARTWORK_VISUAL_QA_THRESHOLD` | Yes | services/artwork/utils/artworkVisualQa.js:12 |
-| `AUDIT_ARTEFACT_READY_POLL_MS` | Yes | audits/utils/websiteAuditPipeline.js:57 |
-| `AUDIT_ARTEFACT_READY_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:56 |
-| `AUDIT_ARTEFACT_READ_ATTEMPTS` | Yes | audits/utils/websiteAuditPipeline.js:54 |
-| `AUDIT_ARTEFACT_READ_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:55 |
+| `AUDIT_ARTEFACT_READY_POLL_MS` | Yes | audits/utils/websiteAuditPipeline.js:58 |
+| `AUDIT_ARTEFACT_READY_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:57 |
+| `AUDIT_ARTEFACT_READ_ATTEMPTS` | Yes | audits/utils/websiteAuditPipeline.js:55 |
+| `AUDIT_ARTEFACT_READ_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:56 |
 | `AUDIT_CALLBACK_BASE_URL` | Yes | audits/utils/orchestrator.js:148 |
 | `AUDIT_CALLBACK_TOKEN` | Yes | audits/utils/callbackAuth.js:9<br>audits/utils/orchestrator.js:152<br>services/shared/middleware/suiteAuth.js:64 |
 | `AUDIT_RUN_REUSE_ACTIVE_MS` | No | audits/utils/orchestrator.js:34 |
@@ -200,7 +200,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:774 |
 | `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
-| `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1208<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
+| `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1212<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
+| `CIORO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:202 |
 | `CLOUDFLARE_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CLOUDFLARE_API_BASE_URL` | No | services/kdp/catalogue.js:19 |
 | `CLOUDFLARE_PURGE_ALLOW_PUBLIC` | Yes | services/shared/middleware/suiteAuth.js:81 |
@@ -241,6 +242,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:194 |
 | `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:182 |
 | `CORS_ORIGINS` | Yes | server.js:235 |
+| `CRAWGRAPH_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:201 |
 | `D1_API_KEY` | Yes | services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
 | `DEBUG_ROUTES` | Yes | logger.js:114 |
 | `DEPLOY_SMOKE_EXPECT_READY` | No | scripts/deploySmoke.js:8 |
@@ -355,7 +357,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `PHASE3_SOURCE_COVERAGE_MIN` | No | services/content-quality/phase3Gates.js:372 |
 | `PHASE3_SOURCE_MIN_CHARS` | Yes | services/content-quality/phase3Gates.js:341 |
 | `PHASE3_SOURCE_OVERLAP_MIN` | No | services/content-quality/phase3Gates.js:369 |
-| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | Yes | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/websiteAuditCouncil.js:1209<br>services/artwork/utils/quizCardRenderer.js:21<br>services/blotato/utils/localCreditFallbackVideo.js:131 |
+| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | Yes | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/websiteAuditCouncil.js:1213<br>services/artwork/utils/quizCardRenderer.js:21<br>services/blotato/utils/localCreditFallbackVideo.js:131 |
 | `PODCASTINDEX_USER_AGENT` | Yes | services/shared/utils/podcastIndexClient.js:34 |
 | `PODCAST_ARTWORK_TIMEOUT_MS` | Yes | services/artwork/createPodcastArtwork.js:12 |
 | `PODCAST_DURATION_MINS` | No | services/script/utils/durationCalculator.js:80 |
@@ -439,6 +441,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RSS_SOURCE_RECOVERY_TIMEOUT_MS` | No | services/rss-feed-creator/utils/models.js:48 |
 | `RSS_TOPIC_GUARD_MIN_OVERLAP` | Yes | services/rss-feed-creator/utils/models.js:36 |
 | `RSS_TOPIC_GUARD_MIN_SHARED` | Yes | services/rss-feed-creator/utils/models.js:37 |
+| `SEO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:200 |
 | `SERP_RATE_DELAY_MS` | Yes | services/outreach/services/batchService.js:152 |
 | `SERVER_LISTEN_TIMEOUT_MS` | No | scripts/bootstrap.js:6 |
 | `SHUTDOWN_TIMEOUT_MS` | Yes | server.js:598 |
@@ -463,14 +466,15 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `URLENCODED_BODY_LIMIT` | Yes | server.js:391 |
 | `URLSCAN_API_KEY` | Yes | services/outreach/services/outreachCore.js:26 |
 | `WEBHOOK_TIMEOUT_MS` | Yes | services/podcast/runPodcastPipeline.js:21 |
-| `WEBSITE_AUDIT_CHILD_RECONCILE_AFTER_MS` | No | audits/utils/websiteAuditPipeline.js:59 |
-| `WEBSITE_AUDIT_CHILD_RECONCILE_INTERVAL_MS` | No | audits/utils/websiteAuditPipeline.js:60 |
+| `WEBSITE_AUDIT_CHILD_RECONCILE_AFTER_MS` | No | audits/utils/websiteAuditPipeline.js:60 |
+| `WEBSITE_AUDIT_CHILD_RECONCILE_INTERVAL_MS` | No | audits/utils/websiteAuditPipeline.js:61 |
 | `WEBSITE_AUDIT_COUNCIL_MAX_RETRIES` | Yes | audits/utils/websiteAuditCouncil.js:955 |
 | `WEBSITE_AUDIT_COUNCIL_MAX_TOKENS` | Yes | audits/utils/websiteAuditCouncil.js:951 |
 | `WEBSITE_AUDIT_COUNCIL_TEMPERATURE` | No | audits/utils/websiteAuditCouncil.js:952 |
 | `WEBSITE_AUDIT_COUNCIL_TIMEOUT_MS` | Yes | audits/utils/websiteAuditCouncil.js:954 |
-| `WEBSITE_AUDIT_FINALISATION_STALE_MS` | Yes | audits/utils/websiteAuditPipeline.js:58 |
-| `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:53 |
+| `WEBSITE_AUDIT_FINALISATION_STALE_MS` | Yes | audits/utils/websiteAuditPipeline.js:59 |
+| `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:54 |
+| `WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:208 |
 | `WEBSITE_REBUILD_HOOK` | Yes | scripts/backfill-blog-main-site-links.js:20<br>services/blog/social/buildDailySocialBlogPost.js:244<br>services/blog/weekly/buildWeeklyBlogPost.js:220<br>services/podcast/runPodcastPipeline.js:73 |
 | `WEBSITE_REBUILD_HOOK_FALLBACK` | Yes | scripts/backfill-blog-main-site-links.js:21<br>services/blog/social/buildDailySocialBlogPost.js:245<br>services/blog/weekly/buildWeeklyBlogPost.js:221<br>services/podcast/runPodcastPipeline.js:74 |
 | `X` | No | config/thresholds.js:6<br>config/thresholds.js:16 |

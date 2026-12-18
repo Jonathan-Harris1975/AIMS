@@ -1076,10 +1076,14 @@ function discoveryHtml(advisory) {
   const actionRows = arr(advisory.actions).map(row => [
     esc(row.priority), esc(row.url), esc(row.observation), esc(row.ownerRepository), esc(row.acceptance),
   ]);
+  const providerRows = arr(advisory.retainedProviderSamples).map(row => [
+    esc(row.provider), esc(row.status), esc(arr(row.samples).length), esc(row.reason || "Read-only month sample"),
+  ]);
   return `<section><h2>Website discovery: advisory evidence</h2>
   <p>${esc(counts.checked)} of ${esc(counts.planned)} sampled public routes had retained HTTP evidence.
   Optional evidence import: ${esc(advisory.import?.state)}. No live provider calls are made by this report.</p>
   ${table(["Roadmap", "Observation", "Availability", "Samples", "Reason"], sourceRows)}
+  ${providerRows.length ? table(["Provider", "Availability", "Probes retained", "Basis"], providerRows) : ""}
   <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
     "<p>No manual check was generated from this bounded sample.</p>"}
   ${listHtml(advisory.limitations)}</section>`;
