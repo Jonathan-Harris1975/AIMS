@@ -193,7 +193,7 @@ export async function readAuditJson({ key }) {
 }
 
 // Advisory imports must not inherit generic audit read retries or buffer an unbounded object.
-export async function readBoundedAuditJson({ key, signal, maxBytes = 128 * 1024 }) {
+export async function readBoundedAuditJson({ key, signal, maxBytes = 128 * 1024, withEtag = false }) {
   const cleanKey = normaliseAuditKey(key);
   if (!cleanKey || !signal || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 128 * 1024) {
     throw new Error("Invalid bounded audit import");
@@ -201,7 +201,7 @@ export async function readBoundedAuditJson({ key, signal, maxBytes = 128 * 1024 
   const { bucket } = assertAuditR2Config();
   const client = getClient({ maxAttempts: 1 });
   try {
-    const { Body, ContentLength } = await client.send(new GetObjectCommand({ Bucket: bucket, Key: cleanKey }), { abortSignal: signal });
+    const { Body, ContentLength, ETag } = await client.send(new GetObjectCommand({ Bucket: bucket, Key: cleanKey }), { abortSignal: signal });
     const abort = () => Body?.destroy?.();
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -217,11 +217,32 @@ export async function readBoundedAuditJson({ key, signal, maxBytes = 128 * 1024 
         chunks.push(buffer);
       }
       signal.throwIfAborted();
-      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (!withEtag) return value;
+      if (!ETag) throw new Error("Audit object has no conditional-write identity");
+      return { value, etag: ETag };
     } finally {
       signal.removeEventListener("abort", abort);
       Body?.destroy?.();
     }
+  } finally { client.destroy(); }
+}
+
+// Conditional-write only. Never retry a timed-out ledger reservation against another object version.
+export async function writeBoundedAuditJson({ key, payload, etag, signal }) {
+  const cleanKey = normaliseAuditKey(key);
+  if (!cleanKey || !signal || (etag != null && (typeof etag !== "string" || !etag || etag.length > 180))) {
+    throw new Error("Invalid bounded audit ledger write");
+  }
+  const body = JSON.stringify(payload);
+  if (!body || Buffer.byteLength(body) > 128 * 1024) throw new Error("Invalid bounded audit ledger body");
+  const { bucket } = assertAuditR2Config();
+  const client = getClient({ maxAttempts: 1 });
+  try {
+    await client.send(new PutObjectCommand({
+      Bucket: bucket, Key: cleanKey, Body: body, ContentType: "application/json", CacheControl: "no-store, max-age=0",
+      ...(etag ? { IfMatch: etag } : { IfNoneMatch: "*" }),
+    }), { abortSignal: signal });
   } finally { client.destroy(); }
 }
 
