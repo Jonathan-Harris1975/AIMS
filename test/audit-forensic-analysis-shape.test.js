@@ -416,6 +416,34 @@ test("website SEO audit retries only the truncated page annex and preserves the 
     estate.allRoutes.map(row => row.url));
 });
 
+test("truncated findings get a compact retry with exact anchors without redoing judgement", async () => {
+  const { collectForensicSections, FINAL_SECTIONS, validateAndNormaliseAnalysisShape } = __seoAeoGeoAnalysisTestHooks;
+  const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };
+  const calls = [];
+  const report = await collectForensicSections({ payload, userPrompt: "retained source evidence", section: "regression",
+    resilientRequest: async (_route, options) => {
+      calls.push({ section: options.section, budget: options.max_tokens });
+      const sys = options.messages[0].content;
+      if (options.section === "regression-findings") {
+        assert.match(sys, /at most six distinct ranked issues/);
+        throw Object.assign(new Error("truncated at 9000 completion tokens"), { code: "AI_TRUNCATED_COMPLETION" });
+      }
+      if (options.section === "regression-findings-retry-truncated") {
+        assert.match(sys, /at most four aggregated root causes/);
+        assert.match(sys, /one exact evidence reference, remediation and verification step/);
+        assert.match(sys, /do not echo the route inventory/i);
+      }
+      const [, keys] = FINAL_SECTIONS.find(([name]) => options.section.startsWith(`regression-${name}`));
+      return JSON.stringify(Object.fromEntries(keys.map(key => [key, source[key]])));
+    } });
+  assert.equal(calls.filter(call => call.section === "regression-judgement").length, 1);
+  assert.equal(calls.filter(call => call.section === "regression-findings-retry-truncated").length, 1);
+  assert.equal(new Set(calls.map(call => call.budget)).size, 1);
+  const normalized = validateAndNormaliseAnalysisShape(report, payload);
+  assert.ok(normalized.rankedIssueLedger[0].verificationMethod.includes("coverage.json"));
+  assert.equal(normalized.fullUrlCoverageAppendix.length, payload.allRoutes.length);
+});
+
 test("a partial judgement is retried once without turning genuinely missing evidence into success", async () => {
   const { collectForensicSections, FINAL_SECTIONS } = __seoAeoGeoAnalysisTestHooks;
   const source = { ...validAnalysis(), deterministicRemediationLedger: { findings: [] } };

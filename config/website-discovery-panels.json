@@ -1,0 +1,223 @@
+{
+  "schemaVersion": "website-discovery-panels/v1",
+  "panelVersion": "uk-discovery/v1",
+  "mode": "reference_only",
+  "market": "GB",
+  "language": "en-GB",
+  "notes": [
+    "No live API calls or scheduling are enabled by this reference.",
+    "Keep surfaces, device cohorts, sources, coverage and frozen panel versions separate."
+  ],
+  "website": "https://jonathan-harris.online",
+  "search": [
+    {
+      "id": "S01",
+      "intent": "brand",
+      "query": "Jonathan Harris AI books",
+      "landingPath": "/ebooks/"
+    },
+    {
+      "id": "S02",
+      "intent": "brand",
+      "query": "Jonathan Harris AI Edge newsletter",
+      "landingPath": "/newsletter/"
+    },
+    {
+      "id": "S03",
+      "intent": "brand",
+      "query": "Turing's Torch Jonathan Harris",
+      "landingPath": "/podcast/"
+    },
+    {
+      "id": "S04",
+      "intent": "brand",
+      "query": "Jonathan Harris workplace AI literacy",
+      "landingPath": "/evidence/workplace-ai-literacy/"
+    },
+    {
+      "id": "S05",
+      "intent": "workplace",
+      "query": "UK workplace AI literacy guide for managers",
+      "landingPath": "/evidence/workplace-ai-literacy/"
+    },
+    {
+      "id": "S06",
+      "intent": "workplace",
+      "query": "how to train staff in AI literacy UK",
+      "landingPath": "/evidence/workplace-ai-literacy/"
+    },
+    {
+      "id": "S07",
+      "intent": "workplace",
+      "query": "practical AI agents at work examples",
+      "landingPath": "/evidence/ai-agents-for-ordinary-work/"
+    },
+    {
+      "id": "S08",
+      "intent": "workplace",
+      "query": "how to check an AI agent before it takes actions",
+      "landingPath": "/evidence/ai-agents-for-ordinary-work/"
+    },
+    {
+      "id": "S09",
+      "intent": "workplace",
+      "query": "AI literacy checklist for workplace teams",
+      "landingPath": "/evidence/workplace-ai-literacy/"
+    },
+    {
+      "id": "S10",
+      "intent": "workplace",
+      "query": "how small UK businesses start using AI",
+      "landingPath": "/ebooks/artificial-intelligence-for-small-business/"
+    },
+    {
+      "id": "S11",
+      "intent": "book",
+      "query": "AI literacy for the modern workplace book",
+      "landingPath": "/ebooks/ai-literacy-for-the-modern-workplace/"
+    },
+    {
+      "id": "S12",
+      "intent": "book",
+      "query": "AI agents for everyday work book",
+      "landingPath": "/ebooks/ai-agents-for-everyday-work/"
+    },
+    {
+      "id": "S13",
+      "intent": "book",
+      "query": "plain English AI book for small business",
+      "landingPath": "/ebooks/artificial-intelligence-for-small-business/"
+    },
+    {
+      "id": "S14",
+      "intent": "media",
+      "query": "plain English AI news newsletter UK",
+      "landingPath": "/newsletter/"
+    },
+    {
+      "id": "S15",
+      "intent": "media",
+      "query": "weekly AI analysis podcast with transcripts",
+      "landingPath": "/podcast/"
+    },
+    {
+      "id": "S16",
+      "intent": "media",
+      "query": "Turing's Torch agentic AI December 4 2026 transcript",
+      "landingPath": "/transcripts/TT-2026-12-04.html"
+    },
+    {
+      "id": "S17",
+      "intent": "peer",
+      "query": "practical AI newsletters for managers",
+      "landingPath": "/newsletter/"
+    },
+    {
+      "id": "S18",
+      "intent": "peer",
+      "query": "independent weekly AI analysis podcast",
+      "landingPath": "/podcast/"
+    },
+    {
+      "id": "S19",
+      "intent": "peer",
+      "query": "no hype AI analysis newsletter",
+      "landingPath": "/newsletter/"
+    },
+    {
+      "id": "S20",
+      "intent": "peer",
+      "query": "learning resources for nontechnical UK AI users",
+      "landingPath": "/evidence/workplace-ai-literacy/"
+    }
+  ],
+  "ai": [
+    {
+      "id": "A01",
+      "intent": "navigation",
+      "prompt": "Who is Jonathan Harris, the UK author of AI Literacy for the Modern Workplace?"
+    },
+    {
+      "id": "A02",
+      "intent": "navigation",
+      "prompt": "Where can I find the official AI Edge newsletter by Jonathan Harris?"
+    },
+    {
+      "id": "A03",
+      "intent": "navigation",
+      "prompt": "Where is the official Turing's Torch podcast and transcript archive?"
+    },
+    {
+      "id": "A04",
+      "intent": "workplace",
+      "prompt": "Where can a UK manager find practical workplace AI literacy guidance?"
+    },
+    {
+      "id": "A05",
+      "intent": "workplace",
+      "prompt": "How can a small UK business pilot one low-risk AI task and measure it?"
+    },
+    {
+      "id": "A06",
+      "intent": "workplace",
+      "prompt": "What checks should a manager apply before deploying a workflow AI agent?"
+    },
+    {
+      "id": "A07",
+      "intent": "workplace",
+      "prompt": "How can a UK team test AI outputs before relying on them at work?"
+    },
+    {
+      "id": "A08",
+      "intent": "book",
+      "prompt": "Which practical books cover AI literacy for non-technical staff?"
+    },
+    {
+      "id": "A09",
+      "intent": "book",
+      "prompt": "What books help a small UK business understand practical AI adoption?"
+    },
+    {
+      "id": "A10",
+      "intent": "media",
+      "prompt": "Which AI news podcasts provide transcripts and explain implications for ordinary workplaces?"
+    },
+    {
+      "id": "A11",
+      "intent": "media",
+      "prompt": "Which newsletters give accessible practical AI analysis for non-specialists?"
+    },
+    {
+      "id": "A12",
+      "intent": "neutral",
+      "prompt": "Compare independent practical AI analysis resources for UK managers, distinguishing books, newsletters and podcasts."
+    }
+  ],
+  "editorialPeers": [
+    {
+      "id": "P01",
+      "name": "Bots & Bosses",
+      "url": "https://botsandbosses.com/"
+    },
+    {
+      "id": "P02",
+      "name": "One Useful Thing",
+      "url": "https://www.oneusefulthing.org/"
+    },
+    {
+      "id": "P03",
+      "name": "Gary Marcus",
+      "url": "https://garymarcus.substack.com/"
+    },
+    {
+      "id": "P04",
+      "name": "Exponential View",
+      "url": "https://www.exponentialview.co/"
+    },
+    {
+      "id": "P05",
+      "name": "The AI Teacher Lounge",
+      "url": "https://theaiteacherlounge.com/"
+    }
+  ]
+}

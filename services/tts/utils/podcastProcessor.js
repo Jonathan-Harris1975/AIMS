@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAtempoFilter, calculateMainAudioFit, resolvePodcastDurationPolicy } from "../../shared/utils/podcastDurationPolicy.js";
+import { canonicalOwnedPodcastEpisodePage } from "../../shared/utils/podcastEpisodePage.js";
 
 function slugify(value) {
   return String(value || "")
@@ -184,7 +185,9 @@ async function updateMetaFile(sessionId, finalBuffer, finalPath, podcastUrl, art
       : typeof existing.plannedDurationSeconds === "number"
       ? existing.plannedDurationSeconds
       : null;
-  const episodePageUrl = joinUrl(siteBaseUrl, `podcast/episodes/${episodeSlug}/`);
+  const episodePageUrl = canonicalOwnedPodcastEpisodePage(
+    joinUrl(siteBaseUrl, `podcast/episodes/${episodeSlug}/`), sessionId
+  );
   const transcriptTextUrl = buildTranscriptAssetUrl(transcriptBase, sessionId, "txt");
   const transcriptHtmlUrl = buildTranscriptAssetUrl(transcriptHtmlBase, sessionId, "html");
   const resolvedArtUrl =

@@ -29,7 +29,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AIMS_STARTUP_GRACE_MS` | No | services/shared/utils/lifecycle.js:14 |
 | `AI_MODEL_BLOCKLIST` | Yes | services/shared/utils/ai-service.js:91 |
 | `AI_MODEL_DEFAULT` | No | scripts/verifyHeadroomProduction.js:17 |
-| `AI_RETRY_BASE_MS` | Yes | audits/utils/seoAeoGeoAnalysis.js:2038 |
+| `AI_RETRY_BASE_MS` | Yes | audits/utils/seoAeoGeoAnalysis.js:2051 |
 | `AI_STICKY_PROVIDER_ROUTING` | Yes | services/shared/utils/ai-service.js:83<br>services/shared/utils/ai-service.js:592<br>services/shared/utils/ai-service.js:881 |
 | `AI_SUITE_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:200<br>server.js:201<br>+1 more |
 | `AI_SUITE_AUDIT_CALLBACK_TOKEN` | Yes | audits/utils/callbackAuth.js:9<br>audits/utils/orchestrator.js:152<br>services/shared/middleware/suiteAuth.js:64 |
@@ -46,7 +46,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `APP_ENV` | No | scripts/performanceGate.js:6<br>server.js:403 |
 | `APP_STATE_DIR` | Yes | services/shared/utils/stateFile.js:10 |
 | `APP_TITLE` | Yes | ai-config.js:386<br>services/artwork/artwork.js:291<br>services/artwork/utils/artwork.js:384 |
-| `APP_TMP_DIR` | Yes | scripts/tempStorage.js:10<br>services/blotato/utils/renderedVideoQa.js:407<br>services/shared/utils/stateFile.js:11<br>services/tts/utils/editingProcessor.js:22<br>services/tts/utils/mergeProcessor.js:14<br>services/tts/utils/podcastProcessor.js:56 |
+| `APP_TMP_DIR` | Yes | scripts/tempStorage.js:10<br>services/blotato/utils/renderedVideoQa.js:407<br>services/shared/utils/stateFile.js:11<br>services/tts/utils/editingProcessor.js:22<br>services/tts/utils/mergeProcessor.js:14<br>services/tts/utils/podcastProcessor.js:57 |
 | `APP_URL` | Yes | ai-config.js:385<br>audits/utils/orchestrator.js:148<br>services/artwork/artwork.js:290<br>services/artwork/utils/artwork.js:383<br>services/rss-feed-creator/utils/feedGenerator.js:32 |
 | `APP_VERSION` | No | server.js:402<br>server.js:421<br>services/shared/utils/operationalExcellence.js:221 |
 | `ARTWORK_CAPABILITY_CACHE_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:21 |
@@ -70,10 +70,10 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ARTWORK_VISUAL_QA_PARSE_ATTEMPTS` | No | services/artwork/utils/artworkVisualQa.js:205 |
 | `ARTWORK_VISUAL_QA_REQUIRED` | Yes | services/artwork/artwork.js:334 |
 | `ARTWORK_VISUAL_QA_THRESHOLD` | Yes | services/artwork/utils/artworkVisualQa.js:12 |
-| `AUDIT_ARTEFACT_READY_POLL_MS` | Yes | audits/utils/websiteAuditPipeline.js:55 |
-| `AUDIT_ARTEFACT_READY_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:54 |
-| `AUDIT_ARTEFACT_READ_ATTEMPTS` | Yes | audits/utils/websiteAuditPipeline.js:52 |
-| `AUDIT_ARTEFACT_READ_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:53 |
+| `AUDIT_ARTEFACT_READY_POLL_MS` | Yes | audits/utils/websiteAuditPipeline.js:57 |
+| `AUDIT_ARTEFACT_READY_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:56 |
+| `AUDIT_ARTEFACT_READ_ATTEMPTS` | Yes | audits/utils/websiteAuditPipeline.js:54 |
+| `AUDIT_ARTEFACT_READ_TIMEOUT_MS` | Yes | audits/utils/websiteAuditPipeline.js:55 |
 | `AUDIT_CALLBACK_BASE_URL` | Yes | audits/utils/orchestrator.js:148 |
 | `AUDIT_CALLBACK_TOKEN` | Yes | audits/utils/callbackAuth.js:9<br>audits/utils/orchestrator.js:152<br>services/shared/middleware/suiteAuth.js:64 |
 | `AUDIT_RUN_REUSE_ACTIVE_MS` | No | audits/utils/orchestrator.js:34 |
@@ -200,7 +200,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:774 |
 | `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
-| `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1187<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
+| `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1208<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
 | `CLOUDFLARE_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CLOUDFLARE_API_BASE_URL` | No | services/kdp/catalogue.js:19 |
 | `CLOUDFLARE_PURGE_ALLOW_PUBLIC` | Yes | services/shared/middleware/suiteAuth.js:81 |
@@ -355,7 +355,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `PHASE3_SOURCE_COVERAGE_MIN` | No | services/content-quality/phase3Gates.js:372 |
 | `PHASE3_SOURCE_MIN_CHARS` | Yes | services/content-quality/phase3Gates.js:341 |
 | `PHASE3_SOURCE_OVERLAP_MIN` | No | services/content-quality/phase3Gates.js:369 |
-| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | Yes | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/websiteAuditCouncil.js:1188<br>services/artwork/utils/quizCardRenderer.js:21<br>services/blotato/utils/localCreditFallbackVideo.js:131 |
+| `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` | Yes | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/websiteAuditCouncil.js:1209<br>services/artwork/utils/quizCardRenderer.js:21<br>services/blotato/utils/localCreditFallbackVideo.js:131 |
 | `PODCASTINDEX_USER_AGENT` | Yes | services/shared/utils/podcastIndexClient.js:34 |
 | `PODCAST_ARTWORK_TIMEOUT_MS` | Yes | services/artwork/createPodcastArtwork.js:12 |
 | `PODCAST_DURATION_MINS` | No | services/script/utils/durationCalculator.js:80 |
@@ -363,10 +363,10 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `PODCAST_EDITORIAL_MAX_TOKENS` | Yes | services/script/utils/editorialPass.js:87 |
 | `PODCAST_EDITORIAL_TIMEOUT_MS` | Yes | services/script/utils/editorialPass.js:88 |
 | `PODCAST_EDIT_TMP_DIR` | Yes | services/tts/utils/editingProcessor.js:22 |
-| `PODCAST_FETCH_TIMEOUT_MS` | Yes | services/tts/utils/podcastProcessor.js:57 |
-| `PODCAST_FFMPEG_TIMEOUT_MS` | Yes | services/tts/utils/editingProcessor.js:24<br>services/tts/utils/podcastProcessor.js:58 |
+| `PODCAST_FETCH_TIMEOUT_MS` | Yes | services/tts/utils/podcastProcessor.js:58 |
+| `PODCAST_FFMPEG_TIMEOUT_MS` | Yes | services/tts/utils/editingProcessor.js:24<br>services/tts/utils/podcastProcessor.js:59 |
 | `PODCAST_LINK` | Yes | services/rss-feed-creator/utils/feedGenerator.js:33 |
-| `PODCAST_MASTER_TMP_DIR` | Yes | services/tts/utils/podcastProcessor.js:56 |
+| `PODCAST_MASTER_TMP_DIR` | Yes | services/tts/utils/podcastProcessor.js:57 |
 | `PODCAST_MERGE_TMP_DIR` | Yes | services/tts/utils/mergeProcessor.js:14 |
 | `PODCAST_REPAIR_MAX_TOKENS` | Yes | services/script/utils/orchestrator.js:93 |
 | `PODCAST_REPAIR_TIMEOUT_MS` | Yes | services/script/utils/orchestrator.js:94 |
@@ -375,13 +375,13 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `PODCAST_TARGET_MINS` | No | services/script/utils/durationCalculator.js:78 |
 | `PODCAST_TARGET_MINUTES` | Yes | services/script/utils/durationCalculator.js:79 |
 | `PODCAST_TRANSCRIPT_HARD_MAX_SENTENCE_WORDS` | Yes | services/script/utils/orchestrator.js:117 |
-| `PODCAST_TRANSCRIPT_HTML_BASE_URL` | Yes | scripts/backfill-transcript-html.js:80<br>scripts/backfill-transcript-html.js:131<br>services/script/utils/orchestrator.js:407<br>services/tts/utils/podcastProcessor.js:152 |
+| `PODCAST_TRANSCRIPT_HTML_BASE_URL` | Yes | scripts/backfill-transcript-html.js:80<br>scripts/backfill-transcript-html.js:131<br>services/script/utils/orchestrator.js:407<br>services/tts/utils/podcastProcessor.js:153 |
 | `PODCAST_TRANSCRIPT_MAX_SENTENCE_WORDS` | Yes | services/script/utils/editAndFormat.js:197<br>services/script/utils/orchestrator.js:116<br>services/script/utils/orchestrator.js:324<br>services/script/utils/scriptValidation.js:300 |
 | `PODCAST_TRANSCRIPT_MIN_SOURCE_TERMS` | No | services/script/utils/scriptValidation.js:397 |
 | `POLLY_VOICE_ID` | Yes | services/blotato/utils/localCreditFallbackVideo.js:20<br>services/blotato/utils/localCreditFallbackVideo.js:229<br>services/tts/utils/ttsProcessor.js:24 |
 | `PORT` | Yes | routes/podcast-pipeline.js:14<br>scripts/collectCommsWorkerHealth.js:7<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/deploySmoke.js:3<br>scripts/recoverDec11Podcast.js:57<br>scripts/recoverWebsiteSeo.js:68<br>+3 more |
 | `QA_ALERT_WEBHOOK_URL` | Yes | config/thresholds.js:100 |
-| `R2_ACCESS_KEY_ID` | Yes | audits/utils/publishAuditArtifacts.js:64<br>scripts/startupCheck.js:77 |
+| `R2_ACCESS_KEY_ID` | Yes | audits/utils/publishAuditArtifacts.js:65<br>scripts/startupCheck.js:77 |
 | `R2_BUCKET_ART` | Yes | services/artwork/utils/io.js:15 |
 | `R2_BUCKET_CHUNKS` | Yes | services/tts/utils/io.js:20 |
 | `R2_BUCKET_COMMS_HUB_PRIVATE` | Yes | services/comms-hub/routes/index.js:174 |
@@ -391,20 +391,20 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_BUCKET_RAW` | Yes | services/tts/utils/io.js:20 |
 | `R2_BUCKET_RAW_TEXT` | Yes | services/tts/utils/orchestrator.js:22 |
 | `R2_BUCKET_RSS_FEEDS` | Yes | scripts/bootstrap.js:120<br>services/rss-feed-creator/startup/rss-init.js:7<br>services/rss-feed-creator/utils/rss-bootstrap.js:44<br>services/rss-feed-creator/utils/rss-bootstrap.js:45<br>services/rss-feed-creator/utils/rss-bootstrap.js:98<br>services/rss-feed-creator/utils/rss-bootstrap.js:99 |
-| `R2_ENDPOINT` | Yes | audits/utils/publishAuditArtifacts.js:62<br>scripts/startupCheck.js:76 |
-| `R2_PUBLIC_BASE_URL_ART` | Yes | scripts/backfill-transcript-html.js:86<br>services/artwork/generateArtwork.js:38<br>services/artwork/routes/generateArtwork.js:37<br>services/artwork/utils/io.js:7<br>services/tts/utils/podcastProcessor.js:148 |
+| `R2_ENDPOINT` | Yes | audits/utils/publishAuditArtifacts.js:63<br>scripts/startupCheck.js:76 |
+| `R2_PUBLIC_BASE_URL_ART` | Yes | scripts/backfill-transcript-html.js:86<br>services/artwork/generateArtwork.js:38<br>services/artwork/routes/generateArtwork.js:37<br>services/artwork/utils/io.js:7<br>services/tts/utils/podcastProcessor.js:149 |
 | `R2_PUBLIC_BASE_URL_META` | Yes | verifyPodcastEpisode.js:11 |
 | `R2_PUBLIC_BASE_URL_PODCAST` | Yes | scripts/backfill-transcript-html.js:85<br>services/tts/utils/io.js:12<br>services/tts/utils/orchestrator.js:17 |
 | `R2_PUBLIC_BASE_URL_RSS` | Yes | audits/utils/onBrandEvidence.js:463<br>services/blotato/utils/rssArticlePicker.js:84<br>services/blotato/utils/rssArticleSource.js:120<br>services/rss-feed-creator/utils/feedGenerator.js:36<br>services/rss-feed-creator/utils/feedGenerator.js:37 |
 | `R2_PUBLIC_BASE_URL_RSS_FEEDS` | No | audits/utils/onBrandEvidence.js:463 |
-| `R2_PUBLIC_BASE_URL_TRANSCRIPT` | Yes | scripts/backfill-transcript-html.js:78<br>scripts/backfill-transcript-html.js:83<br>scripts/backfill-transcript-html.js:134<br>services/script/utils/generateTranscriptHtml.js:248<br>services/script/utils/orchestrator.js:410<br>services/tts/utils/podcastProcessor.js:149<br>+1 more |
-| `R2_PUBLIC_BASE_URL_TRANSCRIPT_HTML` | Yes | scripts/backfill-transcript-html.js:81<br>scripts/backfill-transcript-html.js:132<br>services/script/utils/orchestrator.js:408<br>services/tts/utils/podcastProcessor.js:153 |
-| `R2_REGION` | Yes | audits/utils/publishAuditArtifacts.js:61 |
+| `R2_PUBLIC_BASE_URL_TRANSCRIPT` | Yes | scripts/backfill-transcript-html.js:78<br>scripts/backfill-transcript-html.js:83<br>scripts/backfill-transcript-html.js:134<br>services/script/utils/generateTranscriptHtml.js:248<br>services/script/utils/orchestrator.js:410<br>services/tts/utils/podcastProcessor.js:150<br>+1 more |
+| `R2_PUBLIC_BASE_URL_TRANSCRIPT_HTML` | Yes | scripts/backfill-transcript-html.js:81<br>scripts/backfill-transcript-html.js:132<br>services/script/utils/orchestrator.js:408<br>services/tts/utils/podcastProcessor.js:154 |
+| `R2_REGION` | Yes | audits/utils/publishAuditArtifacts.js:62 |
 | `R2_REQUEST_TIMEOUT_MS` | No | services/shared/utils/r2-client.js:117 |
 | `R2_RETRY_ATTEMPTS` | No | services/shared/utils/r2-client.js:118 |
 | `R2_RETRY_BASE_MS` | Yes | services/shared/utils/r2-client.js:119 |
 | `R2_RETRY_MAX_MS` | Yes | services/shared/utils/r2-client.js:120 |
-| `R2_SECRET_ACCESS_KEY` | Yes | audits/utils/publishAuditArtifacts.js:65<br>scripts/startupCheck.js:77 |
+| `R2_SECRET_ACCESS_KEY` | Yes | audits/utils/publishAuditArtifacts.js:66<br>scripts/startupCheck.js:77 |
 | `R2_UPLOAD_RETRIES` | Yes | services/shared/utils/r2-client.js:118 |
 | `RAMS_API_KEY` | Yes | audits/utils/ramsContentDispatch.js:5<br>audits/utils/ramsWebsiteDispatch.js:25 |
 | `RAMS_BASE_URL` | Yes | audits/utils/ramsContentDispatch.js:4<br>audits/utils/ramsWebsiteDispatch.js:24 |
@@ -463,14 +463,14 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `URLENCODED_BODY_LIMIT` | Yes | server.js:391 |
 | `URLSCAN_API_KEY` | Yes | services/outreach/services/outreachCore.js:26 |
 | `WEBHOOK_TIMEOUT_MS` | Yes | services/podcast/runPodcastPipeline.js:21 |
-| `WEBSITE_AUDIT_CHILD_RECONCILE_AFTER_MS` | No | audits/utils/websiteAuditPipeline.js:57 |
-| `WEBSITE_AUDIT_CHILD_RECONCILE_INTERVAL_MS` | No | audits/utils/websiteAuditPipeline.js:58 |
+| `WEBSITE_AUDIT_CHILD_RECONCILE_AFTER_MS` | No | audits/utils/websiteAuditPipeline.js:59 |
+| `WEBSITE_AUDIT_CHILD_RECONCILE_INTERVAL_MS` | No | audits/utils/websiteAuditPipeline.js:60 |
 | `WEBSITE_AUDIT_COUNCIL_MAX_RETRIES` | Yes | audits/utils/websiteAuditCouncil.js:955 |
 | `WEBSITE_AUDIT_COUNCIL_MAX_TOKENS` | Yes | audits/utils/websiteAuditCouncil.js:951 |
 | `WEBSITE_AUDIT_COUNCIL_TEMPERATURE` | No | audits/utils/websiteAuditCouncil.js:952 |
 | `WEBSITE_AUDIT_COUNCIL_TIMEOUT_MS` | Yes | audits/utils/websiteAuditCouncil.js:954 |
-| `WEBSITE_AUDIT_FINALISATION_STALE_MS` | Yes | audits/utils/websiteAuditPipeline.js:56 |
-| `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:51 |
+| `WEBSITE_AUDIT_FINALISATION_STALE_MS` | Yes | audits/utils/websiteAuditPipeline.js:58 |
+| `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:53 |
 | `WEBSITE_REBUILD_HOOK` | Yes | scripts/backfill-blog-main-site-links.js:20<br>services/blog/social/buildDailySocialBlogPost.js:244<br>services/blog/weekly/buildWeeklyBlogPost.js:220<br>services/podcast/runPodcastPipeline.js:73 |
 | `WEBSITE_REBUILD_HOOK_FALLBACK` | Yes | scripts/backfill-blog-main-site-links.js:21<br>services/blog/social/buildDailySocialBlogPost.js:245<br>services/blog/weekly/buildWeeklyBlogPost.js:221<br>services/podcast/runPodcastPipeline.js:74 |
 | `X` | No | config/thresholds.js:6<br>config/thresholds.js:16 |

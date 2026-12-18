@@ -1067,7 +1067,27 @@ function seoCoverageRows(stageReports = {}) {
   });
 }
 
-export function buildWebsiteAuditHtml({ websiteUrl, sessionId, generatedAt = new Date().toISOString(), council, stageReports, linkedRecovery = null }) {
+function discoveryHtml(advisory) {
+  if (advisory?.schemaVersion !== "website-discovery-evidence/v1") return "";
+  const counts = advisory.technical?.coverage || {};
+  const sourceRows = arr(advisory.sourceStates).map(row => [
+    esc(row.roadmapId), esc(row.kind), esc(row.status), esc(row.samples), esc(row.reason),
+  ]);
+  const actionRows = arr(advisory.actions).map(row => [
+    esc(row.priority), esc(row.url), esc(row.observation), esc(row.ownerRepository), esc(row.acceptance),
+  ]);
+  return `<section><h2>Website discovery: advisory evidence</h2>
+  <p>${esc(counts.checked)} of ${esc(counts.planned)} sampled public routes had retained HTTP evidence.
+  Optional evidence import: ${esc(advisory.import?.state)}. No live provider calls are made by this report.</p>
+  ${table(["Roadmap", "Observation", "Availability", "Samples", "Reason"], sourceRows)}
+  <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
+    "<p>No manual check was generated from this bounded sample.</p>"}
+  ${listHtml(advisory.limitations)}</section>`;
+}
+
+export function buildWebsiteAuditHtml({
+  websiteUrl, sessionId, generatedAt = new Date().toISOString(), council, stageReports, linkedRecovery = null, websiteDiscovery = null,
+}) {
   const verdict = obj(council.councilVerdict);
   const issue170 = obj(council.issue170Coverage);
   const programme = obj(council.implementationProgramme);
@@ -1153,6 +1173,7 @@ coverage td,.coverage th{font-size:6.7pt;padding:1.3mm}.status{font-weight:700}.
                     "<div class='callout'><strong>Mobile evidence gate blocked.</strong> No council Mobile UX score may be fabricated.</div>" : ""}${table(["ID","Severity",
                       "Confidence","Finding","Affected","Exact remediation","Effort","Owner"], findingRows([...sourceEvidence.mobileUx.rootCauseGroups,
                          ...sourceEvidence.mobileUx.findings].slice(0,40)))}</section>
+  ${discoveryHtml(websiteDiscovery)}
   <section class="pagebreak"><h2>5. Unified Root-Cause Findings</h2><table class="ledger"><thead><tr><th>ID</th><th>Severity</th><th>Confidence</th><th>Root cause</th><th>\
 Affected</th><th>Exact remediation</th><th>Effort</th><th>Owner</th></tr></thead><tbody>${findingRows(council.unifiedFindings).map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join(
   "")}</tr>`).join("")}</tbody></table></section>

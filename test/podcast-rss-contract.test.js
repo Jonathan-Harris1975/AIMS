@@ -125,3 +125,38 @@ test("PodSEO prefix is only on audio and is applied once", () => {
   assert.match(xml, /<link>https:\/\/jonathan-harris\.online\/podcast\/episodes\/podcast-analytics-verification\/<\/link>/);
   assert.match(xml, /<podcast:transcript url="https:\/\/jonathan-harris\.online\/transcripts\/TT-2026-11-13\.html"/);
 });
+
+test("same-title archived episodes keep exact GUID, enclosure and transcript but have distinct canonical website links", () => {
+  const dates = ["2026-11-27", "2026-12-04"];
+  const slug = "agentic-ai-model-hype-and-mcp-and-agent-skills";
+  const xml = generateFeedXML(dates.map(date => ({
+    sessionId: `TT-${date}`, title: "Agentic AI, Model Hype, and MCP and Agent Skills",
+    episodePageUrl: `https://jonathan-harris.online/podcast/episodes/${slug}/`,
+    podcastUrl: `https://podcast.jonathan-harris.online/TT-${date}.mp3`,
+    transcriptHtmlUrl: `https://jonathan-harris.online/transcripts/TT-${date}.html`,
+    pubDate: `${date}T00:00:00Z`, productionComplete: true, fileSize: 500,
+  })));
+  const items = Array.from(xml.matchAll(/<item>([\s\S]*?)<\/item>/g), match => match[1]);
+  assert.equal(items.length, 2);
+  for (const date of dates) {
+    const item = items.find(value => value.includes(`>TT-${date}</guid>`));
+    assert.ok(item);
+    assert.ok(item.includes(`<link>https://jonathan-harris.online/podcast/episodes/tt-${date}/</link>`));
+    assert.ok(item.includes(`/TT-${date}.mp3"`));
+    assert.ok(item.includes(`/transcripts/TT-${date}.html"`));
+    assert.ok(item.includes("<title>Agentic AI, Model Hype, and MCP and Agent Skills</title>"));
+  }
+  assert.ok(!xml.includes(`/episodes/${slug}/`));
+});
+
+test("configured and non-governed episode page destinations are preserved", async () => {
+  const { canonicalOwnedPodcastEpisodePage } = await import("../services/shared/utils/podcastEpisodePage.js");
+  const external = "https://podcast.example/episode/custom/";
+  const qualified = "https://jonathan-harris.online/podcast/episodes/custom/?source=archive";
+  const firstParty = "https://jonathan-harris.online/podcast/episodes/custom/";
+  assert.equal(canonicalOwnedPodcastEpisodePage(external, "TT-2026-11-27"), external);
+  assert.equal(canonicalOwnedPodcastEpisodePage(qualified, "TT-2026-11-27"), qualified);
+  assert.equal(canonicalOwnedPodcastEpisodePage(firstParty, "TT-2026-02-30"), firstParty);
+  assert.equal(canonicalOwnedPodcastEpisodePage(firstParty, "custom"), firstParty);
+  assert.equal(canonicalOwnedPodcastEpisodePage(firstParty, "TT-2028-02-29"), "https://jonathan-harris.online/podcast/episodes/tt-2028-02-29/");
+});
