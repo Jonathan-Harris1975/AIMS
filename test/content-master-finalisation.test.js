@@ -399,3 +399,42 @@ test("whole-attempt deadline aborts an actual queued Council request before any 
   assert.equal(state.attempts[0].modelCalls, 1);
   assert.equal(state.attempts[0].calls[0].status, "failed-or-uncertain");
 });
+
+test("a measured appendix brief reaches only the existing remediation call without changing review counts", async () => {
+  const f = fixture();
+  const original = { ...f.snapshot, priorActionableEvidence: null, podcastGrowth: { ...f.snapshot.podcastGrowth, intelligence: {
+    ...f.snapshot.podcastGrowth.intelligence, observedAt: f.snapshot.capturedAt,
+    feedQuality: { ...f.snapshot.podcastGrowth.intelligence.feedQuality, status: "observed", wholeOwnFeed: true, sampleCapped: false,
+      sampledEpisodes: 30, duplicateLinkGroups: 2 },
+  } } };
+  f.snapshot = makeContentSourceSnapshot(original);
+  await persistContentSourceSnapshot(f.snapshot, f.store);
+  const claim = await claimContentFinalisation(f.snapshot, f);
+  const { io, calls } = ioFixture(f);
+  const request = io.request;
+  const received = [];
+  io.request = (route, options) => {
+    received.push({ section: options.section, withBrief: options.messages.some(message => message.content?.includes("Advisory measurements only")) });
+    assert.equal(Object.hasOwn(options, "actionableBaseMessages"), false);
+    return request(route, options);
+  };
+  const result = await __contentMasterPipelineTestHooks.finaliseContentSnapshot(f.snapshot, claim, io);
+  assert.equal(result.synthesisState, "Complete");
+  assert.deepEqual(received.filter(x => x.withBrief).map(x => x.section), ["content-master-editorial-board-remediation"]);
+  assert.equal(calls.filter(x => x.startsWith("monthly-evidence-")).length, Object.keys(f.snapshot.sources).length);
+  const key = contentFinalisationKeys(f.snapshot.sessionId, f.snapshot.auditMonth).prefix + "/content-audit.json";
+  assert.equal(f.objects.get(key).value.actionableEvidence.observations[0].value, 2);
+});
+
+test("advisory context is dropped before provider reservation near the existing input ceiling", async () => {
+  const f = fixture();
+  await persistContentSourceSnapshot(f.snapshot, f.store);
+  const claim = await claimContentFinalisation(f.snapshot, f);
+  const request = budgetContentCouncilRequest(claim, async (_route, options) => options.messages);
+  const long = [{ role: "user", content: "x".repeat(CONTENT_FINALISATION_POLICY.maxInputCharacters - 13000) }];
+  await request("auditFinalReport", { max_tokens: 1, section: "fixture", messages: long });
+  const brief = [{ role: "user", content: "Existing evidence followed by the optional data" }];
+  const base = [{ role: "user", content: "Existing evidence" }];
+  const actual = await request("auditFinalReport", { max_tokens: 1, section: "fixture", messages: brief, actionableBaseMessages: base });
+  assert.deepEqual(actual, base);
+});

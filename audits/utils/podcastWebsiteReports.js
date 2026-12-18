@@ -527,7 +527,7 @@ ${report.auditType === TRANSCRIPT_AUDIT_TYPE ? renderEditorialQuality("Transcrip
 </html>`;
 }
 
-async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidence, findings, title }) {
+async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidence, findings, title, editorialWindow }) {
   const generatedAt = nowIso();
   const reportPrefix = buildAuditPrefix(auditType, sessionId);
   const counts = severityCounts(findings);
@@ -551,7 +551,9 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceOwner,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
-    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? {
+      editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" }, editorialWindow,
+    } : {}),
     executiveVerdict: {
       status: counts.critical || counts.high ? "Action required in AIMS/R2 generator lane" : findings.length ? "Monitor future-output guardrails" : "No material AIMS/R2 findings",
       summary: findings.length
@@ -590,7 +592,9 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceCoverage,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
-    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? {
+      editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" }, editorialWindow,
+    } : {}),
     executiveVerdict: report.executiveVerdict,
     findingCount: findings.length,
     ramsPolicy: report.ramsPolicy,
@@ -611,7 +615,9 @@ async function publishPodcastReport({ auditType, sourceOwner, sessionId, evidenc
     sourceCoverage,
     appliedSkillLenses: AIMS_AUDIT_SKILL_LENSES,
     skillLensSummary,
-    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? { editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" } } : {}),
+    ...(auditType === TRANSCRIPT_AUDIT_TYPE ? {
+      editorialQuality: evidence.editorialQuality || { status: "unavailable", mode: "advisory" }, editorialWindow,
+    } : {}),
     executiveVerdict: report.executiveVerdict,
     findingCount: findings.length,
     ramsPolicy: report.ramsPolicy,
@@ -663,6 +669,7 @@ export async function runPodcastTranscriptWebsiteReport(options = {}) {
     evidence,
     findings,
     title: "Podcast Transcript Website Report",
+    editorialWindow: { start: windowStart.toISOString(), end: windowEnd.toISOString() },
   });
   info("audit.podcast-transcript.complete", { sessionId, findings: findings.length, status: evidence.status });
   return result;
