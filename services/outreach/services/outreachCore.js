@@ -4,7 +4,7 @@ import net from "node:net";
 import { classifyEditorialEvidence } from "../utils/qualification.js";
 import { sharedDiscoveryQuotaEnabled } from "../../shared/utils/sharedDiscoveryProviderQuota.js";
 import { readSharedOpenPageRank, readSharedSerpOrganic } from "../../shared/utils/sharedDiscoveryProviders.js";
-
+import { resolveOpenPageRankFixie } from "../../shared/utils/openPageRankFixie.js";
 const http = axios.create({
   timeout: 15000,
   maxRedirects: 3,
@@ -289,12 +289,13 @@ async function getOpenPageRankLegacy(domain, client, apiKey) {
 }
 
 export async function getOpenPageRank(domain, { apiKey = OPENPAGERANK_KEY, client = http, sharedOptions } = {}) {
-  if (!apiKey) return null;
   if (sharedDiscoveryQuotaEnabled("openpagerank")) {
     const result = await readSharedOpenPageRank({ lane: "outreach", domain },
       { ...sharedOptions, apiKey, client, configured: undefined });
     return result.status === "observed" ? result.evidence : null;
   }
+
+  if (!apiKey || resolveOpenPageRankFixie().state !== "not_configured") return null;
 
   // New OPR keys use the current bearer-token bulk API. Existing legacy keys
   // remain usable during migration so outreach does not break on deployment.

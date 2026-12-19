@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolveOpenPageRankFixie } from "../services/shared/utils/openPageRankFixie.js";
 import {
   SHARED_DISCOVERY_APPROVAL_KEY, sharedDiscoveryCredentialFingerprint, sharedDiscoveryQuotaEnabled,
 } from "../services/shared/utils/sharedDiscoveryProviderQuota.js";
@@ -395,4 +396,90 @@ test("provider disabled after a shared reservation does not send or fall back", 
   await assert.rejects(serpLookup("public topic", { apiKey, client, sharedOptions: { store, now: () => NOW } }),
     { code: "guest_article_search_shared_quota_unavailable" });
   assert.equal(ledger(store).rows[0].state, "not_sent");
+});
+
+test("Fixie preserves TLS identity while using only independently pinned ingress", () => {
+  const env = {
+    OPENPAGERANK_FIXIE_HTTPS_URL: "https://fixie:synth-test-secret@mock-eu.usefixie.com:443/",
+    OPENPAGERANK_FIXIE_IPV4: "8.8.4.4",
+    OPENPAGERANK_FIXIE_PINNED_TLS_IPV4: "9.9.9.9",
+    OPENPAGERANK_FIXIE_API_KEY: "opr_live_" + "fixture_only_key",
+  };
+  assert.equal(resolveOpenPageRankFixie({}).state, "not_configured");
+  for (const edits of [
+    { OPENPAGERANK_FIXIE_IPV4: "127.0.0.1" },
+    { OPENPAGERANK_FIXIE_PINNED_TLS_IPV4: undefined },
+    { OPENPAGERANK_FIXIE_PINNED_TLS_IPV4: "169.254.169.254" },
+    { OPENPAGERANK_FIXIE_HTTPS_URL: env.OPENPAGERANK_FIXIE_HTTPS_URL.replace("https:", "http:") },
+    { OPENPAGERANK_FIXIE_HTTPS_URL: env.OPENPAGERANK_FIXIE_HTTPS_URL.replace("usefixie.com", "usefixie.com.example.net") },
+    { OPENPAGERANK_FIXIE_API_KEY: "legacy-key" },
+  ]) {
+    assert.equal(resolveOpenPageRankFixie({ ...env, ...edits }).state, "invalid");
+  }
+  const fixed = resolveOpenPageRankFixie(env);
+  assert.equal(fixed.state, "ready");
+  assert.notEqual(fixed.fingerprint, resolveOpenPageRankFixie({ ...env, OPENPAGERANK_FIXIE_IPV4: "8.8.8.8" }).fingerprint);
+  const agent = fixed.makeAgent();
+  try {
+    assert.equal(agent.proxy.username, "");
+    assert.equal(agent.proxy.password, "");
+    assert.equal(agent.connectOpts.servername, "mock-eu.usefixie.com");
+    assert.equal(agent.connectOpts.rejectUnauthorized, true);
+    agent.connectOpts.lookup(agent.proxy.hostname, { all: true }, (error, result) => {
+      assert.ifError(error);
+      assert.deepEqual(result, [{ address: env.OPENPAGERANK_FIXIE_PINNED_TLS_IPV4, family: 4 }]);
+    });
+    agent.connectOpts.lookup("unrelated.example.com", {}, error => assert.ok(error));
+  } finally { agent.destroy(); }
+});
+
+test("fixed OpenPageRank requires exact egress evidence and shared quota before each HTTPS request", async t => {
+  const env = {
+    OPENPAGERANK_FIXIE_HTTPS_URL: "https://fixie:synthetic-test-value@mock-eu.usefixie.com:443/",
+    OPENPAGERANK_FIXIE_IPV4: "8.8.4.4",
+    OPENPAGERANK_FIXIE_PINNED_TLS_IPV4: "9.9.9.9",
+    OPENPAGERANK_FIXIE_API_KEY: "opr_live_" + "fixture_only_key",
+  };
+  const saved = Object.fromEntries(Object.keys(env).map(name => [name, process.env[name]]));
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  const fixed = resolveOpenPageRankFixie(env);
+  const makePolicy = edits => policy({ provider: "openpagerank", operation: "current-bulk",
+    credential: fixed.credential, edits: { fixedEgressFingerprint: fixed.fingerprint, ...edits } });
+  const input = { lane: "website", domain: websiteDomain, approvalRef };
+  let sends = 0;
+  let store;
+  const client = { async post(url, body, request) {
+    sends += 1;
+    assert.equal(url, "https://openpagerank.keywordseverywhere.com/v1/domains/bulk");
+    assert.equal(request.proxy, false);
+    assert.equal(request.maxRedirects, 0);
+    assert.equal(request.maxContentLength, 65536);
+    assert.equal(request.headers.Authorization, "Bearer " + fixed.credential);
+    assert.equal(request.httpsAgent.connectOpts.servername, "mock-eu.usefixie.com");
+    assert.equal(ledger(store).rows[0].state, "reserved");
+    assert.deepEqual(body, { domains: [websiteDomain], include_history: false });
+    return { data: { results: [{ domain: websiteDomain, found: true, open_page_rank: 3, rank: 200 }] } };
+  }, async get() { assert.fail("Direct or legacy fallback"); } };
+  for (const edits of [
+    { fixedEgressFingerprint: undefined },
+    { fixedEgressFingerprint: "f".repeat(64) },
+    { windowEnd: "2027-01-31T00:00:00Z" },
+    { verifiedFreeCycleCap: 500, verifiedFreeRemaining: 500, allocations: { website: 50, outreach: 51 } },
+  ]) {
+    store = storeFixture(makePolicy(edits));
+    assert.equal((await readSharedOpenPageRank(input, options(store, client))).status, "unavailable");
+    assert.equal(ledger(store), undefined);
+  }
+  store = storeFixture(makePolicy());
+  assert.equal((await readSharedOpenPageRank(input, { ...options(store, client), configured: false })).status, "unavailable");
+  assert.equal(await getOpenPageRank(websiteDomain, { apiKey: oprKey, client }), null);
+  assert.equal(sends, 0);
+  assert.deepEqual((await readSharedOpenPageRank(input, options(store, client))).evidence, { page_rank_decimal: 3, rank: 200 });
+  assert.equal((await readSharedOpenPageRank({ ...input, lane: "outreach" }, options(store, client))).cache, "shared-reuse");
+  assert.equal(sends, 1);
 });

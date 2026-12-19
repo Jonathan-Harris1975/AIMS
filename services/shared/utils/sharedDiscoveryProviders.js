@@ -1,7 +1,7 @@
 import axios from "axios";
 import net from "node:net";
 import { runSharedDiscoveryProvider, sharedDiscoveryRequestKey } from "./sharedDiscoveryProviderQuota.js";
-
+import { OPEN_PAGE_RANK_BASE, resolveOpenPageRankFixie } from "./openPageRankFixie.js";
 const http = axios.create({ timeout: 15_000, maxRedirects: 0, maxContentLength: 2_000_000, maxBodyLength: 8_192 });
 const caps = { maxRedirects: 0, maxContentLength: 2_000_000, maxBodyLength: 8_192 };
 const unavailable = reason => ({ status: "unavailable", reason });
@@ -124,13 +124,26 @@ export async function readSharedOpenPageRank({ lane, domain, approvalRef }, {
   currentBase = process.env.OPENPAGERANK_API_BASE || "https://openpagerank.keywordseverywhere.com", ...options
 } = {}) {
   const clean = requestDomain(domain);
+  const fixed = resolveOpenPageRankFixie();
+  if (fixed.state === "invalid") return unavailable("shared_authority_egress_invalid");
+  if (fixed.state === "ready") apiKey = fixed.credential;
   const operation = authorityOperation(apiKey);
   if (!clean || (operation === "current-bulk" && currentBase.replace(/\/+$/, "") !== "https://openpagerank.keywordseverywhere.com")) {
     return unavailable("shared_authority_request_invalid");
   }
   return runSharedDiscoveryProvider({
     provider: "openpagerank", operation, lane, identity: [clean], credential: apiKey, approvalRef,
-    send: async () => operation === "current-bulk"
+    fixedEgressFingerprint: fixed.fingerprint,
+    send: fixed.state === "ready" ? async () => {
+      // No ambient proxy, redirect, direct connection or alternate endpoint.
+      const agent = fixed.makeAgent();
+      try {
+        return (await client.post(OPEN_PAGE_RANK_BASE + "/v1/domains/bulk", { domains: [clean], include_history: false }, {
+          ...caps, timeout: 9000, signal: AbortSignal.timeout(10000), maxContentLength: 64 * 1024,
+          httpsAgent: agent, proxy: false, headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        })).data;
+      } finally { agent.destroy(); }
+    } : async () => operation === "current-bulk"
       ? (await client.post("https://openpagerank.keywordseverywhere.com/v1/domains/bulk", { domains: [clean], include_history: false },
         { ...caps, headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" } })).data
       : (await client.get("https://openpagerank.com/api/v1.0/getPageRank", {

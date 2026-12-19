@@ -52,7 +52,7 @@ function timestamp(value) {
   return Number.isSafeInteger(n) && new Date(n).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z") ? n : null;
 }
 
-export function parseSharedDiscoveryApproval(value, { provider, operation, credential, now }) {
+export function parseSharedDiscoveryApproval(value, { provider, operation, credential, now, fixedEgressFingerprint }) {
   if (!permittedSurface(provider, operation) || !credentialValid(credential) || !Number.isSafeInteger(now) ||
       value?.schemaVersion !== APPROVAL_SCHEMA || !Array.isArray(value.providers) || value.providers.length > 2) return null;
   const candidates = value.providers.filter(row => row?.provider === provider);
@@ -82,6 +82,14 @@ export function parseSharedDiscoveryApproval(value, { provider, operation, crede
       row.allowedWebsiteRequestKeys.length > allocations.website ||
       new Set(row.allowedWebsiteRequestKeys).size !== row.allowedWebsiteRequestKeys.length ||
       !row.allowedWebsiteRequestKeys.every(hex)) return null;
+  if (fixedEgressFingerprint !== undefined) {
+    const window = new Date(start);
+    const utcMonthStart = Date.UTC(window.getUTCFullYear(), window.getUTCMonth(), 1);
+    const utcMonthEnd = Date.UTC(window.getUTCFullYear(), window.getUTCMonth() + 1, 1);
+    if (provider !== "openpagerank" || operation !== "current-bulk" ||
+        !hex(fixedEgressFingerprint) || row.fixedEgressFingerprint !== fixedEgressFingerprint ||
+        start !== utcMonthStart || end !== utcMonthEnd || allocations.website + allocations.outreach > 100) return null;
+  }
   // Use normalized fields for revocation/refresh checking after reservation.
   return { provider, operation, start, end, checked, expires, accountRef: row.accountRef,
     credentialFingerprint: row.credentialFingerprint, allowanceEvidenceRef: row.allowanceEvidenceRef,
@@ -231,7 +239,7 @@ async function readRetained({ store, policy, row, validateRetained, now }) {
 }
 
 export async function runSharedDiscoveryProvider({
-  provider, operation, lane, identity, credential, approvalRef, send, project, validateRetained,
+  provider, operation, lane, identity, credential, approvalRef, send, project, validateRetained, fixedEgressFingerprint,
 }, {
   configured, store = privateSharedDiscoveryStore, now = Date.now,
 } = {}) {
@@ -243,7 +251,7 @@ export async function runSharedDiscoveryProvider({
   const getPolicy = async () => {
     if (!enabled()) return null;
     const stored = await store.read(SHARED_DISCOVERY_APPROVAL_KEY);
-    const policy = parseSharedDiscoveryApproval(stored?.value, { provider, operation, credential, now: now() });
+    const policy = parseSharedDiscoveryApproval(stored?.value, { provider, operation, credential, now: now(), fixedEgressFingerprint });
     return enabled() && eligible(policy, lane, requestKey, approvalRef) ? policy : null;
   };
   const ledgerKey = `${ROOT}/ledger/${provider}.json`;
