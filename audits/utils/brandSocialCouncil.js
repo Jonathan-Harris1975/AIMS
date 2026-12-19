@@ -3,6 +3,7 @@ import { AUDIT_COUNCILS } from "./auditCouncilGovernance.js";
 import { loadPublishingEvidence } from "./brandSocialPublishingEvidence.js";
 import { refreshPublishingOutcomes } from "../../services/social/publishingOutcomes.js";
 import crypto from "node:crypto";
+import { lastClosedBrandMonth, readBrandIntelligence } from "../../services/brand-intelligence/monthlyEvidence.js";
 import { buildAuditPrefix } from "./auditPaths.js";
 import {
   auditKeyFromPublicUrl,
@@ -10,6 +11,7 @@ import {
   publishAuditLatest,
   publishAuditText,
   readAuditJson,
+  readBoundedAuditJson,
 } from "./publishAuditArtifacts.js";
 
 const AUDIT_TYPE = "brand-social-council";
@@ -608,6 +610,25 @@ function renderFindings(findings = []) {
         " | "))}</p><p><strong>Outcome:</strong> ${escapeHtml(finding.requiredOutcome)}</p><p><strong>Verification:</strong> ${escapeHtml(finding.verificationMethod)}</p></article>`).join("\n");
 }
 
+function renderBrandIntelligence(report) {
+  if (!report) return "";
+  const countOrMissing = (value) => typeof value === "number" ? escapeHtml(value) : "Unavailable";
+  const rows = report.brands.flatMap(brand => brand.sources.filter(row => row.status !== "unavailable")
+    .map(row => "<tr><td>" + [brand.label, row.metric, countOrMissing(row.value), countOrMissing(row.delta), row.status]
+      .map(escapeHtml).join("</td><td>") + "</td></tr>")).join("");
+  const opportunityCount = countOrMissing(report.opportunities.qualifiedForReview);
+  const facebookCount = countOrMissing(report.facebookGroups.posted);
+  const coverage = escapeHtml(report.status);
+  const retained = report.retainedPodcastCatalogue;
+  const catalogue = retained ? "<p>Separate 90-day Podcast Index catalogue sample: " + countOrMissing(retained.observedComparableCompetitors) +
+    " of " + countOrMissing(retained.eligibleCompetitors) + " comparable shows observed on " + escapeHtml(retained.date) + ".</p>" : "";
+  return "<section><h2>Brand intelligence (advisory)</h2><p>UTC month: " + escapeHtml(report.month) + "; coverage: "
+    + coverage + ".</p>" + (rows ? "<table><thead><tr><th>Brand</th><th>Measure</th><th>Observed</th><th>Change</th><th>Coverage</th></tr></thead><tbody>"
+      + rows + "</tbody></table>" : "<p>No approved comparable measurements are available.</p>")
+    + "<p>Qualified opportunities for human review: " + opportunityCount + ". Facebook groups: " + facebookCount
+    + " verified manually posted items. No automatic outreach or group posting.</p>" + catalogue + "</section>";
+}
+
 export function renderBrandSocialCouncilHtml(report) {
   const scores = obj(report.scores);
   return `<!doctype html>
@@ -644,6 +665,7 @@ ${renderEditorialQuality("Social editorial evidence", report.editorialQuality)}
   report.publishingReliability?.limitations).map(note => `<li>${escapeHtml(note)}</li>`).join("")}</ul>
 <p>Original slots and actual destination publication observations:</p><pre>${escapeHtml(JSON.stringify(report.publishingReliability?.publishingSlo || {
   status: "unavailable" }, null, 2))}</pre></section>
+${renderBrandIntelligence(report.brandIntelligence)}
 <section><h2>RAMS policy</h2><p>${escapeHtml(report.ramsPolicy.reason)}</p></section>
 <section><h2>RAMS-readable findings</h2>${renderFindings(report.findings)}</section>
 <section><h2>Source coverage</h2><pre>${escapeHtml(JSON.stringify(report.coverage, null, 2))}</pre></section>
@@ -683,6 +705,8 @@ export async function runBrandSocialCouncilReport(options = {}) {
     }
   }
   const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle, publishing });
+  const now = Date.now();
+  report.brandIntelligence = await readBrandIntelligence({ month: lastClosedBrandMonth(now), now, read: readBoundedAuditJson });
   const html = renderBrandSocialCouncilHtml(report);
   const appendix = repositoryIssueAppendix(report);
   const summary = {
