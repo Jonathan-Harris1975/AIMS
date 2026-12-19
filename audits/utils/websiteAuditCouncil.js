@@ -1,3 +1,4 @@
+import { buildCouncilEvidenceOwnership } from "./councilEvidenceOwnership.js";
 import { AUDIT_COUNCILS, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
   hasCanonicalCouncilSeats, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
 import { applyWebsiteMeasurementLimits, compactWebsiteMeasurement } from "./websiteAuditMeasuredEvidence.js";
@@ -909,7 +910,8 @@ synthesis directly from the retained source ledgers without inventing evidence. 
 }
 
 function retainWebsiteFindings(report, sources) {
-  return finaliseWebsiteEvidence(retainAuditSourceFindings(report, sources), sources);
+  return { ...finaliseWebsiteEvidence(retainAuditSourceFindings(report, sources), sources),
+    evidenceOwnership: buildCouncilEvidenceOwnership("website", sources) };
 }
 
 export async function runWebsiteAuditCouncil(stageReports, {
