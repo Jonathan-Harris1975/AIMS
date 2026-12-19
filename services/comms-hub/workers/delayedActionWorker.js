@@ -385,6 +385,13 @@ export class CommsHubDelayedActionWorker {
     const output = [];
     try {
       await this.context.operationsRepository.ensurePendingNotificationEmailActions?.({ at: new Date().toISOString() });
+      const tick = new Date();
+      if (isWithinBusinessHours(tick, businessHoursPolicy(this.context.config))) {
+        await this.context.operationsRepository.expediteLegacyFirstReplies?.({
+          at: tick.toISOString(),
+          before: new Date(tick.getTime() - 60 * 60_000).toISOString(),
+        });
+      }
       for (let i = 0; i < (limit || this.context.config.delayedActionBatchSize); i += 1) {
         const now = new Date();
         const item = await this.context.operationsRepository.claimDelayedAction({

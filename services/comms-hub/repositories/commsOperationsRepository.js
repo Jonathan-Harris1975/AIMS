@@ -632,6 +632,41 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return rows(result);
   }
 
+  // Advance only never-attempted, unleased first replies created by the old
+  // scheduler. Keep the original idempotency key and all send-time checks.
+  async expediteLegacyFirstReplies({ at, before }) {
+    const result = await this.d1.query(
+      `UPDATE comms_hub_delayed_actions
+          SET due_at = ?, next_attempt_at = ?, updated_at = ?
+        WHERE created_by = 'business-reply-scheduler'
+          AND action_type IN ('reply_draft','email_reply','form_reply')
+          AND status = 'scheduled' AND attempts = 0
+          AND lease_owner IS NULL AND lease_expires_at IS NULL
+          AND created_at <= ? AND due_at > ? AND next_attempt_at = due_at
+          AND julianday(due_at) - julianday(created_at) > 1.0 / 24
+          AND NOT EXISTS (
+            SELECT 1 FROM comms_hub_messages m
+            WHERE m.conversation_id = comms_hub_delayed_actions.conversation_id
+              AND m.direction = 'outbound' AND m.created_at >= comms_hub_delayed_actions.created_at
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM comms_hub_autonomy_outcomes o
+            WHERE o.conversation_id = comms_hub_delayed_actions.conversation_id
+              AND o.outcome = 'held_for_review'
+          )
+          AND EXISTS (
+            SELECT 1 FROM comms_hub_conversations c
+            LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
+            WHERE c.id = comms_hub_delayed_actions.conversation_id
+              AND c.channel IN ('email','form') AND c.status = 'open'
+              AND COALESCE(et.account_key, '') NOT IN ('admin','newsletter')
+          )
+        RETURNING id`,
+      [at, at, at, before, at]
+    );
+    return rows(result);
+  }
+
   async claimDelayedAction({ workerId, now, leaseExpiresAt }) {
     const result = await this.d1.query(
       `UPDATE comms_hub_delayed_actions

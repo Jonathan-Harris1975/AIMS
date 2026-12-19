@@ -33,7 +33,7 @@ Routine Comms Hub model routing is free-first but availability-first: production
 
 ## Business-hours policy
 
-The first substantive AIMS email response and the processed Jotform reply are scheduled **2-3 calendar days after the first inbound message**. A target falling on Saturday or Sunday rolls forward to Monday. Delivery is restricted to **Monday-Friday, 09:00-17:00 Europe/London**, and the delayed-action worker re-checks that window at execution time.
+The first substantive AIMS email response and processed Jotform reply target **30–45 minutes** during the established delivery window. Scheduled first replies use a deterministic 30–45 minute target from receipt, reserving time for polling and processing; aged replies become due promptly. Delivery remains restricted to **Monday-Friday, 09:00-17:00 Europe/London**, with the next business opening for out-of-hours messages. The worker advances unattempted legacy first replies without changing their idempotency keys or send-time controls. Email and social polling are capped at 15 minutes and delayed-action polling at five minutes. These are response objectives, not permission to bypass holds or provider limits.
 
 Human takeover uses the same weekday 09:00-17:00 window. Inside the window CogniPal can proactively request a live hand-off when confidence, dissatisfaction or safety logic requires Jonathan. Outside the window CogniPal and supported DM flows direct the visitor to the verified Contact Me Jotform; conversational callback-email capture is disabled by default.
 
@@ -44,8 +44,7 @@ Primary controls include:
 - `COMMS_HUB_BUSINESS_END_HOUR=17`
 - `COMMS_HUB_EMAIL_INITIAL_REPLY_DELAY_ENABLED=true`
 - `COMMS_HUB_FORM_REPLY_DELAY_ENABLED=true`
-- `COMMS_HUB_REPLY_DELAY_MIN_DAYS=2`
-- `COMMS_HUB_REPLY_DELAY_MAX_DAYS=3`
+- Legacy `COMMS_HUB_REPLY_DELAY_MIN_DAYS` / `COMMS_HUB_REPLY_DELAY_MAX_DAYS` remain accepted for configuration compatibility but no longer determine first-reply due times.
 - `COMMS_HUB_HUMAN_HANDOFF_BUSINESS_HOURS_ONLY=true`
 - `COMMS_HUB_CALLBACK_EMAIL_CAPTURE_ENABLED=false`
 - `COMMS_HUB_AUTO_SEND_ENABLED=true`

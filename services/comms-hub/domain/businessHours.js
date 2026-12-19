@@ -144,6 +144,20 @@ export function ensureFutureBusinessTime(target, {
   return nextBusinessOpening(now, { timeZone, startHour, endHour });
 }
 
+// The first-response target is elapsed time, not calendar days.  Allow a
+// deterministic 30–45 minute window and reserve the balance of the hour
+// for polling, processing and dispatch. Existing business-hour rules remain.
+export function timelyBusinessReplyAt({ receivedAt, seed, now = new Date(), ...policy } = {}) {
+  const received = new Date(receivedAt);
+  const current = new Date(now);
+  if (!Number.isFinite(received.getTime()) || !Number.isFinite(current.getTime())) {
+    throw new TypeError('Valid receivedAt and now are required.');
+  }
+  const minutes = 30 + (stableNumber(seed || received.toISOString(), 'reply-minutes') % 16);
+  const target = new Date(received.getTime() + minutes * 60_000);
+  return ensureFutureBusinessTime(nextBusinessOpening(target, policy), policy, current);
+}
+
 export function businessHoursPolicy(config = {}) {
   return Object.freeze({
     timeZone: config.businessTimeZone || 'Europe/London',

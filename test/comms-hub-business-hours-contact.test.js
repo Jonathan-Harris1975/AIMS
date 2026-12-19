@@ -119,8 +119,10 @@ test('first email response is scheduled instead of sent immediately', async () =
   assert.equal(result.scheduled, true);
   assert.equal(scheduled[0].actionType, 'email_reply');
   const parts = londonParts(result.dueAt);
-  assert.equal(parts.weekday, 'Mon');
+  assert.equal(parts.weekday, 'Fri');
   assert.ok(Number(parts.hour) >= 9 && Number(parts.hour) < 17);
+  assert.ok(Date.parse(result.dueAt) - Date.parse('2026-08-14T10:00:00.000Z') >= 30 * 60_000);
+  assert.ok(Date.parse(result.dueAt) - Date.parse('2026-08-14T10:00:00.000Z') <= 45 * 60_000);
 });
 
 test('processed Jotform response uses the same delayed weekday business-hours rule', async () => {
@@ -130,8 +132,10 @@ test('processed Jotform response uses the same delayed weekday business-hours ru
   assert.equal(result.scheduled, true);
   assert.equal(scheduled[0].actionType, 'form_reply');
   const parts = londonParts(result.dueAt);
-  assert.equal(parts.weekday, 'Mon');
+  assert.equal(parts.weekday, 'Fri');
   assert.ok(Number(parts.hour) >= 9 && Number(parts.hour) < 17);
+  assert.ok(Date.parse(result.dueAt) - Date.parse('2026-08-14T10:00:00.000Z') >= 30 * 60_000);
+  assert.ok(Date.parse(result.dueAt) - Date.parse('2026-08-14T10:00:00.000Z') <= 45 * 60_000);
 });
 
 for (const { at, inHours } of [
