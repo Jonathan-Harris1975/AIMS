@@ -25,7 +25,7 @@ import {
 import { podcastRepairFingerprint } from "./podcastRepairRecovery.js";
 import { info, warn } from "../../logger.js";
 import { readPublishingOutcomes, refreshPublishingOutcomes } from "../social/publishingOutcomes.js";
-
+import { makeCommercialMonthlyHandler } from "../commercial-intelligence/readMonthly.js";
 const router = express.Router();
 let podcastGrowthSnapshotInFlight = null;
 
@@ -1033,5 +1033,7 @@ router.get("/visual-quality/evidence", async (_req, res) => {
 router.get("/excellence", (_req, res) => {
   res.status(200).json({ ok: true, ...getOperationalExcellenceSnapshot() });
 });
+
+router.get("/commercial-intelligence/monthly", makeCommercialMonthlyHandler());
 
 export default router;
