@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { BRAND_REVIEW_QUEUE_KEY, actionableReviewRows, enqueueBrandOpportunityReview, readReviewQueue,
+  summariseReviewQueue, validateReviewQueue } from "../outreach/intelligence/brandReviewQueue.js";
+import { collectNativeBrandMeasurements } from "./nativeCollection.js";
 
 const schema = 1;
 const dayMs = 86400000;
@@ -8,6 +11,9 @@ const stamp = z.iso.datetime();
 const ref = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{7,119}$/);
 const brandIds = ["jonathan-harris", "turings-torch", "ai-edge", "ebook-portfolio"];
 const brandLabels = ["Jonathan Harris", "Turing's Torch", "AI Edge", "eBook portfolio"];
+const retainedPodcastPeers = new Map([
+  [1502782720, "Last Week in AI"], [1855859615, "AI in the UK"], [1680633614, "The AI Daily Brief"],
+]);
 const specs = Object.freeze({
   "brand-mentions": ["Brand mentions", "Verified public mentions", "mentions", "public_primary_evidence"],
   "social": ["Owned social", "Published posts with a verified receipt", "posts", "owned_provider_receipt"],
@@ -46,6 +52,22 @@ const facebook = z.strictObject({
   posts: z.array(z.strictObject({ id: ref, urlVerified: z.literal(true), engagementActions: count.nullable() })).max(maximumRows),
   moderation: z.array(z.strictObject({ id: ref, action: z.enum(["approved", "removed", "declined"]) })).max(maximumRows),
 });
+const nativeSchema = "aims-brand-intelligence-native/v1";
+const nativeApproval = z.strictObject({
+  schemaVersion: z.literal("aims-brand-native-collection-approval/v1"),
+  month: z.string().regex(monthPattern),
+  reference: ref, status: z.literal("approved"),
+  approvedAt: stamp, expiresAt: stamp,
+  sources: z.array(z.enum(["podcast", "newsletter", "social", "website"])).min(1).max(4),
+});
+const nativeSnapshot = z.strictObject({
+  schemaVersion: z.literal(nativeSchema), month: z.string().regex(monthPattern),
+  observedAt: stamp, measurements: z.array(measurement).min(1).max(4),
+  approvalReceipts: z.array(z.strictObject({
+    measurement: z.enum(["podcast/turings-torch", "social/jonathan-harris", "newsletter/ai-edge", "seo/jonathan-harris"]),
+    reference: ref, approvedAt: stamp, expiresAt: stamp, capturedAt: stamp,
+  })).min(1).max(4),
+});
 const ledger = z.strictObject({
   schemaVersion: z.literal("aims-brand-intelligence-input/v1"),
   month: z.string().regex(monthPattern),
@@ -54,6 +76,9 @@ const ledger = z.strictObject({
   collectedAt: stamp,
   authorization: z.strictObject({ status: z.literal("approved"), reference: ref }),
   measurements: z.array(measurement).max(80),
+  outreachReviewApproval: z.strictObject({
+    status: z.literal("approved_for_internal_review"), reference: ref, approvedAt: stamp, expiresAt: stamp,
+  }).optional(),
   opportunities: z.strictObject({ coverage: z.enum(["complete", "partial"]), evidenceRef: ref,
     rows: z.array(opportunity).max(maximumRows) }).optional(),
   facebookGroups: facebook.optional(),
@@ -73,6 +98,54 @@ export function brandInputKey(month) {
 }
 const distinct = (rows, key) => new Set(rows.map(key)).size === rows.length;
 const measurementKey = row => row.source + "/" + row.brand;
+const nativeKeys = {
+  "podcast/turings-torch": ["turing-torch-rss", "turing-torch-r2-feed-present-v1", "partial"],
+  "social/jonathan-harris": ["brand-social-retained", "verified-owned-social-destinations-v1", "partial"],
+  "newsletter/ai-edge": ["ai-edge-campaign-receipts", "ai-edge-fully-dispatched-campaigns-v1", "partial"],
+  "seo/jonathan-harris": ["website-council-owned-search", "owned-search-console-site-provider-month-v1", "complete"],
+};
+export function brandNativeKey(month) {
+  return brandMonthBounds(month) ? "audits/brand-social-council/intelligence/native/" + month + ".json" : null;
+}
+export function brandNativeApprovalKey(month) {
+  return brandMonthBounds(month) ? "audits/brand-social-council/intelligence/approvals/" + month + ".json" : null;
+}
+function validateNativeApproval(input, month, now) {
+  const bounds = brandMonthBounds(month);
+  const parsed = nativeApproval.safeParse(input);
+  if (!bounds || !parsed.success) return null;
+  const a = parsed.data;
+  const approved = Date.parse(a.approvedAt), expiry = Date.parse(a.expiresAt);
+  return a.month === month && approved >= bounds.start && approved <= now && expiry > now &&
+    expiry <= bounds.end + 62 * dayMs && distinct(a.sources, value => value) ? a : null;
+}
+function validateNativeSnapshot(input, month, now) {
+  const bounds = brandMonthBounds(month);
+  const parsed = nativeSnapshot.safeParse(input);
+  if (!bounds || !parsed.success) return null;
+  const value = parsed.data;
+  if (value.month !== month || Date.parse(value.observedAt) < bounds.end || Date.parse(value.observedAt) > now ||
+      !distinct(value.measurements, measurementKey) ||
+      value.approvalReceipts.length !== value.measurements.length ||
+      !distinct(value.approvalReceipts, receipt => receipt.measurement)) return null;
+  for (const receipt of value.approvalReceipts) {
+    const approved = Date.parse(receipt.approvedAt), captured = Date.parse(receipt.capturedAt), expiry = Date.parse(receipt.expiresAt);
+    if (approved < bounds.start || captured < bounds.end || captured > Date.parse(value.observedAt) ||
+        approved > captured || expiry <= captured || expiry > bounds.end + 62 * dayMs) return null;
+  }
+  return value.measurements.every(row => {
+    const rule = nativeKeys[measurementKey(row)];
+    return rule && value.approvalReceipts.some(receipt => receipt.measurement === measurementKey(row)) &&
+      row.sourceRef === rule[0] + ":" + month && row.comparisonKey === rule[1] && row.coverage === rule[2] &&
+      row.methodology === specs[row.source][3] && (row.coverage !== "partial" || row.value > 0);
+  }) ? value : null;
+}
+function collectionSummary(native) {
+  if (!native) return { status: "unavailable", observedAt: null };
+  const complete = native.measurements.length === Object.keys(nativeKeys).length &&
+    native.measurements.every(row => row.coverage === "complete");
+  return { status: complete ? "complete" : "partial", observedAt: native.observedAt };
+}
 const after = (a, b) => Date.parse(a) > b;
 const safeActual = (row, bounds) => row.status === "observed"
   ? row.outcomeEvidence === undefined && row.outcomeObservedAt === undefined
@@ -96,6 +169,12 @@ export function validateBrandLedger(input, month, now = Date.now()) {
       row.opportunities.rows.some(o => o.corroboration === o.sourceEvidence || !safeActual(o, bounds)))) return null;
   if (row.facebookGroups && (!distinct(row.facebookGroups.posts, p => p.id) ||
       !distinct(row.facebookGroups.moderation, m => m.id))) return null;
+  if (row.outreachReviewApproval) {
+    const a = row.outreachReviewApproval;
+    if (a.reference.toLowerCase() === row.authorization.reference.toLowerCase() ||
+        Date.parse(a.approvedAt) < Date.parse(row.collectedAt) || Date.parse(a.approvedAt) > +new Date(now) ||
+        Date.parse(a.expiresAt) <= Date.parse(a.approvedAt) || Date.parse(a.expiresAt) > bounds.end + 62 * dayMs) return null;
+  }
   return row;
 }
 
@@ -130,16 +209,25 @@ function latestPodcastObservation(snapshot, expectedDay) {
       !Number.isFinite(instant) || new Date(instant).toISOString().slice(0, 10) !== expectedDay ||
       own?.appleCollectionId !== 1862839712 || snapshot?.intelligence?.schemaVersion !== "podcast-intelligence/v1" ||
       Date.parse(snapshot.intelligence.observedAt) !== instant || catalogue?.provider !== "podcast-index" || !Array.isArray(catalogue.rows)) return null;
-  const enrolled = new Set([1502782720, 1855859615, 1680633614]);
   const observed = new Set(catalogue.rows.filter(r => r?.role === "competitor" && r.status === "observed" &&
-    r.sampleCapped === false && enrolled.has(r.id)).map(r => r.id));
-  return observed.size ? { date: expectedDay, observedComparableCompetitors: observed.size, eligibleCompetitors: enrolled.size,
-    windowDays: 90, status: observed.size === enrolled.size ? "available" : "partial" } : null;
+    r.sampleCapped === false && retainedPodcastPeers.has(r.id)).map(r => r.id));
+  if (!observed.size) return null;
+  const samples = [];
+  for (const [id] of retainedPodcastPeers) {
+    const rows = catalogue.rows.filter(row => row?.id === id);
+    if (rows.length !== 1 || !observed.has(id)) continue;
+    const row = rows[0];
+    if (!Number.isSafeInteger(row.episodeCount) || row.episodeCount < 1 || row.episodeCount > 29 ||
+        Date.parse(row.windowEnd) !== instant || Date.parse(row.windowStart) !== instant - 90 * dayMs) continue;
+    samples.push({ id, episodeCount: row.episodeCount });
+  }
+  return { date: expectedDay, observedComparableCompetitors: observed.size, eligibleCompetitors: retainedPodcastPeers.size,
+    windowDays: 90, status: observed.size === retainedPodcastPeers.size ? "available" : "partial", samples };
 }
-const blankPrior = new Map();
-function report({ current, prior, month, bounds, podcast }) {
-  const measured = current ? new Map(current.measurements.map(row => [measurementKey(row), row])) : blankPrior;
-  const priorMeasured = prior ? new Map(prior.measurements.map(row => [measurementKey(row), row])) : blankPrior;
+function report({ current, prior, month, bounds, podcast, earlierPodcast, native, earlierNative, reviewQueue, now }) {
+  // Approved, period-matched manual rows remain authoritative where supplied.
+  const measured = new Map([...(native?.measurements || []), ...(current?.measurements || [])].map(row => [measurementKey(row), row]));
+  const priorMeasured = new Map([...(earlierNative?.measurements || []), ...(prior?.measurements || [])].map(row => [measurementKey(row), row]));
   const values = [];
   const brands = brandIds.map((brand, i) => ({
     id: brand, label: brandLabels[i],
@@ -155,6 +243,16 @@ function report({ current, prior, month, bounds, podcast }) {
       return { id, label, status, metric, unit, methodology, value, previousValue, delta: comparable ? value - previousValue : null };
     }),
   }));
+  for (const sample of podcast?.samples || []) {
+    const earlier = earlierPodcast?.samples?.find(row => row.id === sample.id);
+    const previousValue = earlier?.episodeCount ?? null;
+    brands.push({
+      id: "podcast-index-peer-" + sample.id, label: retainedPodcastPeers.get(sample.id),
+      sources: [{ id: "podcast-index-episodes", label: "Podcast Index peer sample", status: "partial",
+        metric: "Episodes in a rolling 90-day catalogue sample", unit: "episodes", methodology: "podcast-index-catalogue-sample",
+        value: sample.episodeCount, previousValue, delta: previousValue === null ? null : sample.episodeCount - previousValue }],
+    });
+  }
   const opportunities = summariseReview(current?.opportunities);
   const facebookGroups = summariseFacebook(current?.facebookGroups);
   const sources = sourceIds.map(id => {
@@ -168,6 +266,7 @@ function report({ current, prior, month, bounds, podcast }) {
   return { schemaVersion: schema, month, status,
     periodStart: new Date(bounds.start).toISOString(), periodEnd: new Date(bounds.end).toISOString(),
     brands, opportunities, facebookGroups, sources, retainedPodcastCatalogue: podcast,
+    collection: collectionSummary(native), handoff: summariseReviewQueue(reviewQueue, current, now),
   };
 }
 
@@ -181,11 +280,92 @@ export async function readBrandIntelligence({ month, now = Date.now(), read } = 
   if (!bounds || !Number.isFinite(instant) || bounds.end > instant) return null;
   const signal = AbortSignal.timeout(2000);
   const day = new Date(bounds.end - dayMs).toISOString().slice(0, 10);
-  const [input, previous, snapshot] = await Promise.all([
+  const priorDay = new Date(bounds.start - dayMs).toISOString().slice(0, 10);
+  const [input, previous, snapshot, earlierSnapshot, native, earlierNative, reviewQueue] = await Promise.all([
     boundedRead(read, brandInputKey(month), signal),
     boundedRead(read, brandInputKey(bounds.prior), signal),
     boundedRead(read, "audits/podcast-growth/discovery/" + day + ".json", signal),
+    boundedRead(read, "audits/podcast-growth/discovery/" + priorDay + ".json", signal),
+    boundedRead(read, brandNativeKey(month), signal),
+    boundedRead(read, brandNativeKey(bounds.prior), signal),
+    readReviewQueue(read, instant, signal),
   ]);
   return report({ current: validateBrandLedger(input, month, now), prior: validateBrandLedger(previous, bounds.prior, now),
-    podcast: latestPodcastObservation(snapshot, day), bounds, month });
+    podcast: latestPodcastObservation(snapshot, day), earlierPodcast: latestPodcastObservation(earlierSnapshot, priorDay),
+    native: validateNativeSnapshot(native, month, instant),
+    earlierNative: validateNativeSnapshot(earlierNative, bounds.prior, instant), reviewQueue, bounds, month, now: instant });
+}
+
+// Invoked only from an existing monthly Brand Council run, never from GET.
+// Closed-month records are first-observation per trusted independent source.
+async function retainNativeEvidence({ month, bounds, now, read, write, publishing, loadSources, approval }) {
+  const key = brandNativeKey(month);
+  let previous;
+  try {
+    const result = await read({ key, signal: AbortSignal.timeout(2000), maxBytes: 96 * 1024, withEtag: true });
+    const native = validateNativeSnapshot(result?.value, month, now);
+    if (!native || !result.etag) return;
+    previous = { etag: result.etag, native };
+  } catch (err) {
+    if (err?.name !== "NoSuchKey" && err?.$metadata?.httpStatusCode !== 404) return;
+  }
+  const measurements = new Map((previous?.native?.measurements || []).map(row => [measurementKey(row), row]));
+  if (measurements.size === Object.keys(nativeKeys).length) return;
+  const before = measurements.size;
+  const missing = approval.sources.filter(source => !measurements.has({
+    podcast: "podcast/turings-torch", newsletter: "newsletter/ai-edge", social: "social/jonathan-harris", website: "seo/jonathan-harris",
+  }[source]));
+  if (!missing.length) return;
+  const observedAt = new Date(now).toISOString();
+  const approvalReceipts = [...(previous?.native?.approvalReceipts || [])];
+  for (const row of await collectNativeBrandMeasurements({ publishing, month, bounds, now, loadSources, approvedSources: missing })) {
+    const measurement = measurementKey(row);
+    if (measurements.has(measurement)) continue;
+    measurements.set(measurement, row);
+    approvalReceipts.push({ measurement, reference: approval.reference, approvedAt: approval.approvedAt,
+      expiresAt: approval.expiresAt, capturedAt: observedAt });
+  }
+  if (before === measurements.size) return;
+  const payload = { schemaVersion: nativeSchema, month, observedAt, measurements: [...measurements.values()], approvalReceipts };
+  if (!validateNativeSnapshot(payload, month, now)) return;
+  try { await write({ key, payload, etag: previous?.etag, signal: AbortSignal.timeout(2000) }); } catch {
+    // Lost or ambiguous CAS: leave the existing version unchanged and let the
+    // report read back the winning receipt. Do not retry over another version.
+  }
+}
+
+export async function runClosedBrandEvidenceCollection({ month, now = Date.now(), read, write, publishing, loadSources,
+  nativeEnabled = process.env.BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED === "true",
+  handoffEnabled = process.env.BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED === "true", } = {}) {
+  const bounds = brandMonthBounds(month);
+  if (!bounds || !Number.isFinite(now) || month !== lastClosedBrandMonth(now) || now < bounds.end ||
+      typeof read !== "function" || typeof write !== "function") return null;
+  const runNative = async () => {
+    if (!nativeEnabled) return;
+    const a = validateNativeApproval(await boundedRead(read, brandNativeApprovalKey(month), AbortSignal.timeout(2000)), month, now);
+    if (a) await retainNativeEvidence({ month, bounds, now, read, write, publishing, loadSources, approval: a });
+  };
+  const runHandoff = async () => {
+    if (!handoffEnabled) return;
+    const input = validateBrandLedger(await boundedRead(read, brandInputKey(month), AbortSignal.timeout(2000)), month, now);
+    await enqueueBrandOpportunityReview({ ledger: input, now, read, write });
+  };
+  // Retained evidence and review do not block the ordinary Council report.
+  await Promise.allSettled([runNative(), runHandoff()]);
+  return readBrandIntelligence({ month, now, read });
+}
+
+// Authorised Outreach cannot promote or send from this view. A reviewed input
+// withdrawn or revised after enqueue cannot remain actionable.
+export async function readOutreachBrandReview({ month, now = Date.now(), read }) {
+  const bounds = brandMonthBounds(month);
+  if (!bounds || !Number.isFinite(now) || now < bounds.end) return null;
+  const signal = AbortSignal.timeout(2000);
+  const [input, queueRaw] = await Promise.all([
+    boundedRead(read, brandInputKey(month), signal), boundedRead(read, BRAND_REVIEW_QUEUE_KEY, signal),
+  ]);
+  const current = validateBrandLedger(input, month, now);
+  const queue = validateReviewQueue(queueRaw, now);
+  return { month, handoff: summariseReviewQueue(queue, current, now), reviewOnly: true, dispatchEnabled: false,
+    candidates: actionableReviewRows(queue, current, now) };
 }

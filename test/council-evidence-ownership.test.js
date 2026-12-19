@@ -15,6 +15,8 @@ test("projection reuses on-brand collection, but does not promote unavailable su
   assert.equal(projection.inputs.find(({ input }) => input === "socialPerformance").owner, "brandSocial");
   assert.equal(projection.providerRequestsByProjection, 0);
   assert.equal(projection.upstreamCost, null);
+  assert.deepEqual(projection.sharedDiscovery.coveredCollectors, ["website", "outreach"]);
+  assert.equal(projection.sharedDiscovery.consumerAccess, "retained-projections-only");
   assert.doesNotMatch(JSON.stringify(projection), /never project raw evidence/);
 });
 

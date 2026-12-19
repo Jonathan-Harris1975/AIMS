@@ -2,6 +2,8 @@ import axios from "axios";
 import dns from "node:dns/promises";
 import net from "node:net";
 import { classifyEditorialEvidence } from "../utils/qualification.js";
+import { sharedDiscoveryQuotaEnabled } from "../../shared/utils/sharedDiscoveryProviderQuota.js";
+import { readSharedOpenPageRank, readSharedSerpOrganic } from "../../shared/utils/sharedDiscoveryProviders.js";
 
 const http = axios.create({
   timeout: 15000,
@@ -211,9 +213,17 @@ function serpDiscoveryError(code, statusCode = 502) {
   return Object.assign(new Error("Guest Article search did not complete successfully."), { code, statusCode });
 }
 
-export async function serpLookup(keyword, { client = http, apiKey = SERP_API_KEY } = {}) {
+export async function serpLookup(keyword, { client = http, apiKey = SERP_API_KEY, sharedOptions } = {}) {
   if (!apiKey) throw serpDiscoveryError("guest_article_search_not_configured", 503);
   if (!String(keyword || "").trim()) throw serpDiscoveryError("guest_article_search_query_required", 400);
+  if (sharedDiscoveryQuotaEnabled()) {
+    const result = await readSharedSerpOrganic({ lane: "outreach", query: String(keyword), market: "provider-default" },
+      { ...sharedOptions, apiKey, client, configured: true });
+    if (result.status !== "observed" || !Array.isArray(result.evidence?.rows)) {
+      throw serpDiscoveryError("guest_article_search_shared_quota_unavailable", 503);
+    }
+    return result.evidence.rows;
+  }
 
   let response;
   try {
@@ -278,8 +288,13 @@ async function getOpenPageRankLegacy(domain) {
   return normaliseOpenPageRank(res.data?.response?.[0]);
 }
 
-async function getOpenPageRank(domain) {
-  if (!OPENPAGERANK_KEY) return null;
+export async function getOpenPageRank(domain, { apiKey = OPENPAGERANK_KEY, client = http, sharedOptions } = {}) {
+  if (!apiKey) return null;
+  if (sharedDiscoveryQuotaEnabled()) {
+    const result = await readSharedOpenPageRank({ lane: "outreach", domain },
+      { ...sharedOptions, apiKey, client, configured: true });
+    return result.status === "observed" ? result.evidence : null;
+  }
 
   // New OPR keys use the current bearer-token bulk API. Existing legacy keys
   // remain usable during migration so outreach does not break on deployment.

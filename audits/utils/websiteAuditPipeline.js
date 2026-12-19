@@ -35,6 +35,7 @@ import {
 import { assertRamsWebsiteDispatchConfigured, dispatchWebsiteAuditToRams } from "./ramsWebsiteDispatch.js";
 import { compactWebsiteAuditPolicy, websiteAuditDefaultExclusions } from "./websiteAuditPolicy.js";
 import { buildWebsiteDiscoveryEvidence, loadWebsiteDiscoveryImport } from "./websiteDiscoveryEvidence.js";
+import { loadWebsiteCollectedObservations } from "./websiteDiscoveryCollection.js";
 import { loadWebsiteDiscoveryRetainedProviderSamples } from "./websiteDiscoveryProviderLedger.js";
 import { buildWebsiteIssue170Coverage, issue170CoverageLedger } from "./websiteIssue170Coverage.js";
 import {
@@ -904,14 +905,16 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
     const stageReports = { digitalGrowth, seoAeoGeo, mobileUx };
     sourceStageHealth = evaluateWebsiteAuditStageHealth(stageReports);
     const origin = current.websiteUrl || DEFAULT_WEBSITE_URL;
-    const [advisoryInput, providerSamples] = await Promise.all([
+    const [advisoryInput, providerSamples, collected] = await Promise.all([
       recovery ? { importState: "linked_recovery_no_new_import" }
         : loadWebsiteDiscoveryImport({ origin, generatedAt, read: readBoundedAuditJson }),
       !recovery && (origin === "https://jonathan-harris.online" || origin === "https://jonathan-harris.online/")
         ? loadWebsiteDiscoveryRetainedProviderSamples(generatedAt) : [],
+      !recovery && (origin === "https://jonathan-harris.online" || origin === "https://jonathan-harris.online/")
+        ? loadWebsiteCollectedObservations(generatedAt) : [],
     ]);
     const websiteDiscovery = buildWebsiteDiscoveryEvidence({
-      origin, generatedAt, sessionId: parentSessionId, stageReports, ...advisoryInput,
+      origin, generatedAt, sessionId: parentSessionId, stageReports, collected, ...advisoryInput,
     });
     if (websiteDiscovery && providerSamples.length) websiteDiscovery.retainedProviderSamples = providerSamples;
     const linkedRecovery = recovery ? websiteSeoRecoveryProvenance(recovery, await loadWebsiteSeoRecoverySnapshot(recovery)) : null;

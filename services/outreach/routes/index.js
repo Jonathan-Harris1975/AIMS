@@ -1,5 +1,7 @@
 import express from "express";
 import { rateLimit } from "express-rate-limit";
+import { brandMonthBounds, lastClosedBrandMonth, readOutreachBrandReview } from "../../brand-intelligence/monthlyEvidence.js";
+import { readBoundedAuditJson } from "../../../audits/utils/publishAuditArtifacts.js";
 import { startAsyncServiceRouteJob, getAsyncServiceRouteJobFresh } from "../../shared/utils/asyncServiceRouteJobs.js";
 import { assessThreeBooks } from "../bookFeature/assessment.js";
 import { scheduledLondonOccurrence } from "../bookFeature/core.js";
@@ -40,6 +42,18 @@ const bookFeatureRepository = async (res) => {
   }
   return new BookFeatureRepository(d1);
 };
+
+// Read-only administrator evidence queue, deliberately separate from campaign
+// state, approval/mode endpoints, and both dispatch outboxes.
+router.get("/brand-review-candidates", asyncRoute(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!requireAdminMutation(req, res)) return;
+  const now = Date.now();
+  const month = req.query.month === undefined ? lastClosedBrandMonth(now) : req.query.month;
+  const bounds = brandMonthBounds(month);
+  if (!bounds || bounds.end > now) return res.status(400).json({ ok: false, error: "Use a completed UTC month (YYYY-MM)." });
+  return res.json(await readOutreachBrandReview({ month, now, read: readBoundedAuditJson }));
+}));
 
 router.get("/book-feature/status", asyncRoute(async (_req, res) => {
   const repository = await bookFeatureRepository(res);

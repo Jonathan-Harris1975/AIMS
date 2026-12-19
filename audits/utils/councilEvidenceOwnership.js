@@ -42,6 +42,13 @@ export function buildCouncilEvidenceOwnership(council, inputs = {}) {
     mode: "retained-input-only",
     providerRequestsByProjection: 0,
     upstreamCost: null,
+    sharedDiscovery: {
+      dispatchOwner: "shared-discovery-quota",
+      coveredProviders: ["serpapi", "openpagerank"],
+      coveredCollectors: ["website", "outreach"],
+      consumerAccess: "retained-projections-only",
+      accountEntitlement: "requires-independent-verification",
+    },
     distinctSourceContracts: collectionOwners.size,
     inputs: rows,
   };
