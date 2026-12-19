@@ -5,6 +5,8 @@ import {
   runBrandSocialCouncilReport,
 } from "../utils/brandSocialCouncil.js";
 import { getAsyncAuditRouteJobFresh, startAsyncAuditRouteJob } from "../utils/asyncAuditRouteJobs.js";
+import { readBoundedAuditJson } from "../utils/publishAuditArtifacts.js";
+import { brandMonthBounds, lastClosedBrandMonth, readBrandIntelligence } from "../../services/brand-intelligence/monthlyEvidence.js";
 
 const router = express.Router();
 const AUDIT_TYPE = "brand-social-council";
@@ -17,6 +19,19 @@ router.get("/health", (_req, res) => {
     time: new Date().toISOString(),
   });
 });
+
+export function createBrandIntelligenceHandler({ read = readBoundedAuditJson, clock = Date.now } = {}) {
+  return asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const now = clock();
+    const month = req.query.month === undefined ? lastClosedBrandMonth(now) : req.query.month;
+    const bounds = brandMonthBounds(month);
+    if (!bounds || bounds.end > now) return res.status(400).json({ ok: false, error: "Use a completed UTC month (YYYY-MM)." });
+    return res.json(await readBrandIntelligence({ month, now, read }));
+  });
+}
+
+router.get("/intelligence", createBrandIntelligenceHandler());
 
 router.post("/run", requestDedupe("audits:brand-social-council:run"), asyncRoute(async (req, res) => {
   const job = await startAsyncAuditRouteJob({
