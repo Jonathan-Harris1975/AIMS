@@ -53,6 +53,74 @@ approved last-day fixed Podcast Index competitor-catalogue sample remains a
 or rank measure. Broader competitor or public mention coverage still requires
 its own sanctioned evidence surface or approved retained import.
 
+### Standing authority for approved first-party sources
+
+To stop recreating monthly approvals for owned podcast, newsletter and retained
+social receipts, the owner can record **one bounded decision** in the existing
+private audit bucket at
+`audits/brand-social-council/intelligence/approvals/standing-first-party.json`.
+The existing `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` flag is still required.
+No new API key, environment variable, provider read, delivery, schedule, public
+scrape or vendor quota applies to this lane. It only uses existing private R2
+operations and already loaded retained social evidence. Any pre-existing
+separate Council provider refresh remains unchanged and is not a standing
+collection input.
+
+```json
+{
+  "schemaVersion": "aims-brand-native-standing-policy/v1",
+  "status": "active",
+  "purpose": "closed_month_brand_council",
+  "reference": "owner_decision_record",
+  "firstMonth": "2027-01",
+  "lastMonth": "2027-03",
+  "approvedAt": "2027-01-06T10:00:00.000Z",
+  "expiresAt": "2027-04-12T10:00:00.000Z",
+  "sources": [
+    {
+      "source": "podcast",
+      "custody": "turing-torch-rss-r2",
+      "verificationReference": "separate_verified_podcast_custody_record",
+      "verifiedAt": "2027-01-05T10:00:00.000Z"
+    },
+    {
+      "source": "newsletter",
+      "custody": "ai-edge-campaign-manifests-r2",
+      "verificationReference": "separate_verified_newsletter_custody_record",
+      "verifiedAt": "2027-01-05T10:00:00.000Z"
+    },
+    {
+      "source": "social",
+      "custody": "brand-council-retained-social-r2",
+      "verificationReference": "separate_verified_social_custody_record",
+      "verifiedAt": "2027-01-05T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+Keep only sources for which a separate record verifies custody of the existing
+store and first-party data. The references are internal evidence, not URL or
+credential fields; never copy the example or derive permission from old monthly
+records. Custody verification must precede the owner decision by at most 31 days.
+The policy covers no more than six consecutive months; approval cannot predate
+the first month by more than 31 days, and expiry may not exceed the start of
+the second month after the final covered month (exclusive). The Council derives
+an in-memory grant only for its latest closed UTC month and never writes a
+synthetic monthly approval. A valid exact-month record takes precedence for that
+month; a malformed, withdrawn, inaccessible or unverified monthly record
+blocks standing renewal. Google Search Console and all Outreach uses are
+outside this standing policy. Their independent authorisations are unchanged.
+
+To revoke future collection, replace the private policy with a revoked record
+(e.g. set `status` to `revoked`), remove it, or disable the existing feature flag.
+An exact-month record, if present, remains independent. The Council rechecks the
+policy object version and absence of an exact-month override before sealing
+standing-policy evidence. Previously approved historical receipts are not
+deleted by revocation. No new rows means unavailable (or the existing partial
+count, where present), not measured zero. Check the next ordinary monthly
+report for source evidence; do not replay providers to generate a receipt.
+
 ## Outreach review only (B03)
 
 Set `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED=true` only after owner approval
