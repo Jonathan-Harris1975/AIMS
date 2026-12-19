@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { once } from "node:events";
+import { generateKeyPairSync } from "node:crypto";
 import {
   COLLECTION_APPROVAL_KEY, COLLECTION_ROOT, runWebsiteScheduledCollection, loadWebsiteCollectedObservations,
 } from "../audits/utils/websiteDiscoveryCollection.js";
@@ -17,6 +18,10 @@ const cfZone = "a".repeat(32);
 const cfToken = "b".repeat(40);
 const gscToken = "c".repeat(40);
 const scopeEmail = "example-reader@counter-fact.iam.gserviceaccount.com";
+const fixtureKey = generateKeyPairSync("rsa", {
+  modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  publicKeyEncoding: { type: "spki", format: "pem" },
+}).privateKey;
 const origin = DISCOVERY_ORIGIN + "/";
 const env = {
   WEBSITE_DISCOVERY_MAST_COLLECTION_ENABLED: "true",
@@ -33,7 +38,7 @@ const env = {
   WEBSITE_DISCOVERY_CF_ZONE_ID: cfZone,
   WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN: cfToken,
   WEBSITE_DISCOVERY_SEARCH_CONSOLE_CLIENT_EMAIL: scopeEmail,
-  WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nfixture only",
+  WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY: fixtureKey,
 };
 const status = (provider, state, date = slotDate) => ({ ok: true, provider, slotDate: date, status: state });
 const json = value => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
@@ -56,6 +61,19 @@ function memory() {
 function run(provider, overrides = {}, date = slotDate) {
   return runWebsiteScheduledCollection({ provider, slotDate: date }, { env, now: () => Date.parse(timestamp), ...overrides });
 }
+
+test("an invalid Search Console signing key cannot claim a slot or acquire a token", async () => {
+  const store = memory();
+  await store.write(COLLECTION_APPROVAL_KEY, { schemaVersion: "website-discovery-owned-read-approvals/v1",
+    sources: [ownerRow("google-index-inspection", `${origin}:inspect-root:${scopeEmail}`)] }, null);
+  const result = await run("google-index-inspection", {
+    store, env: { ...env, WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY: "not-a-key" },
+    acquireGoogleToken: async () => assert.fail("unexpected token acquisition"),
+    send: async () => assert.fail("unexpected provider request"),
+  });
+  assert.equal(result.reason, "approval_unavailable");
+  assert.equal(store.rows.size, 1);
+});
 
 test("master switch, provider switch and invalid/outdated slot all fail before storage or credentials", async () => {
   const store = { read() { assert.fail("no read"); }, write() { assert.fail("no write"); } };
