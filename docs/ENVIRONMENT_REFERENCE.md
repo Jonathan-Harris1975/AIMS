@@ -80,8 +80,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AUDIT_WEBSITE_REPO_REF` | Yes | audits/utils/githubDispatch.js:35<br>audits/utils/websiteSeoRecovery.js:84 |
 | `AUTO_CALL` | Yes | services/rss-feed-podcast/index.js:161 |
 | `AWS_REGION` | Yes | services/blotato/utils/localCreditFallbackVideo.js:16<br>services/tts/utils/ttsProcessor.js:23 |
-| `BACKFILL_TRANSCRIPT_HTML` | Yes | scripts/bootstrap.js:156 |
-| `BACKFILL_TRANSCRIPT_HTML_TIMEOUT_MS` | No | scripts/bootstrap.js:161 |
+| `BACKFILL_TRANSCRIPT_HTML` | Yes | scripts/bootstrap.js:167 |
+| `BACKFILL_TRANSCRIPT_HTML_TIMEOUT_MS` | No | scripts/bootstrap.js:172 |
 | `BLOG_ARTWORK_BUCKET_ALIAS` | Yes | services/artwork/createBlogArtwork.js:87 |
 | `BLOG_PREFIX` | Yes | services/blog/routes/rss.js:9<br>services/blog/weekly/buildWeeklyBlogPost.js:487 |
 | `BLOG_RSS_DESCRIPTION` | No | services/blog/rss/publishBlogRssFeed.js:147 |
@@ -196,7 +196,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BOOK_FEATURE_ALLOW_NAMED_CONTACTS` | Yes | services/outreach/bookFeature/contactEligibility.js:56 |
 | `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:145<br>services/outreach/routes/index.js:172 |
 | `BOOK_FEATURE_LAWFUL_BASIS_ASSESSMENT_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:55 |
-| `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:5 |
+| `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:6 |
 | `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:346 |
 | `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:347 |
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:774 |
@@ -256,7 +256,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `DIGITAL_GROWTH_AI_TEMPERATURE` | No | audits/utils/digitalGrowthAnalysis.js:528 |
 | `DIGITAL_GROWTH_AI_TIMEOUT_MS` | Yes | audits/utils/digitalGrowthAnalysis.js:529 |
 | `DIGITAL_GROWTH_RAW_RESPONSE_MAX_CHARS` | Yes | audits/utils/digitalGrowthAnalysis.js:447 |
-| `EXIT_ON_REQUIRED_POST_START_FAILURE` | No | scripts/bootstrap.js:147 |
+| `EXIT_ON_REQUIRED_POST_START_FAILURE` | No | scripts/bootstrap.js:158 |
 | `FEATURED_BOOK_API_URL` | No | services/script/utils/getSponsor.js:34 |
 | `FEED_CUTOFF_HOURS` | Yes | services/rss-feed-creator/utils/fetchFeeds.js:31 |
 | `FEED_FETCH_TIMEOUT_MS` | Yes | services/blotato/utils/rssArticleSource.js:166<br>services/rss-feed-creator/utils/fetchFeeds.js:24<br>services/script/utils/fetchFeeds.js:8 |
@@ -394,7 +394,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_BUCKET_PODCAST` | Yes | services/tts/utils/io.js:38<br>services/tts/utils/orchestrator.js:23 |
 | `R2_BUCKET_RAW` | Yes | services/tts/utils/io.js:20 |
 | `R2_BUCKET_RAW_TEXT` | Yes | services/tts/utils/orchestrator.js:22 |
-| `R2_BUCKET_RSS_FEEDS` | Yes | scripts/bootstrap.js:120<br>services/rss-feed-creator/startup/rss-init.js:7<br>services/rss-feed-creator/utils/rss-bootstrap.js:44<br>services/rss-feed-creator/utils/rss-bootstrap.js:45<br>services/rss-feed-creator/utils/rss-bootstrap.js:98<br>services/rss-feed-creator/utils/rss-bootstrap.js:99 |
+| `R2_BUCKET_RSS_FEEDS` | Yes | scripts/bootstrap.js:121<br>services/rss-feed-creator/startup/rss-init.js:7<br>services/rss-feed-creator/utils/rss-bootstrap.js:44<br>services/rss-feed-creator/utils/rss-bootstrap.js:45<br>services/rss-feed-creator/utils/rss-bootstrap.js:98<br>services/rss-feed-creator/utils/rss-bootstrap.js:99 |
 | `R2_ENDPOINT` | Yes | audits/utils/publishAuditArtifacts.js:63<br>scripts/startupCheck.js:76<br>services/brand-intelligence/nativeCollection.js:157 |
 | `R2_PUBLIC_BASE_URL_ART` | Yes | scripts/backfill-transcript-html.js:86<br>services/artwork/generateArtwork.js:38<br>services/artwork/routes/generateArtwork.js:37<br>services/artwork/utils/io.js:7<br>services/tts/utils/podcastProcessor.js:149 |
 | `R2_PUBLIC_BASE_URL_META` | Yes | verifyPodcastEpisode.js:11 |
@@ -432,9 +432,9 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RSS_FEED_TITLE` | Yes | services/rss-feed-creator/utils/feedGenerator.js:30 |
 | `RSS_FEED_URL` | No | services/blotato/utils/rssArticlePicker.js:79<br>services/blotato/utils/rssArticleSource.js:131 |
 | `RSS_INCLUDE_WRAPPER_CTA` | No | services/rss-feed-creator/utils/feedGenerator.js:15 |
-| `RSS_INIT_ON_BOOT` | Yes | scripts/bootstrap.js:108<br>scripts/deploySmoke.js:5<br>scripts/performanceGate.js:8 |
-| `RSS_INIT_POST_START_TIMEOUT_MS` | Yes | scripts/bootstrap.js:8 |
-| `RSS_INIT_REQUIRED_ON_BOOT` | Yes | scripts/bootstrap.js:109 |
+| `RSS_INIT_ON_BOOT` | Yes | scripts/bootstrap.js:109<br>scripts/deploySmoke.js:5<br>scripts/performanceGate.js:8 |
+| `RSS_INIT_POST_START_TIMEOUT_MS` | Yes | scripts/bootstrap.js:9 |
+| `RSS_INIT_REQUIRED_ON_BOOT` | Yes | scripts/bootstrap.js:110 |
 | `RSS_MIN_SOURCE_CHARS` | Yes | services/rss-feed-creator/utils/models.js:35 |
 | `RSS_OBJECT_KEY` | Yes | routes/rss.js:13<br>services/blotato/utils/rssArticlePicker.js:86<br>services/blotato/utils/rssArticleSource.js:121<br>services/blotato/utils/rssArticleSource.js:145<br>services/script/utils/fetchFeeds.js:9 |
 | `RSS_PREFERRED_SUMMARY_WORDS` | No | services/rss-feed-creator/utils/rss-prompts.js:28<br>services/rss-feed-creator/utils/rss-prompts.js:29 |
@@ -445,7 +445,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RSS_TOPIC_GUARD_MIN_SHARED` | Yes | services/rss-feed-creator/utils/models.js:37 |
 | `SEO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:323 |
 | `SERP_RATE_DELAY_MS` | Yes | services/outreach/services/batchService.js:152 |
-| `SERVER_LISTEN_TIMEOUT_MS` | No | scripts/bootstrap.js:6 |
+| `SERVER_LISTEN_TIMEOUT_MS` | No | scripts/bootstrap.js:7 |
 | `SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:27 |
 | `SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:25 |
 | `SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:26 |
@@ -462,8 +462,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `SOCIAL_ARTWORK_VISUAL_QA_MAX_REGENERATIONS` | Yes | services/artwork/utils/artwork.js:273 |
 | `SOCIAL_LEDGER_INTENT_LOOKBACK_DAYS` | No | services/social/editorialLedger.js:8 |
 | `SOCIAL_LEDGER_RESERVATION_TTL_HOURS` | No | services/social/editorialLedger.js:7 |
-| `STARTUP_CHECK_REQUIRED_POST_START` | Yes | scripts/bootstrap.js:106<br>scripts/deploySmoke.js:6<br>scripts/performanceGate.js:9 |
-| `STARTUP_CHECK_SCRIPT` | No | scripts/bootstrap.js:107 |
+| `STARTUP_CHECK_REQUIRED_POST_START` | Yes | scripts/bootstrap.js:107<br>scripts/deploySmoke.js:6<br>scripts/performanceGate.js:9 |
+| `STARTUP_CHECK_SCRIPT` | No | scripts/bootstrap.js:108 |
 | `STATE_BACKEND` | Yes | scripts/startupCheck.js:35<br>services/blotato/utils/creditGuard.js:9<br>services/shared/utils/durableLease.js:17<br>services/shared/utils/stateFile.js:27 |
 | `STATE_REMOTE_PREFIX` | Yes | services/shared/utils/stateFile.js:13 |
 | `TAVILY_SEARCH_API` | No | services/outreach/bookFeature/organizationResearch.js:51<br>services/zernio/utils/miniSeriesResearch.js:88 |
