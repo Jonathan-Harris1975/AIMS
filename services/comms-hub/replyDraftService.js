@@ -7,7 +7,7 @@ import { executeSocialAction } from "./socialActionsService.js";
 import { buildFormRequestRecord } from "./formOrchestrationService.js";
 import { isRetiredCommsChannel, isSocialChannel } from "./domain/channels.js";
 import { assertConversationReplyAllowed, autonomousInboundTurn, inboundNoReplyRequested } from "./domain/replySafety.js";
-import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from "./domain/businessHours.js";
+import { businessHoursPolicy, conversationFirstInboundAt, timelyBusinessReplyAt, hasOutboundMessages, acceptanceTestReply } from "./domain/businessHours.js";
 import { resolveConversationAutomationExclusion } from "./domain/automationScope.js";
 import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
 
@@ -104,15 +104,13 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   const shouldDelayFormReply = !immediateAcceptanceTest && !scheduledDelivery && conversation.channel === 'form' && context.config?.formReplyDelayEnabled && !hasOutboundMessages(conversation);
   if (shouldDelayInitialEmail || shouldDelayFormReply) {
     const policy = businessHoursPolicy(context.config);
-    const targetDueAt = delayedBusinessReplyAt({
+    const now = typeof context.now === 'function' ? context.now() : new Date();
+    const dueAt = timelyBusinessReplyAt({
       receivedAt: conversationFirstInboundAt(conversation),
       seed: `${conversation.id}:${conversation.channel === 'form' ? 'jotform-processed-reply' : 'initial-email-reply'}`,
       ...policy,
-      minimumDays: context.config.replyDelayMinDays,
-      maximumDays: context.config.replyDelayMaxDays,
-    });
-    const now = typeof context.now === 'function' ? context.now() : new Date();
-    const dueAt = ensureFutureBusinessTime(targetDueAt, policy, now).toISOString();
+      now,
+    }).toISOString();
     const delayed = await context.workflowEngineService.schedule({
       conversationId: conversation.id,
       actionType: 'reply_draft',

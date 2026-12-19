@@ -455,3 +455,27 @@ test('newsletter confirmation base is independently configurable and falls back 
   assert.equal(newsletterConfirmationBase('https://confirm.jonathan-harris.online', 'https://aims.example.com'), 'https://confirm.jonathan-harris.online');
   assert.equal(newsletterConfirmationBase('', 'https://aims.example.com'), 'https://aims.example.com');
 });
+
+test('legacy reply acceleration preserves attempts, holds, live leases and idempotency', async (t) => {
+  const d1 = database(t, true);
+  const created = '2026-12-16T10:00:00.000Z';
+  const due = '2026-12-21T12:00:00.000Z';
+  const at = '2026-12-18T10:00:00.000Z';
+  d1.db.prepare('INSERT INTO comms_hub_contacts(id,created_at,updated_at) VALUES(?,?,?)').run('legacy-contact', created, created);
+  for (const id of ['eligible', 'attempted', 'held', 'leased', 'outreach']) {
+    d1.db.prepare(`INSERT INTO comms_hub_conversations(id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
+      VALUES(?,'email','one.com','email_intake','open','legacy-contact','Subject',?,?,?,?, '{}')`).run(id, id, created, created, created);
+    d1.db.prepare(`INSERT INTO comms_hub_delayed_actions(id,conversation_id,action_type,payload_json,due_at,status,attempts,max_attempts,idempotency_key,next_attempt_at,created_by,created_at,updated_at)
+      VALUES(?,?,?,'{}',?,?,?,8,?,?,'business-reply-scheduler',?,?)`).run(id,id,id === 'outreach' ? 'outreach_follow_up' : 'reply_draft',due,id === 'leased' ? 'leased' : 'scheduled',id === 'attempted' ? 1 : 0,'key-'+id,due,created,created);
+  }
+  d1.db.prepare(`INSERT INTO comms_hub_autonomy_outcomes(conversation_id,channel,outcome,reason,first_decided_at,updated_at)
+    VALUES('held','email','held_for_review','safety_or_conduct',?,?)`).run(created,created);
+  const repo = new CommsOperationsRepository(d1);
+  assert.deepEqual((await repo.expediteLegacyFirstReplies({ at, before:'2026-12-18T09:00:00.000Z' })).map(row => row.id), ['eligible']);
+  for (const row of d1.db.prepare('SELECT id,due_at,next_attempt_at,idempotency_key FROM comms_hub_delayed_actions').all()) {
+    assert.equal(row.due_at, row.id === 'eligible' ? at : due);
+    assert.equal(row.next_attempt_at, row.due_at);
+    assert.equal(row.idempotency_key, 'key-'+row.id);
+  }
+  assert.deepEqual(await repo.expediteLegacyFirstReplies({ at, before:'2026-12-18T09:00:00.000Z' }), []);
+});

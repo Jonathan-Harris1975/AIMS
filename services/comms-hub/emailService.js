@@ -3,7 +3,7 @@ import { emailThreadKey } from './domain/email.js';
 import { sha256Hex, stableId } from './domain/ids.js';
 import { scanOutboundLanguagePolicy } from './conversationConductService.js';
 import { assertConversationReplyAllowed } from './domain/replySafety.js';
-import { businessHoursPolicy, conversationFirstInboundAt, delayedBusinessReplyAt, ensureFutureBusinessTime, hasOutboundMessages, acceptanceTestReply } from './domain/businessHours.js';
+import { businessHoursPolicy, conversationFirstInboundAt, timelyBusinessReplyAt, hasOutboundMessages, acceptanceTestReply } from './domain/businessHours.js';
 import { scheduleInboundConversationAutomation } from "./inboundAutomationService.js";
 import { emailThreadIdentityReviewRequired, isAutomationExcludedEmailAccountKey } from './domain/automationScope.js';
 
@@ -89,15 +89,13 @@ function validateReplyBody(context, bodyText, bodyHtml) {
 
 function businessReplyDueAt(context, conversation, seed) {
   const policy = businessHoursPolicy(context.config);
-  const target = delayedBusinessReplyAt({
+  const now = typeof context.now === 'function' ? context.now() : new Date();
+  return timelyBusinessReplyAt({
     receivedAt: conversationFirstInboundAt(conversation),
     seed,
     ...policy,
-    minimumDays: context.config.replyDelayMinDays,
-    maximumDays: context.config.replyDelayMaxDays,
-  });
-  const now = typeof context.now === 'function' ? context.now() : new Date();
-  return ensureFutureBusinessTime(target, policy, now).toISOString();
+    now,
+  }).toISOString();
 }
 
 async function scheduleBusinessReply(context, { conversation, actionType, payload, idempotencyKey, seed }) {
