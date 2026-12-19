@@ -113,6 +113,8 @@ The approved wider pricing policy is to keep Amazon conversions where linkage is
 This does not authorise inferring linkage from worldwide rights, the primary marketplace, matching amounts or disabled controls.
 The read-only price-range report inventories storefront controls without asserting customer-country coverage or mode.
 A blocked UK guard can retain normalised before/after amounts and control accessibility in the private ledger; that evidence is not permission to publish. A recorded submission is not proof of a published Amazon price, and the £4.50 target only covers eligible UK 70% sales at normal list prices.
+Retained discretionary price-only intents that predate current queue admission also cannot use the generic Kindle publish wizard.
+They remain available for review without a new submission; already submitted intents still use the existing verification path.
 
 ## Service limits
 
