@@ -20,8 +20,8 @@ const SOURCES = Object.freeze({
   keyword: { roadmapId: "W02", providers: ["serpapi", "seo-metrics-api"], unit: "organic-rank" },
   authority: { roadmapId: "W02", providers: ["openpagerank"], unit: "vendor-score" },
   backlinks: { roadmapId: "W03", providers: ["crawlgraph", "operator-editorial-link-sample"], unit: "referring-domains" },
-  crawler: { roadmapId: "W04", providers: ["cloudflare-crawler-export"], unit: "verified-crawler-requests" },
-  indexing: { roadmapId: "W04", providers: ["operator-indexing-evidence"], unit: "indexed-urls" },
+  crawler: { roadmapId: "W04", providers: ["cloudflare-crawler-export", "cloudflare-ai-crawl-control", "cloudflare-self-identified-ua"], unit: "verified-crawler-requests" },
+  indexing: { roadmapId: "W04", providers: ["operator-indexing-evidence", "google-search-console-inspection"], unit: "indexed-urls" },
   answer: { roadmapId: "W04", providers: ["cloro", "operator-answer-sample"], unit: "observed-answers" },
   mention: { roadmapId: "W04", providers: ["cloro", "operator-answer-sample"], unit: "mentions" },
   citation: { roadmapId: "W04", providers: ["cloro", "operator-answer-sample"], unit: "linked-citations" },
@@ -29,7 +29,9 @@ const SOURCES = Object.freeze({
   action: { roadmapId: "W05", providers: ["site-analytics"], unit: "attributable-actions" },
 });
 const NO_VALUE_STATES = new Set(["not_observed_within_sample", "stale", "not_applicable", "unavailable"]);
-const DEFERRED_PROVIDERS = ["seo-metrics-api", "crawlgraph", "cloro", "serpapi", "openpagerank"];
+const DEFERRED_PROVIDERS = ["seo-metrics-api", "crawlgraph", "cloro", "serpapi", "openpagerank",
+  "cloudflare-ai-crawl-control", "cloudflare-self-identified-ua", "google-search-console-inspection"];
+const SCHEDULED_SOURCES = new Set(["serpapi", "openpagerank", "cloudflare-ai-crawl-control", "cloudflare-self-identified-ua", "google-search-console-inspection"]);
 const REASONS = new Set(["not_approved", "out_of_sample", "quota_exhausted", "unsupported", "not_collected",
   "source_access_denied", "stale", "not_applicable", "verified", "partial_coverage"]);
 const MAX_ROUTE_ROWS = 2000;
@@ -240,7 +242,7 @@ function buildActions(technical, period) {
   }).sort((a, b) => a.priority.localeCompare(b.priority) || a.url.localeCompare(b.url)).slice(0, 3);
 }
 
-export function buildWebsiteDiscoveryEvidence({ origin, generatedAt, sessionId, stageReports, imported, importState = "not_supplied" } = {}) {
+export function buildWebsiteDiscoveryEvidence({ origin, generatedAt, sessionId, stageReports, imported, importState = "not_supplied", collected = [] } = {}) {
   if (origin !== DISCOVERY_ORIGIN && origin !== DISCOVERY_ORIGIN + "/") return null;
   const asOf = time(generatedAt);
   if (asOf === null) return null;
@@ -250,25 +252,39 @@ export function buildWebsiteDiscoveryEvidence({ origin, generatedAt, sessionId, 
     imported?.period === period && Array.isArray(imported?.observations) && imported.observations.length <= MAX_OBSERVATIONS;
   const observations = [];
   const seen = new Set();
-  for (const row of valid ? imported.observations : []) {
+  const sources = [
+    ...(Array.isArray(collected) && collected.length <= SCHEDULED_SOURCES.size
+      ? collected.map(row => ({ row, provenance: "governed_collection" })) : []),
+    ...(valid ? imported.observations.map(row => ({ row, provenance: "operator_import" })) : []),
+  ];
+  for (const { row, provenance } of sources) {
     if (!record(row) || typeof row.kind !== "string" || !Object.hasOwn(SOURCES, row.kind)) continue;
     const source = SOURCES[row.kind];
-    if (!source.providers.includes(row.provider)) continue;
+    if (!source.providers.includes(row.provider) ||
+        (provenance === "governed_collection" && !SCHEDULED_SOURCES.has(row.provider)) ||
+        (provenance === "operator_import" && ["cloudflare-ai-crawl-control", "cloudflare-self-identified-ua", "google-search-console-inspection"].includes(row.provider))) continue;
     const current = checkSample(row.current, asOf, row);
     if (!current || !current.observedAt.startsWith(period)) continue;
     const key = [row.kind, row.provider, current.cohortId, current.scopeId].join("|");
-    if (seen.has(key)) { observations.find(item => item.key === key).duplicate = true; continue; }
+    if (seen.has(key)) {
+      const previous = observations.find(item => item.key === key);
+      if (previous.provenance === provenance) previous.duplicate = true;
+      continue;
+    }
     seen.add(key);
     observations.push({
-      key, kind: row.kind, roadmapId: source.roadmapId, unit: source.unit,
+      key, kind: row.kind, roadmapId: source.roadmapId, provenance,
+      unit: row.provider === "cloudflare-self-identified-ua" ? "self-identified-user-agent-requests" : source.unit,
       current, comparison: compare(current, checkSample(row.baseline, asOf, row, { baseline: true })),
     });
   }
   const accepted = observations.filter(item => !item.duplicate).sort((a, b) => a.key.localeCompare(b.key));
   const sourceStates = Object.entries(SOURCES).map(([kind, source]) => {
     const samples = accepted.filter(item => item.kind === kind);
+    const scheduled = samples.filter(row => row.provenance === "governed_collection");
     return { kind, roadmapId: source.roadmapId, status: samples.length ? "supplied" : "unavailable",
-      reason: samples.length ? "operator_supplied_not_independently_verified" : "no_valid_authorised_observation", samples: samples.length };
+      reason: scheduled.length ? "bounded_governed_receipt_present" :
+        samples.length ? "operator_supplied_not_independently_verified" : "no_valid_authorised_observation", samples: samples.length };
   });
   return {
     schemaVersion: DISCOVERY_SCHEMA, origin: DISCOVERY_ORIGIN, sessionId: id(sessionId), generatedAt, period,
@@ -276,14 +292,18 @@ export function buildWebsiteDiscoveryEvidence({ origin, generatedAt, sessionId, 
     peers: peerObservations(valid ? imported.peers : null, asOf), actions: buildActions(technical, period),
     import: { state: valid ? "operator_supplied" : imported != null ? "invalid" : importState },
     providerExecution: "disabled",
+    providerExecutionScope: "council_report_read_only",
     providerReadiness: DEFERRED_PROVIDERS.map(provider => ({
       provider, credentialPresence: "not_checked", liveAdapter: "not_enabled", accountApprovalAndTerms: "unverified",
       liveCall: "not_attempted",
+      retainedCollectionEvidence: accepted.some(row => row.current.provider === provider && row.provenance === "governed_collection")
+        ? "available" : "unavailable",
     })),
     limitations: [
       "Public responses and expected canonicals do not prove indexing, reach or ranking.",
       "Crawler access, indexation, answers, mentions, citations, visits and actions are independent observations.",
       "An absent result is not a verified zero. Peer samples are not traffic estimates, backlinks or rankings.",
+      "Free Cloudflare crawler samples match self-identified User-Agent headers that can be spoofed. They are not verified bot identities.",
     ],
   };
 }

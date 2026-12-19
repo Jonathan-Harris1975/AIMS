@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import supertest from "supertest";
-import { brandInputKey, brandMonthBounds, lastClosedBrandMonth, readBrandIntelligence, validateBrandLedger } from "../services/brand-intelligence/monthlyEvidence.js";
+import { brandInputKey, brandMonthBounds, lastClosedBrandMonth, brandNativeKey, readBrandIntelligence, validateBrandLedger } from "../services/brand-intelligence/monthlyEvidence.js";
 import { requireAimsBearerAuth } from "../services/shared/middleware/suiteAuth.js";
 import { createBrandIntelligenceHandler } from "../audits/routes/brandSocialCouncil.js";
 import { renderBrandSocialCouncilHtml } from "../audits/utils/brandSocialCouncil.js";
@@ -40,7 +40,9 @@ test("private monthly evidence joins only equal measurement definitions and pres
     throw new Error("provider or retained object unavailable");
   };
   const row = await readBrandIntelligence({ month, read, now: clock() });
-  assert.deepEqual(calls.sort(), [brandInputKey(month), brandInputKey("2026-12"), "audits/podcast-growth/discovery/2027-01-31.json"].sort());
+  assert.deepEqual(calls.sort(), [brandInputKey(month), brandInputKey("2026-12"), "audits/podcast-growth/discovery/2027-01-31.json",
+    "audits/podcast-growth/discovery/2026-12-31.json",
+    brandNativeKey(month), brandNativeKey("2026-12"), "audits/brand-social-council/intelligence/outreach-review-queue-v1.json"].sort());
   assert.equal(row.status, "partial");
   assert.deepEqual([getSeo(row).value, getSeo(row).previousValue, getSeo(row).delta], [0, 12, -12]);
   assert.deepEqual(row.facebookGroups, { status: "available", mode: "manual", posted: 1, engaged: 7, moderationActions: 1 });
@@ -121,6 +123,30 @@ test("native Podcast Index evidence remains an exact-date bounded catalogue samp
   assert.equal(getSeo(wrong).value, null);
 });
 
+test("Podcast Index peer comparison only uses the same uncapped rolling sample from two month closes", async () => {
+  const sample = (date, episodeCount, sampleCapped = false) => {
+    const end = new Date(date + "T08:00:00Z");
+    const generatedAt = end.toISOString();
+    return { schemaVersion: "podcast-growth-discovery/v1", date, generatedAt, show: { appleCollectionId: 1862839712 }, intelligence: {
+      schemaVersion: "podcast-intelligence/v1", observedAt: generatedAt, catalogue: { provider: "podcast-index", rows: [
+        { id: 1502782720, role: "competitor", status: "observed", sampleCapped, episodeCount,
+          windowStart: new Date(end.getTime() - 90 * 86400000).toISOString(), windowEnd: generatedAt },
+        { id: 1528594034, role: "competitor", status: "observed", sampleCapped: false, episodeCount: 19 },
+      ] },
+    } };
+  };
+  const earlier = sample("2026-12-31", 5);
+  const current = sample("2027-01-31", 7);
+  const read = async ({ key }) => key.endsWith("/2027-01-31.json") ? current : key.endsWith("/2026-12-31.json") ? earlier : null;
+  const peer = p => p.brands.find(x => x.id === "podcast-index-peer-1502782720")?.sources[0];
+  const report = await readBrandIntelligence({ month, now: clock(), read });
+  assert.deepEqual([peer(report).value, peer(report).previousValue, peer(report).delta], [7, 5, 2]);
+  assert.match(peer(report).metric, /rolling 90-day catalogue sample/);
+  assert.equal(report.brands.some(x => x.id === "podcast-index-peer-1528594034"), false);
+  earlier.intelligence.catalogue.rows[0].sampleCapped = true;
+  assert.equal(peer(await readBrandIntelligence({ month, now: clock(), read })).previousValue, null);
+});
+
 test("HTTP route requires the existing production suite bearer; only bounded GETs for closed months reach R2", async t => {
   const prior = { nodeEnv: process.env.NODE_ENV, key: process.env.AIMS_API_KEY };
   const testKey = "synthetic-test-suite-value";
@@ -145,5 +171,5 @@ test("HTTP route requires the existing production suite bearer; only bounded GET
   assert.equal(result.body.status, "unavailable");
   assert.equal(result.body.month, month);
   assert.equal(result.text.includes("private provider detail"), false);
-  assert.equal(reads, 3);
+  assert.equal(reads, 7);
 });

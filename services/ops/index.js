@@ -3,6 +3,7 @@ import { readOpenRouterSpendReport, refreshOpenRouterSpendReports } from "./open
 import { managementKey } from "./openrouterSpend.js";
 import crypto from "node:crypto";
 import express from "express";
+import { makeWebsiteScheduledCollectionHandler } from "./websiteScheduledCollection.js";
 import { getOperationalExcellenceSnapshot } from "../shared/utils/operationalExcellence.js";
 import { getCachedVisualQualityEvidence } from "../blotato/utils/visualQualityEvidence.js";
 import { collectPodcastGrowthSnapshot, readLatestPodcastGrowthSnapshot, podcastGrowthReadiness } from "../podcast-growth/organicDiscovery.js";
@@ -27,6 +28,7 @@ import { info, warn } from "../../logger.js";
 import { readPublishingOutcomes, refreshPublishingOutcomes } from "../social/publishingOutcomes.js";
 import { makeCommercialMonthlyHandler } from "../commercial-intelligence/readMonthly.js";
 const router = express.Router();
+router.post("/website-discovery/provider-recurring", makeWebsiteScheduledCollectionHandler());
 let podcastGrowthSnapshotInFlight = null;
 
 router.get("/publishing-outcomes", async (req, res) => {

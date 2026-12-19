@@ -1079,6 +1079,18 @@ function discoveryHtml(advisory) {
   const providerRows = arr(advisory.retainedProviderSamples).map(row => [
     esc(row.provider), esc(row.status), esc(arr(row.samples).length), esc(row.reason || "Read-only month sample"),
   ]);
+  const observationRows = arr(advisory.observations).slice(0, 30).map(row => [
+    esc(row.roadmapId), esc(row.current?.provider), esc(row.unit), esc(row.current?.observedAt),
+    esc(row.current?.value ?? "Unavailable"), esc(row.current?.state), esc(row.comparison?.difference ?? "Unavailable"),
+  ]);
+  const retainedRows = arr(advisory.retainedProviderSamples).flatMap(row => arr(row.samples).slice(0, 10).map(sample => {
+    const value = row.provider === "seo-metrics-api"
+      ? sample.evidence?.organicPosition ?? sample.evidence?.state
+      : row.provider === "cloro" ? sample.evidence?.ownedInlineCitation : sample.evidence?.snapshotDomainCount;
+    const measure = row.provider === "seo-metrics-api" ? "UK organic rank" :
+      row.provider === "cloro" ? "Google AI Mode inline citation sample" : "Common Crawl domain snapshot";
+    return [esc(row.provider), esc(sample.probeId), esc(sample.observedAt), esc(measure), esc(value ?? "Unavailable")];
+  }));
   const comparisonRows = arr(advisory.retainedProviderSamples).flatMap(row => arr(row.comparisons)
     .filter(item => item.state === "observed").map(item => [
       esc(row.provider), esc(item.probeId), esc(item.priorObservedAt), esc(item.basis),
@@ -1089,7 +1101,9 @@ function discoveryHtml(advisory) {
   <p>${esc(counts.checked)} of ${esc(counts.planned)} sampled public routes had retained HTTP evidence.
   Optional evidence import: ${esc(advisory.import?.state)}. No live provider calls are made by this report.</p>
   ${table(["Roadmap", "Observation", "Availability", "Samples", "Reason"], sourceRows)}
+  ${observationRows.length ? table(["Roadmap", "Provider", "Measure", "Observed at (UTC)", "Value", "Evidence state", "Like-for-like change"], observationRows) : ""}
   ${providerRows.length ? table(["Provider", "Availability", "Probes retained", "Basis"], providerRows) : ""}
+  ${retainedRows.length ? table(["Provider", "Frozen probe", "Observed at (UTC)", "Measure", "Observation"], retainedRows) : ""}
   ${comparisonRows.length ? table(["Provider", "Probe", "Prior observation", "Comparison basis", "Change"], comparisonRows) : ""}
   <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
     "<p>No manual check was generated from this bounded sample.</p>"}

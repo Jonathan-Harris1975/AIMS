@@ -3,7 +3,7 @@ import { AUDIT_COUNCILS } from "./auditCouncilGovernance.js";
 import { loadPublishingEvidence } from "./brandSocialPublishingEvidence.js";
 import { refreshPublishingOutcomes } from "../../services/social/publishingOutcomes.js";
 import crypto from "node:crypto";
-import { lastClosedBrandMonth, readBrandIntelligence } from "../../services/brand-intelligence/monthlyEvidence.js";
+import { lastClosedBrandMonth, runClosedBrandEvidenceCollection } from "../../services/brand-intelligence/monthlyEvidence.js";
 import { buildAuditPrefix } from "./auditPaths.js";
 import {
   auditKeyFromPublicUrl,
@@ -12,6 +12,7 @@ import {
   publishAuditText,
   readAuditJson,
   readBoundedAuditJson,
+  writeBoundedAuditJson,
 } from "./publishAuditArtifacts.js";
 
 const AUDIT_TYPE = "brand-social-council";
@@ -620,13 +621,20 @@ function renderBrandIntelligence(report) {
   const facebookCount = countOrMissing(report.facebookGroups.posted);
   const coverage = escapeHtml(report.status);
   const retained = report.retainedPodcastCatalogue;
+  const collection = report.collection;
+  const handoff = report.handoff;
+  const automaticEvidence = collection ? "<p>Retained automatic source collection: " + escapeHtml(collection.status)
+    + "; observation: " + escapeHtml(collection.observedAt || "not evidenced") + ".</p>" : "";
+  const reviewInbox = handoff ? "<p>Outreach review inbox: " + escapeHtml(handoff.status) + "; pending review: "
+    + countOrMissing(handoff.pendingReview) + "; already recorded in another month: "
+    + countOrMissing(handoff.alreadyQueued) + "; held: " + countOrMissing(handoff.held) + ".</p>" : "";
   const catalogue = retained ? "<p>Separate 90-day Podcast Index catalogue sample: " + countOrMissing(retained.observedComparableCompetitors) +
     " of " + countOrMissing(retained.eligibleCompetitors) + " comparable shows observed on " + escapeHtml(retained.date) + ".</p>" : "";
   return "<section><h2>Brand intelligence (advisory)</h2><p>UTC month: " + escapeHtml(report.month) + "; coverage: "
     + coverage + ".</p>" + (rows ? "<table><thead><tr><th>Brand</th><th>Measure</th><th>Observed</th><th>Change</th><th>Coverage</th></tr></thead><tbody>"
       + rows + "</tbody></table>" : "<p>No approved comparable measurements are available.</p>")
     + "<p>Qualified opportunities for human review: " + opportunityCount + ". Facebook groups: " + facebookCount
-    + " verified manually posted items. No automatic outreach or group posting.</p>" + catalogue + "</section>";
+    + " verified manually posted items. No automatic outreach or group posting.</p>" + automaticEvidence + reviewInbox + catalogue + "</section>";
 }
 
 export function renderBrandSocialCouncilHtml(report) {
@@ -706,7 +714,10 @@ export async function runBrandSocialCouncilReport(options = {}) {
   }
   const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle, publishing });
   const now = Date.now();
-  report.brandIntelligence = await readBrandIntelligence({ month: lastClosedBrandMonth(now), now, read: readBoundedAuditJson });
+  report.brandIntelligence = await runClosedBrandEvidenceCollection({
+    month: lastClosedBrandMonth(now), now, publishing,
+    read: readBoundedAuditJson, write: writeBoundedAuditJson,
+  });
   const html = renderBrandSocialCouncilHtml(report);
   const appendix = repositoryIssueAppendix(report);
   const summary = {
