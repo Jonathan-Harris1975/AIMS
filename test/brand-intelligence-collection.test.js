@@ -6,6 +6,7 @@ import {
   brandInputKey, brandMonthBounds, brandNativeApprovalKey, brandNativeKey, readBrandIntelligence,
   readOutreachBrandReview, runClosedBrandEvidenceCollection,
 } from "../services/brand-intelligence/monthlyEvidence.js";
+import { BRAND_NATIVE_STANDING_POLICY_KEY } from "../services/brand-intelligence/standingAuthority.js";
 import { BRAND_REVIEW_QUEUE_KEY } from "../services/outreach/intelligence/brandReviewQueue.js";
 import outreachRouter from "../services/outreach/routes/index.js";
 import { requireAimsBearerAuth } from "../services/shared/middleware/suiteAuth.js";
@@ -219,4 +220,141 @@ test("a reapproved scope cannot reuse an earlier queue receipt and is held rathe
   assert.equal(report.handoff.held, 1);
   assert.equal(report.handoff.pendingReview, 0);
   assert.equal(io.objects.get(BRAND_REVIEW_QUEUE_KEY).value.entries.length, 1);
+});
+
+function standing(overrides = {}) {
+  return {
+    schemaVersion: "aims-brand-native-standing-policy/v1",
+    status: "active",
+    purpose: "closed_month_brand_council",
+    reference: "owner_decision_first_party_only",
+    firstMonth: "2027-01", lastMonth: "2027-03",
+    approvedAt: "2027-01-10T00:00:00.000Z", expiresAt: "2027-04-12T00:00:00.000Z",
+    sources: [
+      { source: "podcast", custody: "turing-torch-rss-r2", verificationReference: "custody_podcast_ref", verifiedAt: "2027-01-09T00:00:00.000Z" },
+      { source: "newsletter", custody: "ai-edge-campaign-manifests-r2", verificationReference: "custody_newsletter_ref", verifiedAt: "2027-01-09T00:00:00.000Z" },
+      { source: "social", custody: "brand-council-retained-social-r2", verificationReference: "custody_social_ref", verifiedAt: "2027-01-09T00:00:00.000Z" },
+    ],
+    ...overrides,
+  };
+}
+
+test("standing authority derives an exact private month from approved first-party custody only and renews automatically", async () => {
+  const ordinaryLedger = reviewed();
+  delete ordinaryLedger.outreachReviewApproval;
+  const io = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: standing(), [brandInputKey(month)]: ordinaryLedger });
+  const calls = [];
+  const preview = await readBrandIntelligence({ month, now, read: io.read });
+  assert.equal(preview.collection.status, "unavailable");
+  assert.equal(io.reads.includes(BRAND_NATIVE_STANDING_POLICY_KEY), false);
+  const load = (source, ym) => {
+    calls.push([source, ym]);
+    if (source === "podcast") return sampleRSS;
+    assert.equal(source, "newsletter");
+    return [
+      manifest("issue-one"), manifest("issue-one"), manifest("wrong-list", { listId: "unrelated" }),
+      manifest("not-sent", { campaignStatus: "pending" }), manifest("wrong-month", { sentAt: "2027-02-03T00:00:00.000Z" }),
+    ];
+  };
+  const result = await run(io, { loadSources: load, retainedPublishing: publishing });
+  assert.deepEqual(calls, [["podcast", month], ["newsletter", month]]);
+  assert.deepEqual(io.writes, [brandNativeKey(month)]);
+  assert.deepEqual(result.collection, { status: "partial", observedAt: time(now) });
+  assert.equal(result.handoff.status, "unavailable");
+  assert.equal(metric(result, "jonathan-harris", "seo").value, null);
+  assert.deepEqual([metric(result, "turings-torch", "podcast").value, metric(result, "ai-edge", "newsletter").value,
+    metric(result, "jonathan-harris", "social").value], [1, 1, 1]);
+  const receipt = io.objects.get(brandNativeKey(month)).value.approvalReceipts[0];
+  assert.equal(receipt.authorizationMode, "standing_first_party");
+  assert.equal(receipt.expiresAt, "2027-03-01T00:00:00.000Z");
+  assert.equal(io.objects.has(brandNativeApprovalKey(month)), false);
+  assert.doesNotMatch(JSON.stringify(result), /owner_decision|custody_.+_ref|standing_first_party/);
+  await run(io, { loadSources: load, retainedPublishing: publishing });
+  assert.deepEqual(calls, [["podcast", month], ["newsletter", month]]);
+  assert.deepEqual(io.writes, [brandNativeKey(month)]);
+  // The next closed month uses the same authorities but never reuses prior-month observations as current.
+  const february = "2027-02";
+  const next = await run(io, { month: february, now: Date.parse("2027-03-02T00:00:00.000Z"), loadSources: load, retainedPublishing: publishing });
+  assert.deepEqual(calls.slice(2), [["podcast", february], ["newsletter", february]]);
+  assert.equal(next.collection.status, "unavailable");
+  assert.equal(metric(next, "ai-edge", "newsletter").value, null);
+  assert.deepEqual(io.writes, [brandNativeKey(month)]);
+  const renewed = await run(io, { month: february, now: Date.parse("2027-03-02T00:00:00.000Z"),
+    loadSources: (source, ym) => source === "podcast" && ym === february ? sampleRSS
+      .replace("Mon, 01 Feb 2027 12:00:00 GMT", "Mon, 01 Mar 2027 12:00:00 GMT")
+      .replaceAll("Thu, 21 Jan 2027", "Sun, 21 Feb 2027") : null });
+  assert.equal(metric(renewed, "turings-torch", "podcast").value, 2);
+  assert.equal(metric(renewed, "turings-torch", "podcast").previousValue, null);
+  assert.deepEqual(io.writes, [brandNativeKey(month), brandNativeKey(february)]);
+  assert.equal(io.objects.has(brandNativeApprovalKey(february)), false);
+});
+
+test("standing social is retained-only, has no vendor read, and does not count the freshly refreshed council input", async () => {
+  const policy = standing();
+  policy.sources = policy.sources.filter(row => row.source === "social");
+  const io = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: policy });
+  const called = [];
+  const loadSources = source => { called.push(source); return null; };
+  const unloaded = await run(io, { loadSources });
+  assert.equal(unloaded.collection.status, "unavailable");
+  assert.equal(metric(unloaded, "jonathan-harris", "social").value, null);
+  const loaded = await run(io, { loadSources, retainedPublishing: publishing });
+  assert.equal(metric(loaded, "jonathan-harris", "social").value, 1);
+  assert.deepEqual(called, []);
+  assert.deepEqual(io.writes, [brandNativeKey(month)]);
+});
+
+test("policy timing, purpose, custody, revocation and malformed monthly records fail closed before source I/O", async () => {
+  const good = standing();
+  const invalidPolicies = [
+    { ...good, status: "revoked" }, { ...good, purpose: "outreach" },
+    { ...good, firstMonth: "2027-02" }, { ...good, lastMonth: "2027-10" },
+    { ...good, approvedAt: "2027-02-03T00:00:00.000Z" }, { ...good, expiresAt: time(now) },
+    { ...good, expiresAt: "2028-02-03T00:00:00.000Z" },
+    { ...good, sources: [{ ...good.sources[0], custody: good.sources[1].custody }] },
+    { ...good, sources: [{ ...good.sources[0], verifiedAt: "2026-10-09T00:00:00.000Z" }] },
+    { ...good, sources: [{ ...good.sources[0], verifiedAt: "2027-01-11T00:00:00.000Z" }] },
+    { ...good, sources: [{ ...good.sources[0], verificationReference: good.reference }] },
+    { ...good, sources: [good.sources[0], good.sources[0]] },
+    { ...good, sources: [{ ...good.sources[0], source: "website" }] }, nativeApproval(),
+  ];
+  for (const value of invalidPolicies) {
+    const io = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: value });
+    const called = [], read = await run(io, { loadSources: source => called.push(source) });
+    assert.equal(read.collection.status, "unavailable");
+    assert.deepEqual([called, io.writes], [[], []]);
+  }
+  const exact = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: good, [brandNativeApprovalKey(month)]: { status: "revoked" } });
+  const called = [];
+  await run(exact, { loadSources: source => called.push(source) });
+  assert.deepEqual([called, exact.writes], [[], []]);
+  exact.set(brandNativeApprovalKey(month), nativeApproval(month, ["website"]));
+  const manual = await run(exact);
+  assert.equal(metric(manual, "jonathan-harris", "seo").value, 6);
+  assert.equal(metric(manual, "turings-torch", "podcast").value, null);
+  const blocked = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: good });
+  const text404 = ({ key, ...opts }) => key === brandNativeApprovalKey(month)
+    ? Promise.reject(Object.assign(new Error("unverified storage"), { $metadata: { httpStatusCode: 404 } })) : blocked.read({ key, ...opts });
+  await run(blocked, { read: text404, loadSources: source => called.push(source) });
+  await run(blocked, { nativeEnabled: false, loadSources: source => called.push(source) });
+  assert.deepEqual([called, blocked.writes], [[], []]);
+});
+
+test("standing renewal will not seal evidence if revoked or overridden during collection; no CAS retries", async () => {
+  const p = standing();
+  p.sources = [p.sources[0]];
+  for (const revoke of [
+    io => io.set(BRAND_NATIVE_STANDING_POLICY_KEY, { status: "revoked" }),
+    io => io.set(BRAND_NATIVE_STANDING_POLICY_KEY, { ...p, reference: "different_owner_decision" }),
+    io => io.set(brandNativeApprovalKey(month), { status: "revoked" }),
+  ]) {
+    const io = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: p });
+    const view = await run(io, { loadSources: () => { revoke(io); return sampleRSS; } });
+    assert.equal(view.collection.status, "unavailable");
+    assert.deepEqual(io.writes, []);
+  }
+  const io = storage({ [BRAND_NATIVE_STANDING_POLICY_KEY]: p });
+  const attempts = [];
+  await run(io, { write: ({ key }) => { attempts.push(key); throw new Error("timeout"); } });
+  assert.deepEqual(attempts, [brandNativeKey(month)]);
 });

@@ -20,7 +20,20 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 const sha = (tag, ...parts) => digest(JSON.stringify([tag, ...parts]));
 const unavailable = reason => ({ status: "unavailable", reason });
 
-export const sharedDiscoveryQuotaEnabled = () => process.env.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED === "true";
+function runtimeQuotaFlags() {
+  return {
+    SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED: process.env.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED,
+    SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED: process.env.SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED,
+    SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED: process.env.SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED,
+  };
+}
+
+export function sharedDiscoveryQuotaEnabled(provider, env = runtimeQuotaFlags()) {
+  const both = env?.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED === "true";
+  if (provider === "serpapi") return both || env?.SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED === "true";
+  if (provider === "openpagerank") return both || env?.SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED === "true";
+  return false;
+}
 const permittedSurface = (provider, operation) => Object.hasOwn(SURFACES, provider) && SURFACES[provider].includes(operation);
 const credentialValid = credential => typeof credential === "string" && /^[\x21-\x7e]{12,256}$/.test(credential);
 export const sharedDiscoveryCredentialFingerprint = credential =>
@@ -220,16 +233,18 @@ async function readRetained({ store, policy, row, validateRetained, now }) {
 export async function runSharedDiscoveryProvider({
   provider, operation, lane, identity, credential, approvalRef, send, project, validateRetained,
 }, {
-  configured = sharedDiscoveryQuotaEnabled(), store = privateSharedDiscoveryStore, now = Date.now,
+  configured, store = privateSharedDiscoveryStore, now = Date.now,
 } = {}) {
-  if (configured !== true) return unavailable("shared_quota_disabled");
+  const enabled = () => configured === undefined ? sharedDiscoveryQuotaEnabled(provider) : configured === true;
+  if (!enabled()) return unavailable("shared_quota_disabled");
   const requestKey = sharedDiscoveryRequestKey(provider, operation, identity);
   if (!requestKey || !LANES.includes(lane) || typeof send !== "function" || typeof project !== "function" ||
       typeof validateRetained !== "function") return unavailable("shared_request_invalid");
   const getPolicy = async () => {
+    if (!enabled()) return null;
     const stored = await store.read(SHARED_DISCOVERY_APPROVAL_KEY);
     const policy = parseSharedDiscoveryApproval(stored?.value, { provider, operation, credential, now: now() });
-    return eligible(policy, lane, requestKey, approvalRef) ? policy : null;
+    return enabled() && eligible(policy, lane, requestKey, approvalRef) ? policy : null;
   };
   const ledgerKey = `${ROOT}/ledger/${provider}.json`;
   try {
@@ -241,7 +256,7 @@ export async function runSharedDiscoveryProvider({
     }
     if (!row) return rest;
     const current = await getPolicy();
-    if (!current || approvalIdentity(current) !== approvalIdentity(policy) ||
+    if (!current || !enabled() || approvalIdentity(current) !== approvalIdentity(policy) ||
         now() >= policy.expires || now() + RESET_GUARD_MS >= policy.end) {
       // This branch runs strictly before the transport. A confirmed CAS records why the charged
       // reservation cannot retry; a failed or ambiguous CAS must not grant another attempt.

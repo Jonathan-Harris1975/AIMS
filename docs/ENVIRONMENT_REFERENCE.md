@@ -4,9 +4,9 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **553**
-- Present in curated templates: **414**
-- Not present in curated templates: **139**
+- Runtime variables referenced in production code: **555**
+- Present in curated templates: **417**
+- Not present in curated templates: **138**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
@@ -197,8 +197,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BOOK_FEATURE_INBOUND_WEBHOOK_SECRET` | Yes | services/outreach/routes/index.js:145<br>services/outreach/routes/index.js:172 |
 | `BOOK_FEATURE_LAWFUL_BASIS_ASSESSMENT_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:55 |
 | `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:5 |
-| `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:338 |
-| `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:339 |
+| `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:346 |
+| `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:347 |
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:774 |
 | `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
@@ -446,7 +446,9 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `SEO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:279 |
 | `SERP_RATE_DELAY_MS` | Yes | services/outreach/services/batchService.js:152 |
 | `SERVER_LISTEN_TIMEOUT_MS` | No | scripts/bootstrap.js:6 |
-| `SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED` | No | services/shared/utils/sharedDiscoveryProviderQuota.js:23 |
+| `SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:27 |
+| `SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:25 |
+| `SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:26 |
 | `SHUTDOWN_TIMEOUT_MS` | Yes | server.js:598 |
 | `SITE_BASE_URL` | Yes | scripts/backfill-blog-main-site-links.js:63<br>scripts/backfill-transcript-html.js:77<br>scripts/backfill-transcript-html.js:133<br>services/blog/rss/publishBlogRssFeed.js:10<br>services/blog/utils/mainSiteLinks.js:20<br>services/blog/utils/mainSiteLinks.js:24<br>+5 more |
 | `SITE_SHELL_ALLOWED_HOSTS` | Yes | services/shared/utils/siteShell.js:30 |

@@ -216,9 +216,9 @@ function serpDiscoveryError(code, statusCode = 502) {
 export async function serpLookup(keyword, { client = http, apiKey = SERP_API_KEY, sharedOptions } = {}) {
   if (!apiKey) throw serpDiscoveryError("guest_article_search_not_configured", 503);
   if (!String(keyword || "").trim()) throw serpDiscoveryError("guest_article_search_query_required", 400);
-  if (sharedDiscoveryQuotaEnabled()) {
+  if (sharedDiscoveryQuotaEnabled("serpapi")) {
     const result = await readSharedSerpOrganic({ lane: "outreach", query: String(keyword), market: "provider-default" },
-      { ...sharedOptions, apiKey, client, configured: true });
+      { ...sharedOptions, apiKey, client, configured: undefined });
     if (result.status !== "observed" || !Array.isArray(result.evidence?.rows)) {
       throw serpDiscoveryError("guest_article_search_shared_quota_unavailable", 503);
     }
@@ -263,25 +263,25 @@ function normaliseOpenPageRank(row) {
   };
 }
 
-async function getOpenPageRankCurrent(domain) {
+async function getOpenPageRankCurrent(domain, client, apiKey) {
   const base = String(process.env.OPENPAGERANK_API_BASE || "https://openpagerank.keywordseverywhere.com").replace(/\/+$/, "");
-  const res = await http.post(
+  const res = await client.post(
     `${base}/v1/domains/bulk`,
     { domains: [domain], include_history: false },
     {
-      headers: { Authorization: `Bearer ${OPENPAGERANK_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       timeout: 15000,
     }
   );
   return normaliseOpenPageRank(res.data?.results?.[0]);
 }
 
-async function getOpenPageRankLegacy(domain) {
-  const res = await http.get(
+async function getOpenPageRankLegacy(domain, client, apiKey) {
+  const res = await client.get(
     "https://openpagerank.com/api/v1.0/getPageRank",
     {
       params: { "domains[]": domain },
-      headers: { "API-OPR": OPENPAGERANK_KEY },
+      headers: { "API-OPR": apiKey },
       timeout: 15000,
     }
   );
@@ -290,19 +290,19 @@ async function getOpenPageRankLegacy(domain) {
 
 export async function getOpenPageRank(domain, { apiKey = OPENPAGERANK_KEY, client = http, sharedOptions } = {}) {
   if (!apiKey) return null;
-  if (sharedDiscoveryQuotaEnabled()) {
+  if (sharedDiscoveryQuotaEnabled("openpagerank")) {
     const result = await readSharedOpenPageRank({ lane: "outreach", domain },
-      { ...sharedOptions, apiKey, client, configured: true });
+      { ...sharedOptions, apiKey, client, configured: undefined });
     return result.status === "observed" ? result.evidence : null;
   }
 
   // New OPR keys use the current bearer-token bulk API. Existing legacy keys
   // remain usable during migration so outreach does not break on deployment.
-  const currentKey = /^opr_(?:live|test)_/i.test(OPENPAGERANK_KEY);
+  const currentKey = /^opr_(?:live|test)_/i.test(apiKey);
   const attempts = currentKey ? [getOpenPageRankCurrent, getOpenPageRankLegacy] : [getOpenPageRankLegacy, getOpenPageRankCurrent];
   for (const request of attempts) {
     try {
-      const result = await request(domain);
+      const result = await request(domain, client, apiKey);
       if (result) return result;
     } catch {}
   }
