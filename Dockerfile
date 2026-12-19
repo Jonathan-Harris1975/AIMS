@@ -54,6 +54,19 @@ RUN echo "[build] runtime packages" \
  && command -v gs >/dev/null \
  && command -v dumb-init >/dev/null
 
+# Pinned Cloudflare release; never download connector updates at runtime.
+RUN set -eu; \
+    case "$(apk --print-arch)" in \
+      x86_64) arch=amd64; sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;; \
+      aarch64) arch=arm64; sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;; \
+      *) exit 1 ;; \
+    esac; \
+    curl -fsSL --max-time 90 -o /tmp/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-${arch}"; \
+    printf '%s  %s\n' "$sum" /tmp/cloudflared | sha256sum -c -; \
+    install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared; \
+    rm /tmp/cloudflared; \
+    /usr/local/bin/cloudflared --version
+
 # Install production dependencies before copying the app for better build caching.
 # Do not wipe the builder environment for this network step: hosted builders may
 # supply networking/CA variables. Application install scripts are disabled, so

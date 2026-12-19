@@ -1,6 +1,7 @@
 import "../config/loadEnv.js";
 import { spawn } from "node:child_process";
 import { info, debug, warn, error } from "../logger.js";
+import { startOpsTunnelPilot } from "./opsTunnelPilot.js";
 
 const STEP_TIMEOUT_MS = Number(process.env.BOOTSTRAP_STEP_TIMEOUT_MS) || 120_000;
 const SERVER_LISTEN_TIMEOUT_MS = Number(process.env.SERVER_LISTEN_TIMEOUT_MS) || 30_000;
@@ -137,6 +138,16 @@ async function main() {
   const server = startServer();
   await waitForServerListening(server);
   info("bootstrap.server.listening");
+
+  const tunnelPilot = startOpsTunnelPilot({
+    serviceListening: () => server.listening,
+    onStatus: (status) => info("bootstrap.ops_tunnel_pilot", { status }),
+  });
+  if (tunnelPilot) {
+    process.once("SIGTERM", tunnelPilot.stop);
+    process.once("SIGINT", tunnelPilot.stop);
+    server.once("close", tunnelPilot.stop);
+  }
 
   void runPostStartChecks()
     .then(() => {
