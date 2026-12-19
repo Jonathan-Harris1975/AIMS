@@ -465,8 +465,12 @@ test('legacy reply acceleration preserves attempts, holds, live leases and idemp
   for (const id of ['eligible', 'attempted', 'held', 'leased', 'outreach']) {
     d1.db.prepare(`INSERT INTO comms_hub_conversations(id,channel,provider,workflow,status,contact_id,subject,source_reference,created_at,updated_at,last_message_at,metadata_json)
       VALUES(?,'email','one.com','email_intake','open','legacy-contact','Subject',?,?,?,?, '{}')`).run(id, id, created, created, created);
-    d1.db.prepare(`INSERT INTO comms_hub_delayed_actions(id,conversation_id,action_type,payload_json,due_at,status,attempts,max_attempts,idempotency_key,next_attempt_at,created_by,created_at,updated_at)
-      VALUES(?,?,?,'{}',?,?,?,8,?,?,'business-reply-scheduler',?,?)`).run(id,id,id === 'outreach' ? 'outreach_follow_up' : 'reply_draft',due,id === 'leased' ? 'leased' : 'scheduled',id === 'attempted' ? 1 : 0,'key-'+id,due,created,created);
+    d1.db.prepare(`INSERT INTO comms_hub_delayed_actions(id,conversation_id,action_type,payload_json,due_at,status,
+      attempts,max_attempts,idempotency_key,next_attempt_at,created_by,created_at,updated_at)
+      VALUES(?,?,?,'{}',?,?,?,8,?,?,'business-reply-scheduler',?,?)`).run(
+        id, id, id === 'outreach' ? 'outreach_follow_up' : 'reply_draft', due,
+        id === 'leased' ? 'leased' : 'scheduled', id === 'attempted' ? 1 : 0,
+        'key-'+id, due, created, created);
   }
   d1.db.prepare(`INSERT INTO comms_hub_autonomy_outcomes(conversation_id,channel,outcome,reason,first_decided_at,updated_at)
     VALUES('held','email','held_for_review','safety_or_conduct',?,?)`).run(created,created);
