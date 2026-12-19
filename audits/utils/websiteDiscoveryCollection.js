@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey } from "node:crypto";
 import panels from "../../config/website-discovery-panels.json" with { type: "json" };
 import { privateWebsiteDiscoveryProviderStore, runWebsiteDiscoveryRecurringProbe } from "./websiteDiscoveryProviderLedger.js";
 
@@ -47,6 +47,14 @@ const claimedKey = (provider, slotDate) => `${COLLECTION_ROOT}/slots/${slotDate}
 const pointerKey = (provider, period) => `${COLLECTION_ROOT}/monthly/${period}/${provider}.json`;
 const PUBLISHABLE = new Set([...SHARED, ...OWNED]);
 
+function readOnlyGoogleKey(value) {
+  if (typeof value !== "string" || value.length > 8192) return false;
+  try {
+    const key = createPrivateKey(value.replace(/\\n/g, "\n"));
+    return key.asymmetricKeyType === "rsa" && key.asymmetricKeyDetails?.modulusLength >= 2048;
+  } catch { return false; }
+}
+
 function scopeFor(provider, env) {
   if (isCrawler(provider)) {
     const zone = env.WEBSITE_DISCOVERY_CF_ZONE_ID;
@@ -57,8 +65,7 @@ function scopeFor(provider, env) {
   if (provider === "google-index-inspection") {
     const email = env.WEBSITE_DISCOVERY_SEARCH_CONSOLE_CLIENT_EMAIL;
     const key = env.WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY;
-    return typeof email === "string" && /^[a-z0-9._-]+@[a-z0-9.-]+\.iam\.gserviceaccount\.com$/i.test(email) &&
-      typeof key === "string" && key.length <= 8192 && key.startsWith("-----BEGIN")
+    return typeof email === "string" && /^[a-z0-9._-]+@[a-z0-9.-]+\.iam\.gserviceaccount\.com$/i.test(email) && readOnlyGoogleKey(key)
       ? `${INSPECTION_URL}:inspect-root:${email}` : null;
   }
   return null;
