@@ -21,6 +21,8 @@ function submissionDelayMs() {
 const PREFIX = 'research/updates/';
 const norm = normaliseDescription;
 const KDP_SUBMITTED_UPDATE_STATES = new Set(['live - updates in review', 'live - updates publishing']);
+const SLOW_VERIFICATION_MS = 4 * 3600000;
+const EARLY_ACK_READ_DELAY_MS = 15 * 60000;
 const mixedChanges = (intent) => Object.keys(intent.details).length > 0 && Object.keys(intent.prices).length > 0;
 
 function keywordSlots(values, requireAll = false) {
@@ -51,6 +53,16 @@ function exactAcknowledgement(intent, now) {
 
 // Capture only an exact, attributable provider transition. A click or a
 // matching live/draft form alone is never acceptance.
+function eligibleForEarlyKeywordRead(intent, at) {
+  const started = Date.parse(intent.submissionStartedAt);
+  const age = +at - started;
+  const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
+  const expected = keywordSlots(intent.details?.keywords);
+  return intent.status === 'submitted' && intent.submission?.published === true && !intent.submission.errors?.length &&
+    Boolean(intent.changeId && previous && expected) && !sameSlots(previous, expected) &&
+    age >= 0 && age < SLOW_VERIFICATION_MS && !exactAcknowledgement(intent, at);
+}
+
 function observeKeywordAcknowledgement(intent, current, at) {
   const expected = keywordSlots(intent.details?.keywords);
   const previous = keywordSlots(intent.previousKdp?.verifiedKeywordSlots, true);
@@ -206,6 +218,15 @@ export async function processOptimisation(key, intent, {
       if (!Object.keys(intent.details).length) { intent.status = 'expired'; await persist(); return { status: 'price_cooldown' }; }
     }
     if (!inWeeklyWindow(now(), 'update')) return { status: 'outside_window' };
+    // Legacy price-only intents may predate the guarded queue admission.
+    // Never use the generic wizard for discretionary pricing: qualifying
+    // prices still lack verified per-storefront conversion and manual overrides.
+    if (Object.keys(intent.prices).length) {
+      intent.status = 'needs_attention';
+      intent.reason = 'exact_discretionary_pricing_path_unverified';
+      await persist();
+      return { status: intent.status, reason: intent.reason };
+    }
     // Keep original KDP fields as well as D1 values for the audit trail.
     intent.previousKdp = { description: current.description, keywords: current.keywords, prices: current.prices, listPriceUsd: current.listPriceUsd };
     if (metadataOnly && intent.details.keywords) intent.previousKdp.verifiedKeywordSlots = observedKeywords;
@@ -213,8 +234,7 @@ export async function processOptimisation(key, intent, {
     try {
       const result = await publish({ titleId: intent.titleId, format: 'kindle', create: false, dryRun: false, publish: true,
         ...(metadataOnly ? { guardedKindleMetadata: true } : {}),
-        ...(Object.keys(intent.details).length ? { details: intent.details } : {}),
-        ...(Object.keys(intent.prices).length ? { pricing: { prices: intent.prices } } : {}) });
+        ...(Object.keys(intent.details).length ? { details: intent.details } : {}) });
       intent.submission = { published: result.published, errors: result.errors, steps: result.steps };
       const observationDelay = metadataOnly && intent.details.keywords ? 5 * 60000 : 4 * 3600000;
       intent.nextVerificationAt = new Date(+now() + observationDelay).toISOString();
@@ -262,7 +282,15 @@ export async function processOptimisation(key, intent, {
     if (+now() - Date.parse(intent.submissionStartedAt) > 5 * 86400000) {
       intent.status = 'needs_attention'; await persist(); return { status: intent.status };
     }
-    intent.nextVerificationAt = new Date(+now() + 4 * 3600000).toISOString(); await persist();
+    // A normal worker tick can arrive while KDP is still moving the title
+    // into its review state. Do not block subsequent existing verification
+    // slots for four hours while that short-lived acknowledgement is pending.
+    // No new schedule is created, and uncertain actions are still read-only
+    // under the normal slower cadence.
+    const at = now();
+    const early = metadataOnly && eligibleForEarlyKeywordRead(intent, at);
+    intent.nextVerificationAt = new Date(+at + (early ? EARLY_ACK_READ_DELAY_MS : SLOW_VERIFICATION_MS)).toISOString();
+    await persist();
     const current = await refresh(intent.titleId, 'kindle', intent.asin);
     if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
     const observed = keywordSlots(current.kindleKeywordSlots, true);
@@ -272,6 +300,7 @@ export async function processOptimisation(key, intent, {
       ? observeKeywordAcknowledgement(intent, current, now()) : null;
     if (acknowledgement) {
       intent.submissionAcknowledgement = acknowledgement;
+      intent.nextVerificationAt = new Date(+now() + SLOW_VERIFICATION_MS).toISOString();
       await persist();
       return { status: 'awaiting_publication' };
     }
