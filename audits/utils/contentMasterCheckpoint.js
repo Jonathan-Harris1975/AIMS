@@ -1,3 +1,4 @@
+import { validateContentCommercialEvidence } from "./contentMasterCommercialEvidence.js";
 import { validatePriorActionableEvidence } from "./contentActionableEvidence.js";
 import crypto from "node:crypto";
 import { validateCommsAdvisory } from "./contentMasterCommsAdvisory.js";
@@ -45,7 +46,7 @@ export const contentFinalisationStore = {
 };
 
 export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
-  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory, priorActionableEvidence, renderedContentQa }) {
+  mediaEvidence, generatedAt, capturedAt = new Date().toISOString(), commsAdvisory, priorActionableEvidence, renderedContentQa, commercialEvidence }) {
   contentFinalisationKeys(sessionId, auditMonth);
   const references = [];
   for (const name of SOURCE_NAMES) {
@@ -69,7 +70,8 @@ export function makeContentSourceSnapshot({ sessionId, auditMonth, sources, sour
     sourceSessions, references, sources, podcastGrowth, visualQuality, mediaEvidence,
     ...(commsAdvisory === undefined ? {} : { commsAdvisory: validateCommsAdvisory(commsAdvisory, capturedAt) }),
     ...(priorActionableEvidence === undefined ? {} : { priorActionableEvidence: validatePriorActionableEvidence(priorActionableEvidence, auditMonth) }),
-    ...(renderedContentQa === undefined ? {} : { renderedContentQa }) };
+    ...(renderedContentQa === undefined ? {} : { renderedContentQa }),
+    ...(commercialEvidence === undefined ? {} : { commercialEvidence: validateContentCommercialEvidence(commercialEvidence, capturedAt) }) };
   return { ...value, digest: contentEvidenceDigest(value) };
 }
 

@@ -5,6 +5,18 @@ call providers, start jobs, import data over HTTP, publish anything, enrol in
 affiliate programmes, or change any budget, royalty or price. No scheduler
 change or new integration is part of this package.
 
+## Ordinary Content Master alongside the private report
+
+The existing Content Master audit adds a coverage-only appendix for the prior
+closed UTC month at capture, matching the Brand Council calendar convention.
+The optional read is bounded and sealed with the original source checkpoint;
+finalisation recovery cannot update it from a later import. Missing, malformed
+or inaccessible inputs are unavailable, never zero. The appendix is added after
+synthesis and does not affect Council inputs, scores, RAMS actions or dispatch
+eligibility. The private audit JSON, HTML and PDF do not include financial sums,
+individual records, evidence references or audience totals. Use the existing
+suite-bearer commercial report for reviewed GBP actuals and scoped metrics.
+
 ## Operator handoff
 
 Use a completed UTC calendar month, e.g. `2026-11`. Collect only independently

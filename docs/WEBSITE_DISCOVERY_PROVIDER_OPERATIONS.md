@@ -2,7 +2,7 @@
 
 This is application wiring, not provider activation or confirmation of free credit. For an authorised AIMS runtime operator with access to both
 the protected deployment/runtime and its existing **private** audit R2 bucket, the pilot executes at most one of the frozen probes per command.
-No HTTP endpoint, MAST schedule, application startup hook, recurring dispatch, vendor SDK retry or provider fallback is registered. The
+The trusted CLI adds no startup hook, vendor retry, or provider fallback. For the separate default-off MAST intake, see [scheduled Website Council observations](WEBSITE_DISCOVERY_SCHEDULED_COLLECTION.md). The
 Website Council reads only already retained, sanitised probes in its normal run. A missing retained probe means unavailable, not zero.
 
 | Provider | Exact existing secret reference | Single operation | Conservative configured defaults |
@@ -106,9 +106,7 @@ It does not read provider credentials, reserve credits, call a vendor, write sta
 return approval references. The result is not a grant or a queue: always revalidate
 the independent owner approval and account evidence before the existing sample command.
 Expired account evidence, unresolved reservations and a circuit hold never become eligible
-because the preview runs again. The trusted-runtime recurrence entry point below is
-not registered as a MAST schedule or HTTP route. SerpApi and OpenPageRank remain Outreach-owned and disabled for website
-collection until a separately verified shared account budget can govern all callers.
+because the preview runs again. The trusted-runtime CLI remains operator-only. Separate MAST intake uses dedicated dual authentication and independently approved scopes. SerpApi and OpenPageRank use the separate [shared-discovery quota](SHARED_DISCOVERY_PROVIDER_QUOTA.md) and are not part of this provider ledger.
 
 The existing ledger remains the only authority for reservations. Before replacing a resolved
 ledger on a non-overlapping new cycle, retain sanitised observation receipts in private
@@ -151,7 +149,4 @@ Use only the explicitly approved runtime identity and current owner reference:
 node scripts/website-discovery-provider-recurring.js crawlgraph owner-recurring-scope
 ```
 
-There is deliberately no live scheduler hook yet: wiring MAST requires a
-dedicated authenticated invocation contract and proof of approved recurring
-entitlement, not reuse of the general AIMS bearer or of the manual pilot grant.
-No cadence is inferred from a billing reset and no new API allocation is granted.
+The separate default-off [MAST intake](WEBSITE_DISCOVERY_SCHEDULED_COLLECTION.md) never reuses the general AIMS bearer alone or a manual pilot grant. A billing reset does not grant a cadence, quota or fresh entitlement.

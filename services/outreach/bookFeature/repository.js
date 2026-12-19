@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { effectiveMode, matchedPassage } from "./core.js";
 import { isSingleInboxDispatchApproved } from "../services/controlledDispatchPolicy.js";
+import { BOOK_FEATURE_OUTPUT_INVALID, sanitiseBookFeatureOutputDiagnostic } from "./entityOutputDiagnostics.js";
 
 const first = (response) => response?.results?.[0] || null;
 const changes = (response) => Number(response?.meta?.changes || 0);
@@ -629,8 +630,19 @@ export class BookFeatureRepository {
   async overview() {
     const campaigns = (await this.d1.query(`SELECT id,iso_week,ebook_id,title,state,manuscript_sha256,updated_at
       FROM book_feature_campaigns ORDER BY iso_week DESC LIMIT 10`)).results || [];
-    const occurrences = (await this.d1.query(`SELECT id,campaign_id,local_date,weekday,status,attempts,error_code,updated_at
-      FROM book_feature_occurrences ORDER BY local_date DESC LIMIT 20`)).results || [];
+    const occurrenceRows = (await this.d1.query(`SELECT o.id,o.campaign_id,o.local_date,o.weekday,o.status,o.attempts,o.error_code,o.updated_at,
+      a.evidence_json AS output_validation FROM book_feature_occurrences o
+      LEFT JOIN book_feature_audit a ON a.id='entity-output-validation:'||o.id||':'||o.attempts
+        AND a.entity_type='occurrence' AND a.entity_id=o.id AND a.action='entity_output_rejected'
+        AND o.status='blocked' AND o.error_code=?
+      ORDER BY o.local_date DESC LIMIT 20`, [BOOK_FEATURE_OUTPUT_INVALID])).results || [];
+    const occurrences = occurrenceRows.map(({ output_validation: diagnostic, ...row }) => {
+      if (!diagnostic) return row;
+      try {
+        const outputDiagnostic = sanitiseBookFeatureOutputDiagnostic(JSON.parse(diagnostic));
+        return outputDiagnostic ? { ...row, outputDiagnostic } : row;
+      } catch { return row; }
+    });
     const opportunities = first(await this.d1.query(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN state IN ('qualified','eligible','drafted','qa_passed','queued','sent','awaiting_reply','engaged','developing','outcome_verified') THEN 1 ELSE 0 END) AS qualified
       FROM book_feature_opportunities`));
@@ -672,12 +684,26 @@ export class BookFeatureRepository {
       evidenceStatus: Number(outbox?.total || 0) ? "dispatch_evidence_available" : "pre_dispatch" };
   }
 
-  async finishOccurrence(lease, state, { reportKey = null, errorCode = null } = {}) {
+  async finishOccurrence(lease, state, { reportKey = null, errorCode = null, diagnostic = null } = {}) {
     if (!["completed", "completed_zero", "blocked", "failed"].includes(state)) throw new Error("Invalid occurrence terminal state.");
     const at = this.now().toISOString();
-    const result = await this.d1.query(`UPDATE book_feature_occurrences SET status=?,report_key=?,error_code=?,
-      lease_owner=NULL,lease_expires_at=NULL,updated_at=? WHERE id=? AND status='leased' AND lease_owner=? AND lease_expires_at>?`,
-    [state,reportKey,errorCode,at,lease.id,lease.owner,at]);
+    const owned = "WHERE id=? AND status='leased' AND lease_owner=? AND lease_expires_at>?";
+    const fence = [lease.id, lease.owner, at];
+    const finish = {
+      sql: `UPDATE book_feature_occurrences SET status=?,report_key=?,error_code=?,
+        lease_owner=NULL,lease_expires_at=NULL,updated_at=? ${owned}`,
+      params: [state,reportKey,errorCode,at,...fence],
+    };
+    const safe = state === "blocked" && errorCode === BOOK_FEATURE_OUTPUT_INVALID && !reportKey
+      ? sanitiseBookFeatureOutputDiagnostic(diagnostic) : null;
+    // Retain only allowlisted diagnostics for this exact occurrence attempt under
+    // the same lease fence and atomic D1 batch as terminalisation.
+    const result = safe ? (await this.d1.batch([
+      { sql: `INSERT INTO book_feature_audit (id,entity_type,entity_id,action,actor,evidence_json,created_at)
+        SELECT 'entity-output-validation:'||id||':'||attempts,'occurrence',id,'entity_output_rejected','system',?,?
+        FROM book_feature_occurrences ${owned}`, params: [JSON.stringify(safe),at,...fence] },
+      finish,
+    ]))[1] : await this.d1.query(finish.sql, finish.params);
     if (changes(result) !== 1) throw new Error("Occurrence lease expired or was taken by another worker.");
   }
 }

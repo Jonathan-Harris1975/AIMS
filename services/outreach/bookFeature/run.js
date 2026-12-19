@@ -5,6 +5,7 @@ import { getObjectAsBuffer, getObjectAsText, putPrivateJson } from "../../shared
 import { BookFeatureRepository } from "./repository.js";
 import { candidateReferences, extractManuscript, validateExtraction } from "./assessment.js";
 import { analyseCandidateContext, entityAnalysisLimits } from "./entityAnalysis.js";
+import { BOOK_FEATURE_OUTPUT_INVALID, sanitiseBookFeatureOutputDiagnostic } from "./entityOutputDiagnostics.js";
 import { researchCandidateSources } from "./organizationResearch.js";
 import { verifyOrganisationIdentities } from "./organizationIdentity.js";
 import { qualifyVerifiedOrganisations } from "./qualification.js";
@@ -244,7 +245,9 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     try {
       const code = typeof error?.code === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(error.code)
         ? error.code : `assessment_failed_${stage}`;
-      await repository.finishOccurrence(lease, "blocked", { errorCode: code });
+      const diagnostic = stage === "entity_analysis" && code === BOOK_FEATURE_OUTPUT_INVALID
+        ? sanitiseBookFeatureOutputDiagnostic(error) : null;
+      await repository.finishOccurrence(lease, "blocked", { errorCode: code, diagnostic });
     } catch (cleanupError) {
       // Preserve the original failure while retaining the cleanup failure for diagnostics.
       if (error && typeof error === "object") error.cleanupError = cleanupError;

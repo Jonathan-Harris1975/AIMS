@@ -203,7 +203,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
 | `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:515<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1233<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
-| `CIORO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:281 |
+| `CIORO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:325 |
 | `CLOUDFLARE_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CLOUDFLARE_API_BASE_URL` | No | services/kdp/catalogue.js:19 |
 | `CLOUDFLARE_PURGE_ALLOW_PUBLIC` | Yes | services/shared/middleware/suiteAuth.js:81 |
@@ -244,7 +244,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:194 |
 | `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:182 |
 | `CORS_ORIGINS` | Yes | server.js:235 |
-| `CRAWGRAPH_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:280 |
+| `CRAWGRAPH_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:324 |
 | `D1_API_KEY` | Yes | services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
 | `DEBUG_ROUTES` | Yes | logger.js:114 |
 | `DEPLOY_SMOKE_EXPECT_READY` | No | scripts/deploySmoke.js:8 |
@@ -443,7 +443,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RSS_SOURCE_RECOVERY_TIMEOUT_MS` | No | services/rss-feed-creator/utils/models.js:48 |
 | `RSS_TOPIC_GUARD_MIN_OVERLAP` | Yes | services/rss-feed-creator/utils/models.js:36 |
 | `RSS_TOPIC_GUARD_MIN_SHARED` | Yes | services/rss-feed-creator/utils/models.js:37 |
-| `SEO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:279 |
+| `SEO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:323 |
 | `SERP_RATE_DELAY_MS` | Yes | services/outreach/services/batchService.js:152 |
 | `SERVER_LISTEN_TIMEOUT_MS` | No | scripts/bootstrap.js:6 |
 | `SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:27 |
@@ -479,8 +479,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `WEBSITE_AUDIT_COUNCIL_TIMEOUT_MS` | Yes | audits/utils/websiteAuditCouncil.js:954 |
 | `WEBSITE_AUDIT_FINALISATION_STALE_MS` | Yes | audits/utils/websiteAuditPipeline.js:60 |
 | `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:55 |
-| `WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED` | No | audits/utils/websiteDiscoveryProviderLedger.js:288<br>audits/utils/websiteDiscoveryProviderLedger.js:361 |
-| `WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:287<br>audits/utils/websiteDiscoveryProviderLedger.js:362 |
+| `WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED` | No | audits/utils/websiteDiscoveryProviderLedger.js:332<br>audits/utils/websiteDiscoveryProviderLedger.js:423 |
+| `WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:331<br>audits/utils/websiteDiscoveryProviderLedger.js:424 |
 | `WEBSITE_REBUILD_HOOK` | Yes | scripts/backfill-blog-main-site-links.js:20<br>services/blog/social/buildDailySocialBlogPost.js:244<br>services/blog/weekly/buildWeeklyBlogPost.js:220<br>services/podcast/runPodcastPipeline.js:73 |
 | `WEBSITE_REBUILD_HOOK_FALLBACK` | Yes | scripts/backfill-blog-main-site-links.js:21<br>services/blog/social/buildDailySocialBlogPost.js:245<br>services/blog/weekly/buildWeeklyBlogPost.js:221<br>services/podcast/runPodcastPipeline.js:74 |
 | `X` | No | config/thresholds.js:6<br>config/thresholds.js:16 |

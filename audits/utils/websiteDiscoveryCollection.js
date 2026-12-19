@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey } from "node:crypto";
 import panels from "../../config/website-discovery-panels.json" with { type: "json" };
 import { sharedDiscoveryQuotaEnabled } from "../../services/shared/utils/sharedDiscoveryProviderQuota.js";
-import { privateWebsiteDiscoveryProviderStore, runWebsiteDiscoveryRecurringProbe } from "./websiteDiscoveryProviderLedger.js";
+import { approvedRuntimeCredential, privateWebsiteDiscoveryProviderStore, runWebsiteDiscoveryProviderSample, runWebsiteDiscoveryRecurringProbe } from "./websiteDiscoveryProviderLedger.js";
 
 import { crawlerStandingSlotDeadline, parseCrawlerStandingPolicy, verifyCrawlerFreeAdmission } from "./cloudflareCrawlerStandingAdmission.js";
 
@@ -10,6 +10,13 @@ export const COLLECTION_APPROVAL_KEY = `${COLLECTION_ROOT}/owned-source-approval
 export const CRAWLER_STANDING_POLICY_KEY = `${COLLECTION_ROOT}/cloudflare-ua-standing-policy.json`;
 const UA_STANDING_FLAG = "WEBSITE_DISCOVERY_CF_UA_STANDING_RENEWAL_ENABLED";
 const DAY = 86_400_000;
+const CRAWLGRAPH = "crawlgraph";
+const CRAWLGRAPH_FLAG = "WEBSITE_DISCOVERY_CRAWLGRAPH_RECURRING_ENABLED";
+function isCrawlGraphSlot(slotDate, at) {
+  const midnight = Date.parse(slotDate);
+  return new Date(midnight).getUTCDay() === 5 && at >= midnight + (9 * 60 + 40) * 60_000 &&
+    at < midnight + (10 * 60 + 10) * 60_000;
+}
 const TIMEOUT_MS = 7_000;
 const MAX_BODY = 192 * 1024;
 const OWN_ORIGIN = "https://jonathan-harris.online";
@@ -22,7 +29,7 @@ const VERIFIED_CRAWLER = "cloudflare-crawler";
 const isCrawler = provider => provider === SELF_IDENTIFIED_CRAWLER || provider === VERIFIED_CRAWLER;
 const SCOPED_SEARCH_CONSOLE = "https://www.googleapis.com/auth/webmasters.readonly";
 export const WEBSITE_COLLECTION_PROVIDERS = Object.freeze([
-  "seo-metrics-api", "cloro", "serpapi", "openpagerank", VERIFIED_CRAWLER, SELF_IDENTIFIED_CRAWLER, "google-index-inspection",
+  "seo-metrics-api", "cloro", CRAWLGRAPH, "serpapi", "openpagerank", VERIFIED_CRAWLER, SELF_IDENTIFIED_CRAWLER, "google-index-inspection",
 ]);
 const LEGACY = new Set(["seo-metrics-api", "cloro"]);
 const SHARED = new Set(["serpapi", "openpagerank"]);
@@ -30,6 +37,7 @@ const OWNED = new Set([VERIFIED_CRAWLER, SELF_IDENTIFIED_CRAWLER, "google-index-
 const REF_NAMES = Object.freeze({
   "seo-metrics-api": "WEBSITE_DISCOVERY_SEO_RECURRING_APPROVAL_REF",
   cloro: "WEBSITE_DISCOVERY_CLORO_RECURRING_APPROVAL_REF",
+  [CRAWLGRAPH]: "WEBSITE_DISCOVERY_CRAWLGRAPH_RECURRING_APPROVAL_REF",
   serpapi: "WEBSITE_DISCOVERY_SERPAPI_RECURRING_APPROVAL_REF",
   openpagerank: "WEBSITE_DISCOVERY_OPENPAGERANK_RECURRING_APPROVAL_REF",
   [VERIFIED_CRAWLER]: "WEBSITE_DISCOVERY_CRAWLER_RECURRING_APPROVAL_REF",
@@ -207,6 +215,7 @@ export async function runWebsiteScheduledCollection({
 } = {}, {
   env = process.env, now = Date.now, store = privateWebsiteDiscoveryProviderStore,
   send = fetch, acquireGoogleToken = getSearchConsoleToken, runLegacy = runWebsiteDiscoveryRecurringProbe,
+  runCrawlGraph = runWebsiteDiscoveryProviderSample,
   loadShared = () => import("../../services/shared/utils/sharedDiscoveryProviders.js"),
 } = {}) {
   if (!WEBSITE_COLLECTION_PROVIDERS.includes(provider) || !validDate(slotDate) || slotDate !== day(now())) {
@@ -215,9 +224,17 @@ export async function runWebsiteScheduledCollection({
   if (env.WEBSITE_DISCOVERY_MAST_COLLECTION_ENABLED !== "true") return bad(provider, slotDate, "disabled");
   const approvalRef = env[REF_NAMES[provider]];
   if (!opaque(approvalRef)) return bad(provider, slotDate, "approval_unavailable");
-  if (LEGACY.has(provider) && (env.WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED !== "true" ||
+  if ((LEGACY.has(provider) || provider === CRAWLGRAPH) && (env.WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED !== "true" ||
       env.WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED !== "true")) return bad(provider, slotDate, "disabled");
   if (SHARED.has(provider) && !sharedDiscoveryQuotaEnabled(provider, env)) return bad(provider, slotDate, "disabled");
+  const checkCrawlGraphRuntime = () => isCrawlGraphSlot(slotDate, now()) &&
+    env.WEBSITE_DISCOVERY_MAST_COLLECTION_ENABLED === "true" && env[CRAWLGRAPH_FLAG] === "true" &&
+    env.WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED === "true" && env.WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED === "true" &&
+    env[REF_NAMES[CRAWLGRAPH]] === approvalRef;
+  if (provider === CRAWLGRAPH) {
+    if (env[CRAWLGRAPH_FLAG] !== "true") return bad(provider, slotDate, "disabled");
+    if (!isCrawlGraphSlot(slotDate, now())) return bad(provider, slotDate, "invalid_slot");
+  }
   try {
     const usesStandingPolicy = provider === SELF_IDENTIFIED_CRAWLER && env[UA_STANDING_FLAG] === "true";
     const standingEnd = usesStandingPolicy ? crawlerStandingSlotDeadline(slotDate) : null;
@@ -264,6 +281,16 @@ export async function runWebsiteScheduledCollection({
       return receipt(provider, slotDate, "duplicate");
     }
     if (!beforeSend()) return bad(provider, slotDate, "slot_expired");
+    if (provider === CRAWLGRAPH) {
+      const result = await runCrawlGraph({ provider, probeId: "owned-graph", approvalRef, recurring: true }, {
+        configured: true, recurringConfigured: true, store, now,
+        readCredential: env === process.env ? approvedRuntimeCredential : () => env.CRAWLGRAPH_API_KEY,
+        scheduledGraphGuard: checkCrawlGraphRuntime,
+      });
+      if (result?.status === "retained") return receipt(provider, slotDate, result.cache === "fresh" ? "retained" : "no_work");
+      if (result?.status === "no_work") return receipt(provider, slotDate, "no_work");
+      return bad(provider, slotDate, result?.reason === "current_free_plan_gate_unverified" ? "approval_unavailable" : "collection_unavailable");
+    }
     if (LEGACY.has(provider)) {
       const result = await runLegacy({ provider, approvalRef });
       if (["retained", "no_work"].includes(result?.status)) return receipt(provider, slotDate, result.status);

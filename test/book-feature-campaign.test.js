@@ -362,3 +362,59 @@ test("guest article dispatch cannot lease queued work outside Monday, Wednesday 
   assert.equal(queries.length, 1);
   assert.match(queries[0], /SET status='unknown'[\s\S]*WHERE status='leased'/);
 });
+
+test("Book Feature retains only the content-free entity rejection on the durable occurrence after job expiry", async (t) => {
+  const { db, d1 } = fixture(); t.after(() => db.close());
+  let clock = new Date("2026-07-07T08:00:00.000Z");
+  const now = clock;
+  const repository = new BookFeatureRepository(d1, { now: () => clock });
+  const secret = "SYNTHETIC-NOT-FOR-DIAGNOSTICS";
+  const noDownstream = async () => assert.fail("Invalid entity output must not advance or contact anyone.");
+  await assert.rejects(runBookFeatureAssessment({ now, repository, resolveBook: async () => ({ book, selection: {} }),
+    analyse: async () => ({
+      candidates: [{ name: secret, occurrences: [{ pdfPage: 1, offset: 1, passage: "A manuscript passage about " + secret }] }],
+    }),
+    analyseEntities: items => analyseCandidateContext(items, { request: async (_, options) => {
+      const [{ id }] = JSON.parse(options.messages[1].content).entities;
+      return { content: { entities: [{ id, entityType: "company", sentiment: secret }] } };
+    } }),
+    researchOrganizations: noDownstream, discoverContacts: noDownstream, persist: noDownstream, draftAndReview: noDownstream,
+  }), { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID", reason: "invalid_sentiment", batchOrdinal: 1, rowOrdinal: 1 });
+  clock = new Date("2026-07-10T08:00:00.000Z");
+  const overview = await repository.overview();
+  const current = overview.occurrences[0];
+  assert.equal(current.status, "blocked");
+  assert.equal(current.error_code, "BOOK_FEATURE_ENTITY_OUTPUT_INVALID");
+  assert.deepEqual(current.outputDiagnostic, { reason: "invalid_sentiment", batchOrdinal: 1, rowOrdinal: 1 });
+  const [audit] = db.prepare("SELECT evidence_json FROM book_feature_audit WHERE action='entity_output_rejected'").all();
+  assert.deepEqual(JSON.parse(audit.evidence_json), current.outputDiagnostic);
+  assert.equal(JSON.stringify([audit, current]).includes(secret), false);
+  assert.equal(overview.outbox.total, 0);
+  assert.equal(overview.dispatched, 0);
+});
+
+test("Book Feature diagnostic is lease-fenced, allowlisted, and never reused for a different attempt", async (t) => {
+  const { db, d1 } = fixture(); t.after(() => db.close());
+  let now = new Date("2026-07-07T08:00:00.000Z");
+  const repository = new BookFeatureRepository(d1, { now: () => now, leaseMs: 100 });
+  const occurrence = scheduledLondonOccurrence(now);
+  const campaign = await repository.campaign(occurrence.week, book, {});
+  const stale = await repository.claimOccurrence(occurrence, campaign.id);
+  now = new Date(now.getTime() + 200);
+  const active = await repository.claimOccurrence(occurrence, campaign.id);
+  const auditCount = () => db.prepare("SELECT count(*) AS n FROM book_feature_audit WHERE action='entity_output_rejected'").get().n;
+  const code = "BOOK_FEATURE_ENTITY_OUTPUT_INVALID";
+  const diagnostic = { reason: "unknown_candidate_id", batchOrdinal: 1, rowOrdinal: 1, candidateId: "private-test-id" };
+  await assert.rejects(repository.finishOccurrence(stale, "blocked", { errorCode: code, diagnostic }), /lease expired/);
+  assert.equal(auditCount(), 0);
+  await repository.finishOccurrence(active, "blocked", { errorCode: code, diagnostic });
+  assert.equal(auditCount(), 1);
+  const retry = await repository.claimOccurrence(occurrence, campaign.id);
+  assert.equal((await repository.overview()).occurrences[0].outputDiagnostic, undefined);
+  await repository.finishOccurrence(retry, "blocked", { errorCode: code, diagnostic: { ...diagnostic, reason: "raw private message" } });
+  const overview = await repository.overview();
+  assert.equal(overview.occurrences[0].outputDiagnostic, undefined);
+  assert.equal(auditCount(), 1);
+  const retained = db.prepare("SELECT evidence_json FROM book_feature_audit WHERE action='entity_output_rejected'").get();
+  assert.deepEqual(JSON.parse(retained.evidence_json), { reason: "unknown_candidate_id", batchOrdinal: 1, rowOrdinal: 1 });
+});

@@ -283,6 +283,37 @@ test("sealed Comms Hub advisory never reaches Council inputs and reaches RAMS on
   await assert.rejects(loadContentSourceSnapshot("content-original", "2026-12", f), /digest mismatch/);
 });
 
+test("sealed commercial coverage reaches the private report without financial detail or model input", async () => {
+  const f = fixture();
+  const at = new Date(f.snapshot.capturedAt);
+  const month = new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+  const commercialEvidence = { schemaVersion: "content-commercial-evidence/v1", month, status: "partial",
+    sourceCoverage: { kdpEarned: "complete", kdpPaid: "unavailable", affiliateActions: "unavailable",
+      affiliatePaid: "unavailable", costs: "unavailable", discovery: "unavailable" },
+    rawFinancialMarker: "commercial-private-source-ref", surplusMinor: 987654 };
+  const snapshot = makeContentSourceSnapshot({ ...f.snapshot, commercialEvidence });
+  assert.notEqual(snapshot.digest, f.snapshot.digest);
+  assert.doesNotMatch(JSON.stringify(snapshot), /commercial-private-source-ref|987654/);
+  await persistContentSourceSnapshot(snapshot, f.store);
+  const loaded = await loadContentSourceSnapshot("content-original", "2026-12", f);
+  assert.deepEqual(loaded.commercialEvidence, snapshot.commercialEvidence);
+  assert.equal(loaded.digest, snapshot.digest);
+  assert.equal(f.reads.some(key => key.includes("commercial-intelligence")), false);
+  const claim = await claimContentFinalisation(loaded, f);
+  const runner = ioFixture(f);
+  const model = runner.io.request;
+  runner.io.request = async (route, options) => {
+    assert.doesNotMatch(JSON.stringify(options.messages), /sourceCoverage|content-commercial-evidence/);
+    return model(route, options);
+  };
+  await __contentMasterPipelineTestHooks.finaliseContentSnapshot(loaded, claim, runner.io);
+  const delivered = await f.read({ key: runner.dispatches[0].auditJsonKey });
+  assert.deepEqual(delivered.commercialEvidence, loaded.commercialEvidence);
+  assert.equal(delivered.council.masterIssueLedger.length, 0);
+  assert.match(f.objects.get(delivered.reportSet.html.key).value, /Reviewed monthly commercial evidence/);
+  assert.doesNotMatch(JSON.stringify(delivered), /commercial-private-source-ref|987654/);
+});
+
 test("a later independent validation hold preserves all validated sections for bounded verification-only recovery", async () => {
   const f = fixture();
   await persistContentSourceSnapshot(f.snapshot, f.store);
