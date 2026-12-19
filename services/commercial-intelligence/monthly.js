@@ -8,7 +8,8 @@ const MAX_MONEY = 10_000_000_000;
 const MAX_ROWS = 2_000;
 const MAX_COUNTER = 100_000_000_000;
 const STATES = new Set(["complete", "partial", "unavailable"]);
-const SOURCES = ["kdpEarned", "kdpPaid", "affiliateActions", "affiliatePaid", "costs", "discovery"];
+export const MONTHLY_COMMERCIAL_SOURCES = Object.freeze(["kdpEarned", "kdpPaid", "affiliateActions", "affiliatePaid", "costs", "discovery"]);
+export const MONTHLY_COMMERCIAL_MAX_BYTES = 512 * 1024;
 const CATEGORIES = ["hosting", "model", "api", "subscription"];
 const ACTIONS = ["locked", "locked_adjustment", "pending", "reversed", "not_commissionable"];
 const METRICS = {
@@ -233,7 +234,7 @@ function normalReport(data, month, bounds, now) {
   checked(knownFields(data, fields) && data.version === 1 && data.month === month && data.basis === "calendar_month_utc", "invalid_snapshot");
   const asOf = time(data.asOf);
   checked(asOf >= bounds.end * DAY && asOf <= now.getTime(), "invalid_observation_period");
-  checked(knownFields(data.sources, SOURCES), "unknown_commercial_source");
+  checked(knownFields(data.sources, MONTHLY_COMMERCIAL_SOURCES), "unknown_commercial_source");
   const input = key => Object.hasOwn(data.sources, key) ? data.sources[key] : empty();
   const kdpEarned = aggregateBasic(input("kdpEarned"), "kdpEarned", bounds);
   const kdpPaid = aggregateBasic(input("kdpPaid"), "kdpPaid", bounds);
