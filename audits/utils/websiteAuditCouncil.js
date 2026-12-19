@@ -1079,11 +1079,18 @@ function discoveryHtml(advisory) {
   const providerRows = arr(advisory.retainedProviderSamples).map(row => [
     esc(row.provider), esc(row.status), esc(arr(row.samples).length), esc(row.reason || "Read-only month sample"),
   ]);
+  const comparisonRows = arr(advisory.retainedProviderSamples).flatMap(row => arr(row.comparisons)
+    .filter(item => item.state === "observed").map(item => [
+      esc(row.provider), esc(item.probeId), esc(item.priorObservedAt), esc(item.basis),
+      esc(item.positionDifference ?? item.domainCountDifference ??
+        (item.priorInlineCitation + " → " + item.currentInlineCitation)),
+    ]));
   return `<section><h2>Website discovery: advisory evidence</h2>
   <p>${esc(counts.checked)} of ${esc(counts.planned)} sampled public routes had retained HTTP evidence.
   Optional evidence import: ${esc(advisory.import?.state)}. No live provider calls are made by this report.</p>
   ${table(["Roadmap", "Observation", "Availability", "Samples", "Reason"], sourceRows)}
   ${providerRows.length ? table(["Provider", "Availability", "Probes retained", "Basis"], providerRows) : ""}
+  ${comparisonRows.length ? table(["Provider", "Probe", "Prior observation", "Comparison basis", "Change"], comparisonRows) : ""}
   <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
     "<p>No manual check was generated from this bounded sample.</p>"}
   ${listHtml(advisory.limitations)}</section>`;

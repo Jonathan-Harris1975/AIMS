@@ -92,3 +92,66 @@ fetching the key or contacting the provider.
 The existing monthly audit may surface bounded, valid observations already retained in these ledgers as a separate provider sample group.
 It doesn't use them to set audit scores, launch an API call, dispatch RAMS, move a release gate or claim reach. Ledger and approval objects
 remain in the existing private bucket; monthly audit JSON preserves the sanitised observed evidence, and its HTML/PDF shows availability.
+
+## Recurring cycle preview and retained history (controlled testing)
+
+An explicit read-only preview shows which of the existing approved frozen probes fit the
+current verified cycle and remaining reserved allocation:
+
+```sh
+node scripts/website-discovery-provider-plan.js --preview crawlgraph
+```
+
+It does not read provider credentials, reserve credits, call a vendor, write state, or
+return approval references. The result is not a grant or a queue: always revalidate
+the independent owner approval and account evidence before the existing sample command.
+Expired account evidence, unresolved reservations and a circuit hold never become eligible
+because the preview runs again. The trusted-runtime recurrence entry point below is
+not registered as a MAST schedule or HTTP route. SerpApi and OpenPageRank remain Outreach-owned and disabled for website
+collection until a separately verified shared account budget can govern all callers.
+
+The existing ledger remains the only authority for reservations. Before replacing a resolved
+ledger on a non-overlapping new cycle, retain sanitised observation receipts in private
+`audits/evidence/website-discovery/providers/v1/history/<UTC-month>/<provider>.json`. A
+failed archive stops rollover before a new call; it does not release a reservation or change an
+existing public report. The Council reads current and prior UTC-month receipts, deduplicates
+them by evidence ID and displays compatible comparisons only. Old observations with no
+recorded panel version remain valid observations but not a trend baseline.
+
+- W02: same frozen query/version, exact observed URL and complete equal depth for a rank delta.
+- W03: same owned host and different graph releases for a domain-count snapshot delta;
+  do not interpret it as independently verified source-page links, new links or lost links.
+- W04: same frozen Google AI Mode prompt/version for two comparable inline citation samples;
+  these do not establish a visibility rate, indexation, crawler requests, organic visits,
+  AI Overviews or ChatGPT coverage. Crawler and indexing remain separate retained imports.
+
+No report scores, active schedules, live credentials, provider caps, approval windows,
+or monthly activation settings change. Prior records that were already replaced before
+this change cannot be reconstructed. UTC-month history and current-window retention have
+independent time bounds and neither should be used to infer complete coverage.
+
+### Guarded recurrence entry point, disabled by default
+
+A separate runtime flag (`WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED`, default
+off) and the original samples flag must both be set for the recurrence command.
+It additionally requires a distinct, current owner reference in the same approval
+row's `recurrence` object, for example a synthetic
+`{"mode":"scheduled-one-probe","ownerApprovalRef":"owner-recurring-scope"}`.
+The original manual grant cannot be reused, even if it permits the same probe.
+The owner-approved frozen probe list, maximum gross units, verified outside reserve,
+direct free allowance evidence and 24-hour expiry still apply. Do not enable the flags
+for code testing or insert synthetic evidence into a live account. The entry point
+selects at most one previously unattempted frozen probe per invocation, rereads its
+approval and reuses the original conditional reservation. It never refreshes a
+stale sample in the same cycle, automatically retries, or redispatches an
+ambiguous outcome. If there is no candidate it returns a structured `no_work`.
+Use only the explicitly approved runtime identity and current owner reference:
+
+```sh
+node scripts/website-discovery-provider-recurring.js crawlgraph owner-recurring-scope
+```
+
+There is deliberately no live scheduler hook yet: wiring MAST requires a
+dedicated authenticated invocation contract and proof of approved recurring
+entitlement, not reuse of the general AIMS bearer or of the manual pilot grant.
+No cadence is inferred from a billing reset and no new API allocation is granted.

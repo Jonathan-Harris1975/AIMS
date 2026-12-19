@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   createDiscoveryProviderRequest, DISCOVERY_PROVIDER_SPECS, executeDiscoveryProviderRequest,
 } from "../audits/utils/websiteDiscoveryProviderAdapters.js";
 import {
   DISCOVERY_PROVIDER_APPROVAL_OBJECT, loadWebsiteDiscoveryRetainedProviderSamples, parseDiscoveryProviderApproval,
-  runWebsiteDiscoveryProviderSample,
+  planWebsiteDiscoveryProviderCycle, runWebsiteDiscoveryProviderSample, runWebsiteDiscoveryRecurringProbe,
 } from "../audits/utils/websiteDiscoveryProviderLedger.js";
 
 const time = Date.parse("2026-12-18T12:00:00Z");
@@ -250,4 +251,149 @@ test("the existing council path reads only retained sanitized monthly samples, n
   assert.equal(samples.find(row => row.provider === "cloro").reason, "not_measured");
   const nextMonth = await loadWebsiteDiscoveryRetainedProviderSamples("2027-01-01T00:00:00Z", { store });
   assert.equal(nextMonth.find(row => row.provider === provider).reason, "no_verified_samples_in_this_utc_month");
+});
+
+const january = Date.parse("2027-01-08T20:00:00Z");
+function nextMonthApproval(provider, patch = {}) {
+  return approval(row(provider, {
+    checkedAt: "2027-01-08T19:00:00Z", expiresAt: "2027-01-09T19:00:00Z",
+    windowStart: "2027-01-01T00:00:00Z", windowEnd: "2027-02-01T00:00:00Z", ...patch,
+  }));
+}
+
+test("a resolved ledger archives before rollover so a Council can compare distinct same-panel samples", async () => {
+  const provider = "seo-metrics-api";
+  const store = fixtureStore(approval(row(provider)));
+  const evidence = (organicPosition) => ({ ok: true, evidence: {
+    ...observed.evidence, scope: "GB-en-organic-device-not-supplied", plannedDepth: 10, organicPosition,
+  } });
+  await run(provider, "S01", signed(store, { send: async () => evidence(5) }));
+  store.items.set(DISCOVERY_PROVIDER_APPROVAL_OBJECT, { value: nextMonthApproval(provider), etag: "new-approval" });
+  assert.equal((await run(provider, "S01", signed(store, { now: () => january, send: async () => evidence(3) }))).status, "retained");
+  const dec = (await loadWebsiteDiscoveryRetainedProviderSamples("2026-12-19T20:00:00Z", { store }))[0];
+  const jan = (await loadWebsiteDiscoveryRetainedProviderSamples("2027-01-09T20:00:00Z", { store }))[0];
+  assert.equal(dec.samples[0].evidence.organicPosition, 5);
+  assert.equal(jan.samples[0].evidence.organicPosition, 3);
+  assert.equal(jan.comparisons[0].priorEvidenceId, dec.samples[0].evidenceId);
+  assert.equal(jan.comparisons[0].positionDifference, -2);
+  assert.doesNotMatch(JSON.stringify(jan), /current-cap|proof-1|fixture-bearer/);
+});
+
+test("an unverified historical archive prevents replacing the old ledger or sending a new provider call", async () => {
+  const provider = "seo-metrics-api";
+  const store = fixtureStore(approval(row(provider)));
+  await run(provider, "S01", signed(store));
+  const originalLedger = [...store.items.entries()].find(([key]) => key.includes("/ledger/"));
+  store.items.set(DISCOVERY_PROVIDER_APPROVAL_OBJECT, { value: nextMonthApproval(provider), etag: "new-approval" });
+  const blocked = { ...store, write: async () => { throw new Error("archive acknowledgement lost"); } };
+  let sent = false;
+  const result = await run(provider, "S01", signed(blocked, { now: () => january, send: () => { sent = true; } }));
+  assert.equal(result.reason, "quota_store_unavailable_no_call");
+  assert.equal(sent, false);
+  assert.deepEqual(store.items.get(originalLedger[0]), originalLedger[1]);
+});
+
+test("read-only planning doesn't reserve, re-sample, or expose approval identifiers", async () => {
+  const provider = "seo-metrics-api";
+  const store = fixtureStore(approval(row(provider, { websiteAllocation: 4, outsideReserve: 96, allowedProbeIds: ["S01", "S02"] })));
+  const noAccess = { read() { assert.fail("unrequested storage"); } };
+  assert.equal((await planWebsiteDiscoveryProviderCycle(provider, { store: noAccess })).reason, "planning_disabled");
+  const unknown = await planWebsiteDiscoveryProviderCycle("constructor", { configured: true, store: noAccess });
+  assert.equal(unknown.reason, "unsupported_provider");
+  await run(provider, "S01", signed(store));
+  const before = [...store.items.entries()];
+  const deps = { configured: true, now: () => time, store: { read: store.read } };
+  const preview = await planWebsiteDiscoveryProviderCycle(provider, deps);
+  assert.equal(preview.status, "preview_only");
+  assert.equal(preview.grossReserved, 2);
+  assert.deepEqual(preview.probes.map(p => p.disposition), ["observed", "fits_verified_cycle_if_separately_admitted"]);
+  assert.deepEqual([...store.items.entries()], before);
+  assert.doesNotMatch(JSON.stringify(preview), /proof-1|current-terms|current-cap|fixture-bearer/);
+  assert.equal((await planWebsiteDiscoveryProviderCycle(provider, { ...deps, now: () => january })).reason, "current_free_plan_gate_unverified");
+});
+
+test("plan CLI only accepts an explicit preview mode and a fixed provider", () => {
+  const cli = "scripts/website-discovery-provider-plan.js";
+  const withoutPreview = spawnSync(process.execPath, [cli, "cloro"], { encoding: "utf8" });
+  assert.equal(withoutPreview.status, 2);
+  assert.match(withoutPreview.stderr, /--preview/);
+  const unrecognised = spawnSync(process.execPath, [cli, "--preview", "not-allowlisted"], { encoding: "utf8" });
+  assert.equal(unrecognised.status, 1);
+  assert.equal(JSON.parse(unrecognised.stdout).reason, "unsupported_provider");
+});
+
+test("a copied graph release is not a trend, while distinct graph totals are labelled snapshot-only", async () => {
+  const provider = "crawlgraph";
+  const store = fixtureStore(approval(row(provider)));
+  const graph = (release, count) => async () => ({ ok: true, evidence: {
+    state: "partial", releaseId: release, snapshotDomainCount: count, sampledReferringDomains: ["verified.example"],
+  } });
+  const deps = { now: () => january };
+  await run(provider, "owned-graph", signed(store, { send: graph(releaseId, 10) }));
+  const reports = async secondRelease => {
+    const element = Array.from(store.items.entries()).find(([key]) => key.includes("/ledger/"));
+    const copy = fixtureStore(nextMonthApproval(provider, { releaseId: secondRelease }));
+    copy.items.set(...element);
+    await run(provider, "owned-graph", signed(copy, { ...deps, send: graph(secondRelease, 14) }));
+    return (await loadWebsiteDiscoveryRetainedProviderSamples("2027-01-09T20:00:00Z", { store: copy }))[1].comparisons[0];
+  };
+  assert.equal((await reports(releaseId)).state, "unavailable");
+  const comparison = await reports("cc-main-2026-oct-nov-dec");
+  assert.equal(comparison.domainCountDifference, 4);
+  assert.match(comparison.basis, /snapshot_totals_not_live_link_change/);
+});
+
+test("AI Mode comparison does not relabel two inline observations as overall visibility or mentions", async () => {
+  const provider = "cloro";
+  const store = fixtureStore(approval(row(provider)));
+  const answer = (cited) => async () => ({ ok: true, evidence: {
+    state: "observed", answerObserved: true, ownedInlineCitation: cited ? "observed" : "not_observed_within_sample",
+    ownedCitationUrls: cited ? ["https://jonathan-harris.online/evidence/"] : [], ownedSourceRailUrls: ["https://jonathan-harris.online/evidence/"],
+  } });
+  await run(provider, "A01", signed(store, { send: answer(false) }));
+  store.items.set(DISCOVERY_PROVIDER_APPROVAL_OBJECT, { value: nextMonthApproval(provider), etag: "new-approval" });
+  await run(provider, "A01", signed(store, { now: () => january, send: answer(true) }));
+  const comparison = (await loadWebsiteDiscoveryRetainedProviderSamples("2027-01-09T20:00:00Z", { store }))[2].comparisons[0];
+  assert.equal(comparison.priorInlineCitation, "not_observed_within_sample");
+  assert.equal(comparison.currentInlineCitation, "observed");
+  assert.match(comparison.basis, /inline_citation_samples_not_visibility_rate/);
+});
+
+test("recurrence cannot inherit manual authority and selects at most one frozen probe per run", async () => {
+  const provider = "seo-metrics-api";
+  const store = fixtureStore(approval(row(provider, { websiteAllocation: 4, outsideReserve: 96, allowedProbeIds: ["S01", "S02"] })));
+  const sent = [];
+  const deps = signed(store, { recurringConfigured: true, send: async request => { sent.push(request.probeId); return observed; } });
+  const recurring = (approvalRef, patch) => runWebsiteDiscoveryRecurringProbe({ provider, approvalRef }, { ...deps, ...patch });
+  const blocked = await recurring("proof-1", { recurringConfigured: false, store: { read() { assert.fail("unexpected read"); } } });
+  assert.equal(blocked.reason, "recurrence_disabled");
+  assert.equal((await recurring("proof-1")).reason, "current_free_plan_gate_unverified");
+  const admitted = row(provider, { websiteAllocation: 4, outsideReserve: 96, allowedProbeIds: ["S01", "S02"],
+    recurrence: { mode: "scheduled-one-probe", ownerApprovalRef: "owner-recurrence" } });
+  store.items.set(DISCOVERY_PROVIDER_APPROVAL_OBJECT, { value: approval(admitted), etag: "recurring-approval" });
+  assert.equal((await recurring("proof-1")).reason, "current_free_plan_gate_unverified");
+  assert.equal((await run(provider, "S01", deps, "owner-recurrence")).reason, "current_free_plan_gate_unverified");
+  assert.equal((await recurring("owner-recurrence")).probeId, "S01");
+  assert.deepEqual(sent, ["S01"]);
+  assert.equal((await recurring("owner-recurrence")).probeId, "S02");
+  assert.deepEqual(sent, ["S01", "S02"]);
+  assert.equal((await recurring("owner-recurrence")).status, "no_work");
+  assert.deepEqual(sent, ["S01", "S02"]);
+});
+
+test("recurrence rereads the opt-in after planning and before asking for credentials", async () => {
+  const provider = "seo-metrics-api";
+  const store = fixtureStore(approval(row(provider, { recurrence: { mode: "scheduled-one-probe", ownerApprovalRef: "owner-recurrence" } })));
+  const deps = signed(store, { recurringConfigured: true,
+    readCredential() { assert.fail("unexpected secret lookup"); }, send() { assert.fail("unexpected provider dispatch"); } });
+  let reads = 0;
+  const changingStore = { ...store, async read(key) {
+    if (key === DISCOVERY_PROVIDER_APPROVAL_OBJECT && ++reads > 1) {
+      return { value: approval(row(provider)), etag: "recurrence-withdrawn" };
+    }
+    return store.read(key);
+  } };
+  const result = await runWebsiteDiscoveryRecurringProbe({ provider, approvalRef: "owner-recurrence" }, { ...deps, store: changingStore });
+  assert.equal(result.reason, "current_free_plan_gate_unverified");
+  assert.equal(store.items.size, 1);
 });
