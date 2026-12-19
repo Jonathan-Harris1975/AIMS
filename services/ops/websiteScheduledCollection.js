@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { WEBSITE_COLLECTION_PROVIDERS, runWebsiteScheduledCollection } from "../../audits/utils/websiteDiscoveryCollection.js";
 
+import { runSerpApiFreeWebsite, serpApiFreeWebsiteEnabled } from "../../audits/utils/serpApiFreeWebsiteCollection.js";
+
 function validSchedulerToken(value) {
   return typeof value === "string" && /^[\x21-\x7e]{32,256}$/.test(value) &&
     !/^(?:changeme|placeholder|replace[-_]?me|example|test)/i.test(value);
@@ -11,7 +13,7 @@ function matchingSchedulerToken(value, expected) {
 }
 
 export function makeWebsiteScheduledCollectionHandler({
-  env = process.env, now = Date.now, run = runWebsiteScheduledCollection,
+  env = process.env, now = Date.now, run = runWebsiteScheduledCollection, runSerpStanding = runSerpApiFreeWebsite,
 } = {}) {
   return async (req, res) => {
     res.set("Cache-Control", "no-store");
@@ -31,7 +33,8 @@ export function makeWebsiteScheduledCollectionHandler({
       return res.status(400).json({ ok: false, status: "unavailable", reason: "invalid_slot" });
     }
     try {
-      const result = await run({ provider: body.provider, slotDate }, { env, now });
+      const collect = body.provider === "serpapi" && serpApiFreeWebsiteEnabled(env) ? runSerpStanding : run;
+      const result = await collect({ provider: body.provider, slotDate }, { env, now });
       const { provider } = body;
       if (result?.ok === true && ["retained", "no_work", "duplicate"].includes(result.status)) {
         return res.json({ ok: true, provider, slotDate, status: result.status });
