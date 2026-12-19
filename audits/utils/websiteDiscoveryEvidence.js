@@ -206,6 +206,75 @@ function compare(current, prior) {
     : { state: "unavailable", reason: "incompatible_samples", difference: null };
 }
 
+const CITATION_PANEL = Object.freeze({ branded: ["A01"], unbranded: ["A04", "A06", "A10"] });
+const CITATION_PROMPT_IDS = new Set(Object.values(CITATION_PANEL).flat());
+const CITATION_SURFACES = Object.freeze([
+  ["google-ai-mode", "Google AI Mode", "manual-prompt-sample"],
+  ["chatgpt-search", "ChatGPT Search", "manual-prompt-sample"],
+  ["bing-copilot-partners", "Bing / Copilot / select partners", "publisher-page-export"],
+]);
+
+function citationCapture(row, period, asOf) {
+  const observed = time(row?.observedAt);
+  return observed !== null && observed <= asOf && row.observedAt.startsWith(period) && id(row.evidenceId);
+}
+
+function citationPromptPanel(row, period, asOf) {
+  if (!citationCapture(row, period, asOf) || row.panelVersion !== "uk-citations/v1" ||
+      row.market !== "GB" || row.locale !== "en-GB" || !["desktop", "mobile"].includes(row.device) ||
+      !["signed-out", "signed-in"].includes(row.session) || !Array.isArray(row.prompts) || row.prompts.length > CITATION_PROMPT_IDS.size) return null;
+  const seen = new Set();
+  const prompts = [];
+  for (const entry of row.prompts) {
+    if (!CITATION_PROMPT_IDS.has(entry?.id) || seen.has(entry.id) || !["answer", "no-ai-answer", "unavailable"].includes(entry.outcome) ||
+        !Array.isArray(entry.ownedLinks) || entry.ownedLinks.length > 10 ||
+        (entry.outcome !== "answer" && entry.ownedLinks.length)) return null;
+    const ownedLinks = entry.ownedLinks.map(value => typeof value === "string" && value.startsWith(DISCOVERY_ORIGIN + "/") ? safeOwnedUrl(value) : null);
+    if (ownedLinks.includes(null) || new Set(ownedLinks).size !== ownedLinks.length) return null;
+    seen.add(entry.id);
+    prompts.push({ id: entry.id, outcome: entry.outcome, ownedLinks });
+  }
+  const groups = Object.entries(CITATION_PANEL).map(([cohort, ids]) => {
+    const checked = prompts.filter(p => ids.includes(p.id) && p.outcome !== "unavailable");
+    const cited = checked.filter(p => p.ownedLinks.length).length;
+    return { cohort, planned: ids.length, checked: checked.length,
+      answers: checked.length ? checked.filter(p => p.outcome === "answer").length : null,
+      promptsWithOwnedCitation: checked.length === ids.length || cited > 0 ? cited : null };
+  });
+  const checked = groups.reduce((total, group) => total + group.checked, 0);
+  return { status: checked === CITATION_PROMPT_IDS.size ? "complete_sample" : checked ? "partial_sample" : "unavailable",
+    evidenceId: row.evidenceId, observedAt: row.observedAt, panelVersion: row.panelVersion,
+    market: row.market, locale: row.locale, device: row.device, session: row.session, groups,
+    prompts: prompts.sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
+function citationPublisherPages(row, period, asOf) {
+  const start = time(row?.start), end = time(row?.end);
+  if (!citationCapture(row, period, asOf) || start === null || end === null || start >= end ||
+      end > time(row.observedAt) || end - start > 32 * 86400000 || row.property !== DISCOVERY_ORIGIN ||
+      !Array.isArray(row.pages) || !row.pages.length || row.pages.length > 20) return null;
+  const seen = new Set();
+  const pages = [];
+  for (const item of row.pages) {
+    const url = typeof item?.url === "string" && item.url.startsWith(DISCOVERY_ORIGIN + "/") ? safeOwnedUrl(item.url) : null;
+    if (!url || seen.has(url) || !integer(item.citations) || item.citations === 0) return null;
+    seen.add(url);
+    pages.push({ url, citations: item.citations });
+  }
+  return { status: "export_sample", evidenceId: row.evidenceId, observedAt: row.observedAt,
+    start: row.start, end: row.end, pages: pages.sort((a, b) => b.citations - a.citations || a.url.localeCompare(b.url)) };
+}
+
+function aiCitationCoverage(raw, period, asOf) {
+  const rows = Array.isArray(raw) && raw.length <= CITATION_SURFACES.length ? raw : [];
+  return CITATION_SURFACES.map(([surface, label, method]) => {
+    const matches = rows.filter(row => row?.surface === surface);
+    const row = matches.length === 1 ? matches[0] : null;
+    const result = method === "publisher-page-export" ? citationPublisherPages(row, period, asOf) : citationPromptPanel(row, period, asOf);
+    return { surface, label, method, ...(result || { status: "unavailable" }) };
+  });
+}
+
 function peerObservations(raw, asOf) {
   const rows = Array.isArray(raw) && raw.length <= PEERS.length ? raw : [];
   return PEERS.map(([peerId, name, url]) => {
@@ -289,6 +358,7 @@ export function buildWebsiteDiscoveryEvidence({ origin, generatedAt, sessionId, 
   return {
     schemaVersion: DISCOVERY_SCHEMA, origin: DISCOVERY_ORIGIN, sessionId: id(sessionId), generatedAt, period,
     advisoryOnly: true, technical, observations: accepted, sourceStates,
+    aiCitationCoverage: aiCitationCoverage(valid ? imported.aiCitationCoverage : null, period, asOf),
     peers: peerObservations(valid ? imported.peers : null, asOf), actions: buildActions(technical, period),
     import: { state: valid ? "operator_supplied" : imported != null ? "invalid" : importState },
     providerExecution: "disabled",
