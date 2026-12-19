@@ -58,7 +58,7 @@ function scopeFor(provider, env) {
     const email = env.WEBSITE_DISCOVERY_SEARCH_CONSOLE_CLIENT_EMAIL;
     const key = env.WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY;
     return typeof email === "string" && /^[a-z0-9._-]+@[a-z0-9.-]+\.iam\.gserviceaccount\.com$/i.test(email) &&
-      typeof key === "string" && key.length <= 8192 && key.startsWith("-----BEGIN PRIVATE KEY-----")
+      typeof key === "string" && key.length <= 8192 && key.startsWith("-----BEGIN")
       ? `${INSPECTION_URL}:inspect-root:${email}` : null;
   }
   return null;

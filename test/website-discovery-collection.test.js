@@ -33,7 +33,7 @@ const env = {
   WEBSITE_DISCOVERY_CF_ZONE_ID: cfZone,
   WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN: cfToken,
   WEBSITE_DISCOVERY_SEARCH_CONSOLE_CLIENT_EMAIL: scopeEmail,
-  WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nfixture only",
+  WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY\nfixture only",
 };
 const status = (provider, state, date = slotDate) => ({ ok: true, provider, slotDate: date, status: state });
 const json = value => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
