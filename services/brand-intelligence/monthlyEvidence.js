@@ -2,6 +2,7 @@ import { z } from "zod";
 import { BRAND_REVIEW_QUEUE_KEY, actionableReviewRows, enqueueBrandOpportunityReview, readReviewQueue,
   summariseReviewQueue, validateReviewQueue } from "../outreach/intelligence/brandReviewQueue.js";
 import { collectNativeBrandMeasurements } from "./nativeCollection.js";
+import { readMonthlyNativeApproval, readStandingNativeApproval } from "./standingAuthority.js";
 
 const schema = 1;
 const dayMs = 86400000;
@@ -66,6 +67,7 @@ const nativeSnapshot = z.strictObject({
   approvalReceipts: z.array(z.strictObject({
     measurement: z.enum(["podcast/turings-torch", "social/jonathan-harris", "newsletter/ai-edge", "seo/jonathan-harris"]),
     reference: ref, approvedAt: stamp, expiresAt: stamp, capturedAt: stamp,
+    authorizationMode: z.literal("standing_first_party").optional(),
   })).min(1).max(4),
 });
 const ledger = z.strictObject({
@@ -128,10 +130,14 @@ function validateNativeSnapshot(input, month, now) {
       !distinct(value.measurements, measurementKey) ||
       value.approvalReceipts.length !== value.measurements.length ||
       !distinct(value.approvalReceipts, receipt => receipt.measurement)) return null;
+  const standingExpiry = new Date(bounds.end);
+  standingExpiry.setUTCMonth(standingExpiry.getUTCMonth() + 1);
   for (const receipt of value.approvalReceipts) {
     const approved = Date.parse(receipt.approvedAt), captured = Date.parse(receipt.capturedAt), expiry = Date.parse(receipt.expiresAt);
     if (approved < bounds.start || captured < bounds.end || captured > Date.parse(value.observedAt) ||
-        approved > captured || expiry <= captured || expiry > bounds.end + 62 * dayMs) return null;
+        approved > captured || expiry <= captured || expiry > bounds.end + 62 * dayMs ||
+        (receipt.authorizationMode === "standing_first_party" &&
+          (receipt.measurement === "seo/jonathan-harris" || expiry > standingExpiry.getTime()))) return null;
   }
   return value.measurements.every(row => {
     const rule = nativeKeys[measurementKey(row)];
@@ -298,7 +304,7 @@ export async function readBrandIntelligence({ month, now = Date.now(), read } = 
 
 // Invoked only from an existing monthly Brand Council run, never from GET.
 // Closed-month records are first-observation per trusted independent source.
-async function retainNativeEvidence({ month, bounds, now, read, write, publishing, loadSources, approval }) {
+async function retainNativeEvidence({ month, bounds, now, read, write, publishing, loadSources, approval, elapsed }) {
   const key = brandNativeKey(month);
   let previous;
   try {
@@ -323,27 +329,36 @@ async function retainNativeEvidence({ month, bounds, now, read, write, publishin
     if (measurements.has(measurement)) continue;
     measurements.set(measurement, row);
     approvalReceipts.push({ measurement, reference: approval.reference, approvedAt: approval.approvedAt,
-      expiresAt: approval.expiresAt, capturedAt: observedAt });
+      expiresAt: approval.expiresAt, capturedAt: observedAt,
+      ...(approval.authorizationMode ? { authorizationMode: approval.authorizationMode } : {}) });
   }
   if (before === measurements.size) return;
   const payload = { schemaVersion: nativeSchema, month, observedAt, measurements: [...measurements.values()], approvalReceipts };
   if (!validateNativeSnapshot(payload, month, now)) return;
+  if (approval.stillAllowed && (!await approval.stillAllowed(now + elapsed()) || now + elapsed() >= Date.parse(approval.expiresAt))) return;
   try { await write({ key, payload, etag: previous?.etag, signal: AbortSignal.timeout(2000) }); } catch {
     // Lost or ambiguous CAS: leave the existing version unchanged and let the
     // report read back the winning receipt. Do not retry over another version.
   }
 }
 
-export async function runClosedBrandEvidenceCollection({ month, now = Date.now(), read, write, publishing, loadSources,
+export async function runClosedBrandEvidenceCollection({ month, now = Date.now(), read, write, publishing, retainedPublishing, loadSources,
   nativeEnabled = process.env.BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED === "true",
   handoffEnabled = process.env.BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED === "true", } = {}) {
   const bounds = brandMonthBounds(month);
   if (!bounds || !Number.isFinite(now) || month !== lastClosedBrandMonth(now) || now < bounds.end ||
       typeof read !== "function" || typeof write !== "function") return null;
+  const started = performance.now();
+  const elapsed = () => Math.ceil(performance.now() - started);
   const runNative = async () => {
     if (!nativeEnabled) return;
-    const a = validateNativeApproval(await boundedRead(read, brandNativeApprovalKey(month), AbortSignal.timeout(2000)), month, now);
-    if (a) await retainNativeEvidence({ month, bounds, now, read, write, publishing, loadSources, approval: a });
+    const monthlyKey = brandNativeApprovalKey(month);
+    const exact = await readMonthlyNativeApproval(read, monthlyKey);
+    const approval = exact.kind === "missing" ? await readStandingNativeApproval({ read, monthlyKey, month, now }) :
+      exact.kind === "present" ? validateNativeApproval(exact.value, month, now) : null;
+    if (approval) await retainNativeEvidence({
+      month, bounds, now, read, write, publishing: approval.authorizationMode ? retainedPublishing : publishing, loadSources, approval, elapsed,
+    });
   };
   const runHandoff = async () => {
     if (!handoffEnabled) return;

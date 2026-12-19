@@ -85,6 +85,44 @@ test("master switch, provider switch and invalid/outdated slot all fail before s
   assert.equal((await run("not-allowlisted", { store, send })).reason, "invalid_slot");
 });
 
+test("Website and MAST gate each shared provider independently before storage", async () => {
+  const cases = [
+    ["serpapi", "openpagerank", "SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED", "readSharedSerpOrganic"],
+    ["openpagerank", "serpapi", "SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED", "readSharedOpenPageRank"],
+  ];
+  for (const [allowed, disabled, flag, method] of cases) {
+    const selected = { ...env, SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED: "false", [flag]: "true" };
+    const store = memory();
+    let loads = 0, calls = 0;
+    const loadShared = async () => {
+      loads += 1;
+      return { async [method]() {
+        calls += 1;
+        return { status: "unavailable" };
+      } };
+    };
+    assert.equal((await run(disabled, { env: selected, store, loadShared })).reason, "disabled");
+    assert.equal(store.rows.size, 0);
+    assert.deepEqual([loads, calls], [0, 0]);
+    assert.equal((await run(allowed, { env: selected, store, loadShared })).reason, "collection_unavailable");
+    assert.deepEqual([loads, calls], [1, 1]);
+    assert.equal(store.rows.size, 1);
+  }
+});
+
+test("loss of the selected shared mode during the Website slot claim cannot dispatch", async () => {
+  const selected = { ...env, SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED: "false", SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED: "true" };
+  const underlying = memory();
+  const store = { ...underlying, async write(...args) {
+    const result = await underlying.write(...args);
+    selected.SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED = "false";
+    return result;
+  } };
+  const loadShared = async () => assert.fail("revoked shared mode must not load transport");
+  assert.equal((await run("serpapi", { env: selected, store, loadShared })).reason, "disabled");
+  assert.equal(underlying.rows.size, 1);
+});
+
 test("exact same-day attempts reserve once across replicas and an unknown result is never reissued", async () => {
   const store = memory();
   let sends = 0;

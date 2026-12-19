@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SHARED_DISCOVERY_APPROVAL_KEY, sharedDiscoveryCredentialFingerprint } from "../services/shared/utils/sharedDiscoveryProviderQuota.js";
+import {
+  SHARED_DISCOVERY_APPROVAL_KEY, sharedDiscoveryCredentialFingerprint, sharedDiscoveryQuotaEnabled,
+} from "../services/shared/utils/sharedDiscoveryProviderQuota.js";
 import { readSharedSerpOrganic, readSharedOpenPageRank, sharedSerpRequestKey, sharedOpenPageRankRequestKey } from "../services/shared/utils/sharedDiscoveryProviders.js";
 import { getOpenPageRank, serpLookup } from "../services/outreach/services/outreachCore.js";
 
@@ -294,4 +296,103 @@ test("OpenPageRank does not turn a verified absence into zero or a root score in
   assert.equal(host.status, "observed");
   assert.deepEqual(host.evidence, { page_rank_decimal: 3.25, rank: 531 });
   assert.deepEqual(requests, [websiteDomain, "blog.example.com"]);
+});
+
+const globalQuota = "SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED";
+const serpQuota = "SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED";
+const oprQuota = "SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED";
+function quotaFlags(t, flags) {
+  const keys = [globalQuota, serpQuota, oprQuota];
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  for (const key of keys) {
+    if (Object.hasOwn(flags, key)) process.env[key] = flags[key];
+    else delete process.env[key];
+  }
+  t.after(() => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+}
+
+test("shared discovery activation defaults off and keeps the legacy all-on contract", () => {
+  for (const [flags, expected] of [
+    [{}, [false, false]],
+    [{ [globalQuota]: "TRUE", [serpQuota]: "1", [oprQuota]: "yes" }, [false, false]],
+    [{ [globalQuota]: "false", [serpQuota]: "true" }, [true, false]],
+    [{ [oprQuota]: "true" }, [false, true]],
+    [{ [serpQuota]: "true", [oprQuota]: "true" }, [true, true]],
+    [{ [globalQuota]: "true", [serpQuota]: "false", [oprQuota]: "false" }, [true, true]],
+  ]) {
+    assert.deepEqual(["serpapi", "openpagerank"].map(provider => sharedDiscoveryQuotaEnabled(provider, flags)), expected);
+    assert.equal(sharedDiscoveryQuotaEnabled("unknown-provider", flags), false);
+  }
+});
+
+test("SerpApi-only mode protects both callers but preserves legacy OpenPageRank Outreach", async t => {
+  quotaFlags(t, { [serpQuota]: "true", [oprQuota]: "false" });
+  const store = storeFixture(null);
+  let unguarded = 0;
+  const forbidden = () => { unguarded += 1; assert.fail("must not reach the vendor"); };
+  const noDirect = { get: forbidden, post: forbidden };
+  const sharedOptions = { store, now: () => NOW };
+  assert.equal((await readSharedSerpOrganic(website(), { apiKey, client: noDirect, ...sharedOptions })).reason, "verified_free_shared_approval_required");
+  await assert.rejects(serpLookup("public topic", { apiKey, client: noDirect, sharedOptions }), { code: "guest_article_search_shared_quota_unavailable" });
+  const noQuotaRead = { read() { assert.fail("inactive provider must not access approval or quota"); } };
+  const legacyKey = "synthetic-legacy-authority-token";
+  const direct = [];
+  const legacy = { async get(url, opts) {
+    direct.push(url);
+    assert.equal(opts.headers["API-OPR"], legacyKey);
+    return { data: { response: [{ domain: websiteDomain, page_rank_decimal: 2.41, rank: 444 }] } };
+  } };
+  const webAuthority = await readSharedOpenPageRank({ lane: "website", domain: websiteDomain, approvalRef }, {
+    apiKey: legacyKey, client: noDirect, store: noQuotaRead, now: () => NOW,
+  });
+  assert.equal(webAuthority.reason, "shared_quota_disabled");
+  const oldAuthority = await getOpenPageRank(websiteDomain, { apiKey: legacyKey, client: legacy, sharedOptions: { store: noQuotaRead } });
+  assert.equal(oldAuthority.page_rank_decimal, 2.41);
+  assert.deepEqual(direct, ["https://openpagerank.com/api/v1.0/getPageRank"]);
+  assert.equal(ledger(store), undefined);
+  assert.equal(unguarded, 0);
+});
+
+test("OpenPageRank-only mode leaves SerpApi Outreach on the current legacy path", async t => {
+  quotaFlags(t, { [oprQuota]: "true" });
+  let unguarded = 0;
+  const forbidden = () => { unguarded += 1; assert.fail("must not reach the vendor"); };
+  const noDirect = { get: forbidden, post: forbidden };
+  const store = storeFixture(null);
+  assert.equal(await getOpenPageRank(websiteDomain, { apiKey: oprKey, client: noDirect, sharedOptions: { store, now: () => NOW } }), null);
+  const outside = await readSharedSerpOrganic(website(), { apiKey, client: noDirect, store, now: () => NOW });
+  assert.equal(outside.reason, "shared_quota_disabled");
+  let legacyCalls = 0;
+  const legacySearch = await serpLookup("public topic", { apiKey, client: { async get(url, opts) {
+    legacyCalls += 1;
+    assert.equal(url, "https://serpapi.com/search");
+    assert.equal(opts.params.q, "public topic");
+    return { data: organic };
+  } } });
+  assert.deepEqual(legacySearch, organic.organic_results);
+  assert.equal(legacyCalls, 1);
+  assert.equal(ledger(store), undefined);
+  assert.equal(unguarded, 0);
+});
+
+test("provider disabled after a shared reservation does not send or fall back", async t => {
+  quotaFlags(t, { [serpQuota]: "true" });
+  const store = storeFixture();
+  const realWrite = store.write.bind(store);
+  store.write = async (key, value, etag) => {
+    const ok = await realWrite(key, value, etag);
+    if (key.includes("/ledger/") && value.rows.some(row => row.state === "reserved")) {
+      process.env[serpQuota] = "false";
+    }
+    return ok;
+  };
+  const client = { get() { assert.fail("late revocation must not send or fall back"); } };
+  await assert.rejects(serpLookup("public topic", { apiKey, client, sharedOptions: { store, now: () => NOW } }),
+    { code: "guest_article_search_shared_quota_unavailable" });
+  assert.equal(ledger(store).rows[0].state, "not_sent");
 });

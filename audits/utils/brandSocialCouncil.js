@@ -702,20 +702,22 @@ export async function runBrandSocialCouncilReport(options = {}) {
     loadSourceBundle("podcast-episode", SOURCE_LATEST_KEYS.podcastEpisode),
     loadSourceBundle("podcast-transcript", SOURCE_LATEST_KEYS.podcastTranscript),
   ]);
-  let publishing = await loadPublishingEvidence(socialBundle.report);
+  const retainedPublishing = await loadPublishingEvidence(socialBundle.report);
+  let publishing = retainedPublishing;
   if (socialBundle.report?.period?.fromDate && socialBundle.report?.period?.toDate) {
     try {
-      const current = publishing;
-      const refreshed = await refreshPublishingOutcomes(socialBundle.report.period, { load: async () => current });
+      const refreshed = await refreshPublishingOutcomes(socialBundle.report.period, { load: async () => structuredClone(retainedPublishing) });
       if (refreshed.report) publishing = refreshed.report;
     } catch {
-      publishing.limitations.push("Bounded provider readback could not be persisted; retained exact evidence alone was assessed.");
+      publishing = { ...retainedPublishing, limitations: [
+        ...retainedPublishing.limitations, "Bounded provider readback could not be persisted; retained exact evidence alone was assessed.",
+      ] };
     }
   }
   const report = buildCouncilReport({ sessionId, reportPrefix, onBrandBundle, socialBundle, podcastEpisodeBundle, podcastTranscriptBundle, publishing });
   const now = Date.now();
   report.brandIntelligence = await runClosedBrandEvidenceCollection({
-    month: lastClosedBrandMonth(now), now, publishing,
+    month: lastClosedBrandMonth(now), now, publishing, retainedPublishing,
     read: readBoundedAuditJson, write: writeBoundedAuditJson,
   });
   const html = renderBrandSocialCouncilHtml(report);

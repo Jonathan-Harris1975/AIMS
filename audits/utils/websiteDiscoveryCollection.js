@@ -1,9 +1,14 @@
 import { createHash, createPrivateKey } from "node:crypto";
 import panels from "../../config/website-discovery-panels.json" with { type: "json" };
+import { sharedDiscoveryQuotaEnabled } from "../../services/shared/utils/sharedDiscoveryProviderQuota.js";
 import { privateWebsiteDiscoveryProviderStore, runWebsiteDiscoveryRecurringProbe } from "./websiteDiscoveryProviderLedger.js";
+
+import { crawlerStandingSlotDeadline, parseCrawlerStandingPolicy, verifyCrawlerFreeAdmission } from "./cloudflareCrawlerStandingAdmission.js";
 
 export const COLLECTION_ROOT = "audits/evidence/website-discovery/collection/v1";
 export const COLLECTION_APPROVAL_KEY = `${COLLECTION_ROOT}/owned-source-approvals.json`;
+export const CRAWLER_STANDING_POLICY_KEY = `${COLLECTION_ROOT}/cloudflare-ua-standing-policy.json`;
+const UA_STANDING_FLAG = "WEBSITE_DISCOVERY_CF_UA_STANDING_RENEWAL_ENABLED";
 const DAY = 86_400_000;
 const TIMEOUT_MS = 7_000;
 const MAX_BODY = 192 * 1024;
@@ -88,11 +93,12 @@ export function ownedCollectionApproval(document, provider, scope, approvalRef, 
   });
 }
 
-async function boundedPost(url, bearer, body, send, signal = AbortSignal.timeout(TIMEOUT_MS)) {
+async function boundedJson(url, bearer, body, send, signal = AbortSignal.timeout(TIMEOUT_MS)) {
   if (!token(bearer)) return null;
-  const response = await send(url, { method: "POST", redirect: "error", signal,
-    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify(body),
+  const response = await send(url, { method: body === undefined ? "GET" : "POST", redirect: "error", signal,
+    headers: { authorization: `Bearer ${bearer}`, accept: "application/json",
+      ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   if (!response.ok || !response.body || Number(response.headers.get("content-length")) > MAX_BODY ||
       !/^application\/json\b/i.test(response.headers.get("content-type") || "")) return null;
@@ -114,7 +120,7 @@ async function boundedPost(url, bearer, body, send, signal = AbortSignal.timeout
   }
 }
 
-async function readCrawlerSample({ provider, slotDate, env, send, checkOwnedAdmission }) {
+async function readCrawlerSample({ provider, slotDate, env, send, checkOwnedAdmission, signal }) {
   const start = iso(Date.parse(slotDate) - DAY);
   const end = iso(Date.parse(slotDate));
   const zone = env.WEBSITE_DISCOVERY_CF_ZONE_ID;
@@ -127,9 +133,9 @@ async function readCrawlerSample({ provider, slotDate, env, send, checkOwnedAdmi
     filter: { datetime_geq: "${start}", datetime_lt: "${end}", requestSource: "eyeball",
       clientRequestHTTPHost: "${OWN_HOST}", ${identityFilter} }, limit: 2
   ) { count } } } }`;
-  if (!await checkOwnedAdmission()) return null;
-  const json = await boundedPost("https://api.cloudflare.com/client/v4/graphql",
-    env.WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN, { query }, send);
+  if (!await checkOwnedAdmission() || signal?.aborted) return null;
+  const json = await boundedJson("https://api.cloudflare.com/client/v4/graphql",
+    env.WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN, { query }, send, signal);
   if (json?.errors != null && (!Array.isArray(json.errors) || json.errors.length)) return null;
   const zones = json?.data?.viewer?.zones;
   if (!Array.isArray(zones) || zones.length !== 1 || zones[0]?.zoneTag !== zone) return null;
@@ -161,7 +167,7 @@ async function readGoogleIndexState({ env, send, acquireGoogleToken, checkOwnedA
   try { googleToken = await Promise.race([acquireGoogleToken(env), authTimeout]); }
   finally { signal.removeEventListener("abort", abort); }
   if (signal.aborted || !await checkOwnedAdmission() || signal.aborted) return null;
-  const json = await boundedPost("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", googleToken, {
+  const json = await boundedJson("https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", googleToken, {
     siteUrl: INSPECTION_URL, inspectionUrl: INSPECTION_URL, languageCode: "en-GB",
   }, send, signal);
   const evidence = json?.inspectionResult?.indexStatusResult;
@@ -211,8 +217,13 @@ export async function runWebsiteScheduledCollection({
   if (!opaque(approvalRef)) return bad(provider, slotDate, "approval_unavailable");
   if (LEGACY.has(provider) && (env.WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED !== "true" ||
       env.WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED !== "true")) return bad(provider, slotDate, "disabled");
-  if (SHARED.has(provider) && env.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED !== "true") return bad(provider, slotDate, "disabled");
+  if (SHARED.has(provider) && !sharedDiscoveryQuotaEnabled(provider, env)) return bad(provider, slotDate, "disabled");
   try {
+    const usesStandingPolicy = provider === SELF_IDENTIFIED_CRAWLER && env[UA_STANDING_FLAG] === "true";
+    const standingEnd = usesStandingPolicy ? crawlerStandingSlotDeadline(slotDate) : null;
+    if (usesStandingPolicy && (!standingEnd || now() < standingEnd - 30 * 60_000 || now() >= standingEnd)) {
+      return bad(provider, slotDate, "invalid_slot");
+    }
     let approval = null;
     let scope = null;
     let ownedEnv = null;
@@ -223,18 +234,23 @@ export async function runWebsiteScheduledCollection({
       // first checked, never from a replacement that appeared during CAS or OAuth.
       ownedEnv = Object.freeze(Object.fromEntries(names.map(name => [name, env[name]])));
       scope = scopeFor(provider, ownedEnv);
-      const doc = await store.read(COLLECTION_APPROVAL_KEY);
-      approval = ownedCollectionApproval(doc?.value, provider, scope, approvalRef, now());
+      approval = await readOwnedApproval();
       if (!approval) return bad(provider, slotDate, "approval_unavailable");
     }
-    const beforeSend = () => day(now()) === slotDate && (!approval || now() < approval.expiresAt);
+    async function readOwnedApproval() {
+      if (usesStandingPolicy) return parseCrawlerStandingPolicy(await store.read(CRAWLER_STANDING_POLICY_KEY), scope, approvalRef, now());
+      const doc = await store.read(COLLECTION_APPROVAL_KEY);
+      return ownedCollectionApproval(doc?.value, provider, scope, approvalRef, now());
+    }
+    const beforeSend = () => day(now()) === slotDate && (!approval || now() < approval.expiresAt) &&
+      (!usesStandingPolicy || (now() >= standingEnd - 30 * 60_000 && now() < standingEnd));
     let ownedGrantLost = false;
     const unchangedRuntime = () => beforeSend() && env.WEBSITE_DISCOVERY_MAST_COLLECTION_ENABLED === "true" &&
-      env[REF_NAMES[provider]] === approvalRef && Object.keys(ownedEnv).every(name => env[name] === ownedEnv[name]);
+      env[REF_NAMES[provider]] === approvalRef && Object.keys(ownedEnv).every(name => env[name] === ownedEnv[name]) &&
+      (provider !== SELF_IDENTIFIED_CRAWLER || usesStandingPolicy === (env[UA_STANDING_FLAG] === "true"));
     const checkOwnedAdmission = async () => {
       if (ownedGrantLost || !unchangedRuntime()) { ownedGrantLost = true; return false; }
-      const doc = await store.read(COLLECTION_APPROVAL_KEY);
-      const current = ownedCollectionApproval(doc?.value, provider, scope, approvalRef, now());
+      const current = await readOwnedApproval();
       // An unrelated edit to another provider can coexist with this grant,
       // but rotation or renewal of this very grant cannot inherit its slot.
       ownedGrantLost = !current || !unchangedRuntime() || Object.keys(approval).some(key => current[key] !== approval[key]);
@@ -255,13 +271,28 @@ export async function runWebsiteScheduledCollection({
     }
     let data;
     let sourceReceipt = null;
-    if (isCrawler(provider)) {
+    if (usesStandingPolicy) {
+      // No persisted renewal of the 24h grants. Derive a short-lived
+      // admission only after the CAS and fresh successful provider checks.
+      const deadline = Math.min(now() + 15_000, standingEnd, approval.expiresAt);
+      const signal = AbortSignal.timeout(Math.max(0, deadline - now()));
+      const live = () => now() < deadline && !signal.aborted;
+      const providerCheck = async () => live() && await checkOwnedAdmission() && live();
+      const proof = await verifyCrawlerFreeAdmission({ policy: approval, zone: ownedEnv.WEBSITE_DISCOVERY_CF_ZONE_ID, now,
+        check: providerCheck, get: url => boundedJson(url, ownedEnv.WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN, undefined, send, signal) });
+      if (!proof || !live()) return bad(provider, slotDate, "approval_unavailable");
+      const fresh = async () => now() < proof.tokenExpires && await providerCheck() && now() < proof.tokenExpires;
+      data = await readCrawlerSample({ provider, slotDate, env: ownedEnv, send, checkOwnedAdmission: fresh, signal });
+      if (data && !await fresh()) return bad(provider, slotDate, "approval_unavailable");
+    } else if (isCrawler(provider)) {
       data = await readCrawlerSample({ provider, slotDate, env: ownedEnv, send, checkOwnedAdmission });
     } else if (provider === "google-index-inspection") {
       data = await readGoogleIndexState({ env: ownedEnv, send, acquireGoogleToken, checkOwnedAdmission });
     } else {
+      if (!sharedDiscoveryQuotaEnabled(provider, env)) return bad(provider, slotDate, "disabled");
       const shared = await loadShared();
       if (!beforeSend()) return bad(provider, slotDate, "slot_expired");
+      if (!sharedDiscoveryQuotaEnabled(provider, env)) return bad(provider, slotDate, "disabled");
       const result = provider === "serpapi"
         ? await shared.readSharedSerpOrganic({ lane: "website", query: SERP_PANEL.query, market: "GB", approvalRef })
         : await shared.readSharedOpenPageRank({ lane: "website", domain: OWN_HOST, approvalRef });
