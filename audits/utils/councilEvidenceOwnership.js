@@ -46,3 +46,7 @@ export function buildCouncilEvidenceOwnership(council, inputs = {}) {
     inputs: rows,
   };
 }
+
+export function attachCouncilEvidenceOwnership(report, council, inputs) {
+  return { ...report, evidenceOwnership: buildCouncilEvidenceOwnership(council, inputs) };
+}

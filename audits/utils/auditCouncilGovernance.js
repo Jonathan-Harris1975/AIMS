@@ -185,3 +185,5 @@ export function applyCouncilVerification(report, verification) {
     councilRecord: { ...record, unresolvedVerificationItems: [...array(record?.unresolvedVerificationItems), ...unresolved] },
   };
 }
+
+export { buildCouncilEvidenceOwnership, attachCouncilEvidenceOwnership } from "./councilEvidenceOwnership.js";
