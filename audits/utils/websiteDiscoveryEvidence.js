@@ -207,6 +207,7 @@ function compare(current, prior) {
 }
 
 const CITATION_PANEL = Object.freeze({ branded: ["A01"], unbranded: ["A04", "A06", "A10"] });
+const CITATION_PROMPT_IDS = new Set(Object.values(CITATION_PANEL).flat());
 const CITATION_SURFACES = Object.freeze([
   ["google-ai-mode", "Google AI Mode", "manual-prompt-sample"],
   ["chatgpt-search", "ChatGPT Search", "manual-prompt-sample"],
@@ -221,12 +222,11 @@ function citationCapture(row, period, asOf) {
 function citationPromptPanel(row, period, asOf) {
   if (!citationCapture(row, period, asOf) || row.panelVersion !== "uk-citations/v1" ||
       row.market !== "GB" || row.locale !== "en-GB" || !["desktop", "mobile"].includes(row.device) ||
-      !["signed-out", "signed-in"].includes(row.session) || !Array.isArray(row.prompts) || row.prompts.length > 4) return null;
-  const allowed = new Set(Object.values(CITATION_PANEL).flat());
+      !["signed-out", "signed-in"].includes(row.session) || !Array.isArray(row.prompts) || row.prompts.length > CITATION_PROMPT_IDS.size) return null;
   const seen = new Set();
   const prompts = [];
   for (const entry of row.prompts) {
-    if (!allowed.has(entry?.id) || seen.has(entry.id) || !["answer", "no-ai-answer", "unavailable"].includes(entry.outcome) ||
+    if (!CITATION_PROMPT_IDS.has(entry?.id) || seen.has(entry.id) || !["answer", "no-ai-answer", "unavailable"].includes(entry.outcome) ||
         !Array.isArray(entry.ownedLinks) || entry.ownedLinks.length > 10 ||
         (entry.outcome !== "answer" && entry.ownedLinks.length)) return null;
     const ownedLinks = entry.ownedLinks.map(value => typeof value === "string" && value.startsWith(DISCOVERY_ORIGIN + "/") ? safeOwnedUrl(value) : null);
@@ -242,7 +242,7 @@ function citationPromptPanel(row, period, asOf) {
       promptsWithOwnedCitation: checked.length === ids.length || cited > 0 ? cited : null };
   });
   const checked = groups.reduce((total, group) => total + group.checked, 0);
-  return { status: checked === 4 ? "complete_sample" : checked ? "partial_sample" : "unavailable",
+  return { status: checked === CITATION_PROMPT_IDS.size ? "complete_sample" : checked ? "partial_sample" : "unavailable",
     evidenceId: row.evidenceId, observedAt: row.observedAt, panelVersion: row.panelVersion,
     market: row.market, locale: row.locale, device: row.device, session: row.session, groups,
     prompts: prompts.sort((a, b) => a.id.localeCompare(b.id)) };
