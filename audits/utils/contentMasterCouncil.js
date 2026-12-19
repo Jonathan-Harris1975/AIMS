@@ -1,3 +1,4 @@
+import { buildCouncilEvidenceOwnership } from "./councilEvidenceOwnership.js";
 import { modelEvidenceBrief } from "./contentActionableEvidence.js";
 import { AUDIT_COUNCILS, CONTENT_FIX_CLASSES, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
   hasCanonicalCouncilSeats, holdCouncilRepair, isExactCouncilPath, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
@@ -208,6 +209,7 @@ function normalise(source, sources, evidenceKeys = []) {
   };
   return {
     registryVersion: AUDIT_COUNCILS.schemaVersion,
+    evidenceOwnership: buildCouncilEvidenceOwnership("content", sources),
     synthesisState: text(s.synthesisState) || "Incomplete",
     executiveSummary: text(s.executiveSummary),
     scorecard,
