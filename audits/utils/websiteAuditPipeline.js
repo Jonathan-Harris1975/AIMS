@@ -35,6 +35,7 @@ import {
 import { assertRamsWebsiteDispatchConfigured, dispatchWebsiteAuditToRams } from "./ramsWebsiteDispatch.js";
 import { compactWebsiteAuditPolicy, websiteAuditDefaultExclusions } from "./websiteAuditPolicy.js";
 import { buildWebsiteDiscoveryEvidence, loadWebsiteDiscoveryImport } from "./websiteDiscoveryEvidence.js";
+import { readCommonCrawlPageRank } from "./commonCrawlPageRank.js";
 import { loadWebsiteCollectedObservations } from "./websiteDiscoveryCollection.js";
 import { loadWebsiteDiscoveryRetainedProviderSamples } from "./websiteDiscoveryProviderLedger.js";
 import { buildWebsiteIssue170Coverage, issue170CoverageLedger } from "./websiteIssue170Coverage.js";
@@ -917,6 +918,7 @@ async function runWebsiteAuditFinalisation(parentSessionId, { recovery } = {}) {
       origin, generatedAt, sessionId: parentSessionId, stageReports, collected, ...advisoryInput,
     });
     if (websiteDiscovery && providerSamples.length) websiteDiscovery.retainedProviderSamples = providerSamples;
+    if (websiteDiscovery && !recovery) websiteDiscovery.commonCrawlPageRank = readCommonCrawlPageRank(generatedAt);
     const linkedRecovery = recovery ? websiteSeoRecoveryProvenance(recovery, await loadWebsiteSeoRecoverySnapshot(recovery)) : null;
     const council = await runWebsiteAuditCouncil(stageReports, recovery ? { linkedRecovery, loadAi: async () => {
       const ai = await import("../../services/shared/utils/ai-service.js");
