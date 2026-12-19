@@ -1,4 +1,4 @@
-import { AUDIT_COUNCILS, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
+import { AUDIT_COUNCILS, applyCouncilVerification, attachCouncilEvidenceOwnership, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
   hasCanonicalCouncilSeats, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
 import { applyWebsiteMeasurementLimits, compactWebsiteMeasurement } from "./websiteAuditMeasuredEvidence.js";
 import { reviewAuditEvidence, synthesiseAuditSections, retainAuditSourceFindings } from "./stagedAuditReview.js";
@@ -909,7 +909,7 @@ synthesis directly from the retained source ledgers without inventing evidence. 
 }
 
 function retainWebsiteFindings(report, sources) {
-  return finaliseWebsiteEvidence(retainAuditSourceFindings(report, sources), sources);
+  return attachCouncilEvidenceOwnership(finaliseWebsiteEvidence(retainAuditSourceFindings(report, sources), sources), "website", sources);
 }
 
 export async function runWebsiteAuditCouncil(stageReports, {

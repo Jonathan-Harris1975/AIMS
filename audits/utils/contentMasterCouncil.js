@@ -1,5 +1,5 @@
 import { modelEvidenceBrief } from "./contentActionableEvidence.js";
-import { AUDIT_COUNCILS, CONTENT_FIX_CLASSES, applyCouncilVerification, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
+import { AUDIT_COUNCILS, CONTENT_FIX_CLASSES, applyCouncilVerification, buildCouncilEvidenceOwnership, councilOriginalFindings, councilSeatPrompt, councilSeatRecord,
   hasCanonicalCouncilSeats, holdCouncilRepair, isExactCouncilPath, verifyCouncilIndependently } from "./auditCouncilGovernance.js";
 import { applyMonthlyMediaEvidenceLimits } from "./contentMasterMediaEvidence.js";
 import fs from "node:fs";
@@ -207,7 +207,7 @@ function normalise(source, sources, evidenceKeys = []) {
     })),
   };
   return {
-    registryVersion: AUDIT_COUNCILS.schemaVersion,
+    registryVersion: AUDIT_COUNCILS.schemaVersion, evidenceOwnership: buildCouncilEvidenceOwnership("content", sources),
     synthesisState: text(s.synthesisState) || "Incomplete",
     executiveSummary: text(s.executiveSummary),
     scorecard,
