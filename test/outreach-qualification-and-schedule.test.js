@@ -31,7 +31,8 @@ test("qualification follows the versioned rubric and mandatory gates", () => {
     validation: { status: "valid" },
     authority: { openPageRank: 4 },
   });
-  assert.equal(qualified.total, 90);
+  assert.equal(qualified.total, 85);
+  assert.equal(qualified.policyVersion, "outreach-qualification-v1.1");
   assert.equal(qualified.qualified, true);
   assert.equal(scoreOpportunity({ evidence, contact: { eligible: false }, validation: { status: "valid" } }).qualified, false);
 });
@@ -93,3 +94,15 @@ test("evidence retrieval rejects private and reserved addresses without blocking
   assert.equal(isPublicAddress("8.8.8.8"), true);
 });
 
+
+test("retained vendor scores never raise Outreach qualification over the normal threshold", () => {
+  const input = {
+    keyword: "AI governance",
+    evidence: { classification: "strong_probable", supportingExcerpt: "editorial policy" },
+    contact: { eligible: true, editorialContact: true }, validation: { status: "valid" },
+  };
+  const baseline = scoreOpportunity(input);
+  assert.deepEqual(scoreOpportunity({ ...input, authority: { openPageRank: 10 } }), baseline);
+  assert.equal(baseline.components.credibility, 5);
+  assert.equal(baseline.qualified, false);
+});
