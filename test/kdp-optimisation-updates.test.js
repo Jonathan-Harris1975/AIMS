@@ -574,3 +574,60 @@ test('only a typed pre-save rejection reopens a guarded metadata intent for a bo
   assert.equal(value.preflight.errorCode, 'metadata_description_fill_unverified');
   assert.doesNotMatch(JSON.stringify(value), /private detail/);
 });
+
+test('an early missed Kindle keyword acknowledgement stays eligible for the next existing slot without another Publish', async () => {
+  const update = { ...intent(), details: { keywords: ['new'] }, status: 'submitted',
+    previousKdp: { verifiedKeywordSlots: slots('old') }, submission: { published: true, errors: [] },
+    submissionStartedAt: date.toISOString() };
+  let at = new Date(+date + 10 * 60000);
+  let inReview = false;
+  let reads = 0;
+  const options = deps({ now: () => at, publish: async () => assert.fail('must never publish during verification'),
+    sync: async () => { reads++; return { ...meta, ...(inReview ? { bookshelfUpdateStatus: 'live - updates in review' } : {}) }; },
+    updateCatalogue: async () => assert.fail('acknowledgement is not publication') });
+  assert.equal((await processOptimisation('key', update, options)).status, 'awaiting_submission_acknowledgement');
+  assert.equal(Date.parse(update.nextVerificationAt), +at + 15 * 60000);
+  assert.equal((await processOptimisation('key', update, options)).status, 'verification_delayed');
+  at = new Date(+date + 60 * 60000);
+  inReview = true;
+  assert.equal((await processOptimisation('key', update, options)).status, 'awaiting_publication');
+  assert.equal(update.submissionAcknowledgement?.format, 'kindle');
+  assert.equal(Date.parse(update.nextVerificationAt), +at + 4 * 3600000);
+  assert.equal(reads, 2);
+});
+
+test('stale, uncertain and legacy keyword receipts never gain accelerated readback', async () => {
+  for (const [edit, age] of [
+    [{ status: 'submission_uncertain' }, 10 * 60000],
+    [{ previousKdp: {} }, 10 * 60000],
+    [{}, 5 * 3600000],
+  ]) {
+    const update = { ...intent(), details: { keywords: ['new'] }, status: 'submitted',
+      previousKdp: { verifiedKeywordSlots: slots('old') }, submission: { published: true, errors: [] },
+      submissionStartedAt: date.toISOString(), ...edit };
+    const now = new Date(+date + age);
+    assert.equal((await processOptimisation('key', update, deps({ now: () => now }))).status,
+      'awaiting_submission_acknowledgement');
+    assert.equal(Date.parse(update.nextVerificationAt), +now + 4 * 3600000);
+  }
+});
+
+test('retained in-window price-only intents never fall back to the generic publish wizard', async () => {
+  for (const [prices, signedIn] of [
+    [{ USD: '6.50' }, { ...meta, listPriceUsd: '6.00' }],
+    [{ GBP: '7.49' }, { ...meta, royaltyPlan: '70_PERCENT', fileSizeKb: '350', prices: { GB: '6.99' } }],
+  ]) {
+    const value = { ...intent(), details: {}, prices };
+    let writes = 0;
+    const result = await processOptimisation('key', value, deps({
+      sync: async () => signedIn,
+      load: async () => null,
+      publish: async () => { writes++; return { published: true, errors: [] }; },
+    }));
+    assert.equal(writes, 0);
+    assert.equal(result.status, 'needs_attention');
+    assert.equal(result.reason, 'exact_discretionary_pricing_path_unverified');
+    assert.equal(value.submissionStartedAt, undefined);
+    assert.deepEqual(value.prices, prices);
+  }
+});
