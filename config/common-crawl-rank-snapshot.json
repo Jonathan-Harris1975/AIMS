@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "common-crawl-domain-rank/v1",
+  "panelVersion": "common-crawl-domain-panel/v1",
+  "release": "cc-main-2026-sep-oct-nov",
+  "publishedDate": "2026-11-25",
+  "extractedAt": "2026-12-19T07:43:47Z",
+  "compressedBytes": 2678363435,
+  "archiveSha256": "81dd4af5559dfed4ae31548114b3e6359ae2e48fef1c31a7e0cc05e2a03f14eb",
+  "nodes": 145593231,
+  "rows": [
+    {
+      "domain": "jonathan-harris.online",
+      "state": "observed",
+      "pageRankPosition": 55167273,
+      "pageRank": 3.671819308759599e-09,
+      "harmonicPosition": 46936920
+    },
+    {
+      "domain": "botsandbosses.com",
+      "state": "observed",
+      "pageRankPosition": 4533357,
+      "pageRank": 9.31514684378061e-09,
+      "harmonicPosition": 9070755
+    },
+    {
+      "domain": "oneusefulthing.org",
+      "state": "observed",
+      "pageRankPosition": 16601,
+      "pageRank": 2.0208432441661205e-06,
+      "harmonicPosition": 7555
+    },
+    {
+      "domain": "garymarcus.substack.com",
+      "state": "not_observed"
+    },
+    {
+      "domain": "exponentialview.co",
+      "state": "observed",
+      "pageRankPosition": 104207,
+      "pageRank": 2.481984983947837e-07,
+      "harmonicPosition": 389017
+    },
+    {
+      "domain": "theaiteacherlounge.com",
+      "state": "not_observed"
+    }
+  ]
+}

@@ -73,3 +73,56 @@ Keyword ranks, verified independent source-page backlinks and comparable link de
 actions remain unverified unless real authorised observations appear. A Common Crawl domain aggregate cannot prove a source-page backlink,
 an engine crawl does not prove index inclusion, and an answer mention does not prove a linked citation or a visit. A report section alone is not
 operational acceptance. Verify the next ordinary audit and exact protected deployment independently; do not replay past reports.
+
+## AI citation coverage by surface
+
+In the same authorised monthly import, optionally add an `aiCitationCoverage` array. This supplements, and does not change, the existing
+`observations` array. Each of the following surfaces is shown separately, even if no valid evidence was admitted.
+
+- **Google AI Mode** (`google-ai-mode`) and **ChatGPT Search** (`chatgpt-search`): use the ordinary interface manually. Use frozen prompts
+  A01 (branded control), A04, A06, and A10 (unbranded) from the panel above. For comparable runs, keep UK locale, device and session mode fixed.
+  An ordinary links-only result is `no-ai-answer`; a failed or unavailable check is `unavailable`. Record only exact public owned
+  citation destinations without URL query or fragment; plain-text mentions and links unrelated to the answer do not count.
+- **Bing / Copilot / select partners** (`bing-copilot-partners`): if the exact property is verified, download the Pages CSV from
+  [Bing Webmaster Tools AI Performance](https://www.bing.com/webmasters/help/ai-performance-9f8e7d6c). Manually copy up to 20 positive-count,
+  distinct canonical owned pages for a fixed window of at most 32 days. Retain the original export privately under the evidence ID.
+  This is an aggregate across Microsoft's supported surfaces and may omit low activity. Do not infer zero from omitted or empty data,
+  compare it with prompt counts, or relabel it as Copilot-only, Bing-only or ChatGPT data.
+
+Each surface can appear at most once. Keep opaque capture evidence IDs and use actual UTC timestamps in the report month.
+A missing/invalid current capture is shown as unavailable, not zero. The v1 prompt panel treats a citation as one prompt with at least one
+valid owned link, not the number of links, and reports branded and unbranded prompts separately. No new provider key, quota, scraper,
+account access, background job or change to scores is needed. Unlisted engines have no coverage claim. Until source permission is verified,
+keep the existing Cloro Google AI Mode collection disabled. Search Console is not needed for these rows.
+
+Add rows like these to `aiCitationCoverage` (synthetic examples only; never load these as production evidence):
+
+```json
+[
+  {
+    "surface": "chatgpt-search",
+    "observedAt": "2027-01-29T11:00:00Z",
+    "evidenceId": "chatgpt-jan-sample",
+    "panelVersion": "uk-citations/v1",
+    "market": "GB",
+    "locale": "en-GB",
+    "device": "desktop",
+    "session": "signed-out",
+    "prompts": [
+      {"id":"A01","outcome":"answer","ownedLinks":["https://jonathan-harris.online/ebooks/"]},
+      {"id":"A04","outcome":"answer","ownedLinks":[]},
+      {"id":"A06","outcome":"unavailable","ownedLinks":[]},
+      {"id":"A10","outcome":"no-ai-answer","ownedLinks":[]}
+    ]
+  },
+  {
+    "surface": "bing-copilot-partners",
+    "property": "https://jonathan-harris.online",
+    "evidenceId": "bing-jan-export",
+    "start": "2027-01-01T00:00:00Z",
+    "end": "2027-01-29T00:00:00Z",
+    "observedAt": "2027-01-29T11:30:00Z",
+    "pages": [{"url":"https://jonathan-harris.online/ebooks/","citations":12}]
+  }
+]
+```

@@ -19,7 +19,7 @@ const names = Object.keys(COMPONENTS);
 const historyIndex = names.indexOf("historicalEngagement");
 const answer = (state, extra = {}) => ({ state, promotionEligible: false, ...extra });
 
-// Consult only an already-qualified v1 result with its exact score and named
+// Consult only an already-qualified baseline result with its exact score and named
 // hard gates intact. The shadow score is never used to evaluate eligibility.
 function vector(baseline) {
   if (baseline?.policyVersion !== OUTREACH_QUALIFICATION_POLICY_VERSION || baseline.qualified !== true ||
@@ -33,7 +33,7 @@ function vector(baseline) {
 }
 
 function weightsAtBound(candidate) {
-  // Project onto the box around v1 intersected with a fixed 100-point total.
+  // Project onto the box around the baseline intersected with a fixed 100-point total.
   // All weights stay positive: adding any feature point can never lower rank.
   const bound = (weight, i) => i === historyIndex ? weightsV1[i] : clamp(weight, weightsV1[i] - CONSTRAINT, weightsV1[i] + CONSTRAINT);
   let low = -100;
@@ -149,15 +149,15 @@ export function evaluateVariantFixture(rows) {
   });
 }
 
-// Fixtures intentionally vary two plausible v1 components while producing a
+// Fixtures intentionally vary two plausible baseline components while producing a
 // qualifying result. Labels/plans are local known data, not real observations.
 function fixture(index) {
   return {
     provenance: COHORT_VERSION, subjectKey: `fixture-${index}`, at: index, partition: index < 30 ? "train" : "holdout",
     risk: "low", compliancePassed: true,
     baseline: scoreOpportunity({
-      keyword: "ai governance", evidence: { classification: "confirmed", supportingExcerpt: "ai governance", recentActivity: Boolean(index % 2) },
-      contact: { eligible: true, editorialContact: true }, validation: { status: "valid" }, authority: { openPageRank: index % 3 ? 2 : 4 },
+      keyword: "ai governance", evidence: { classification: index % 3 ? "strong_probable" : "confirmed", supportingExcerpt: "ai governance", recentActivity: Boolean(index % 2) },
+      contact: { eligible: true, editorialContact: true }, validation: { status: "valid" },
     }),
     labels: { reply: index % 2, acceptance: Number(index % 3 === 0), publication: Number(index % 4 === 0) },
   };

@@ -4,7 +4,7 @@ import {
   SHARED_DISCOVERY_APPROVAL_KEY, sharedDiscoveryCredentialFingerprint, sharedDiscoveryQuotaEnabled,
 } from "../services/shared/utils/sharedDiscoveryProviderQuota.js";
 import { readSharedSerpOrganic, readSharedOpenPageRank, sharedSerpRequestKey, sharedOpenPageRankRequestKey } from "../services/shared/utils/sharedDiscoveryProviders.js";
-import { getOpenPageRank, serpLookup } from "../services/outreach/services/outreachCore.js";
+import { serpLookup } from "../services/outreach/services/outreachCore.js";
 
 const apiKey = "synthetic-provider-token-001";
 const oprKey = "opr_test_synthetic_value";
@@ -235,12 +235,12 @@ test("OpenPageRank uses only its verified surface and rejects runtime address/ba
   assert.equal((await readSharedOpenPageRank(input, opts)).status, "unavailable");
   store.install(SHARED_DISCOVERY_APPROVAL_KEY, plan);
   assert.deepEqual((await readSharedOpenPageRank(input, opts)).evidence, { page_rank_decimal: 0, rank: null });
-  assert.equal((await readSharedOpenPageRank({ ...input, lane: "outreach" }, opts)).cache, "shared-reuse");
+  assert.equal((await readSharedOpenPageRank({ ...input, lane: "outreach" }, opts)).reason, "shared_authority_outreach_retired");
   assert.equal(posts, 1);
   assert.equal(gets, 0);
 });
 
-test("existing Outreach SerpApi and OpenPageRank entries cannot bypass the active shared gate", async t => {
+test("existing Outreach SerpApi entry cannot bypass the active shared gate", async t => {
   const previous = process.env.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED;
   process.env.SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED = "true";
   t.after(() => {
@@ -252,7 +252,6 @@ test("existing Outreach SerpApi and OpenPageRank entries cannot bypass the activ
   const client = { async get() { calls += 1; return { data: organic }; }, async post() { calls += 1; throw new Error("unexpected"); } };
   const sharedOptions = { store, now: () => NOW };
   await assert.rejects(serpLookup("public topic", { apiKey, client, sharedOptions }), { code: "guest_article_search_shared_quota_unavailable" });
-  assert.equal(await getOpenPageRank(websiteDomain, { apiKey: oprKey, client, sharedOptions }), null);
   assert.equal(calls, 0);
   store.install(SHARED_DISCOVERY_APPROVAL_KEY, policy());
   const first = await serpLookup("public topic", { apiKey, client, sharedOptions });
@@ -272,7 +271,7 @@ test("a corrupted cached sample is unavailable and cannot authorize another vend
   assert.equal(sends, 1);
 });
 
-test("OpenPageRank does not turn a verified absence into zero or a root score into a subdomain score", async () => {
+test("Website OpenPageRank retains verified absence; Outreach cannot query a subdomain", async () => {
   const document = policy({ provider: "openpagerank", operation: "current-bulk", credential: oprKey });
   const store = storeFixture(document);
   const requests = [];
@@ -293,9 +292,8 @@ test("OpenPageRank does not turn a verified absence into zero or a root score in
   assert.equal(absent.status, "observed");
   assert.deepEqual(absent.evidence, { page_rank_decimal: null, rank: null });
   const host = await readSharedOpenPageRank({ lane: "outreach", domain: "blog.example.com" }, opts);
-  assert.equal(host.status, "observed");
-  assert.deepEqual(host.evidence, { page_rank_decimal: 3.25, rank: 531 });
-  assert.deepEqual(requests, [websiteDomain, "blog.example.com"]);
+  assert.equal(host.reason, "shared_authority_outreach_retired");
+  assert.deepEqual(requests, [websiteDomain]);
 });
 
 const globalQuota = "SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED";
@@ -330,7 +328,7 @@ test("shared discovery activation defaults off and keeps the legacy all-on contr
   }
 });
 
-test("SerpApi-only mode protects both callers but preserves legacy OpenPageRank Outreach", async t => {
+test("SerpApi-only mode protects both callers and cannot restore retired Outreach authority", async t => {
   quotaFlags(t, { [serpQuota]: "true", [oprQuota]: "false" });
   const store = storeFixture(null);
   let unguarded = 0;
@@ -341,19 +339,14 @@ test("SerpApi-only mode protects both callers but preserves legacy OpenPageRank 
   await assert.rejects(serpLookup("public topic", { apiKey, client: noDirect, sharedOptions }), { code: "guest_article_search_shared_quota_unavailable" });
   const noQuotaRead = { read() { assert.fail("inactive provider must not access approval or quota"); } };
   const legacyKey = "synthetic-legacy-authority-token";
-  const direct = [];
-  const legacy = { async get(url, opts) {
-    direct.push(url);
-    assert.equal(opts.headers["API-OPR"], legacyKey);
-    return { data: { response: [{ domain: websiteDomain, page_rank_decimal: 2.41, rank: 444 }] } };
-  } };
   const webAuthority = await readSharedOpenPageRank({ lane: "website", domain: websiteDomain, approvalRef }, {
     apiKey: legacyKey, client: noDirect, store: noQuotaRead, now: () => NOW,
   });
   assert.equal(webAuthority.reason, "shared_quota_disabled");
-  const oldAuthority = await getOpenPageRank(websiteDomain, { apiKey: legacyKey, client: legacy, sharedOptions: { store: noQuotaRead } });
-  assert.equal(oldAuthority.page_rank_decimal, 2.41);
-  assert.deepEqual(direct, ["https://openpagerank.com/api/v1.0/getPageRank"]);
+  const retired = await readSharedOpenPageRank({ lane: "outreach", domain: websiteDomain }, {
+    apiKey: legacyKey, client: noDirect, store: noQuotaRead, now: () => NOW,
+  });
+  assert.equal(retired.reason, "shared_authority_outreach_retired");
   assert.equal(ledger(store), undefined);
   assert.equal(unguarded, 0);
 });
@@ -364,7 +357,10 @@ test("OpenPageRank-only mode leaves SerpApi Outreach on the current legacy path"
   const forbidden = () => { unguarded += 1; assert.fail("must not reach the vendor"); };
   const noDirect = { get: forbidden, post: forbidden };
   const store = storeFixture(null);
-  assert.equal(await getOpenPageRank(websiteDomain, { apiKey: oprKey, client: noDirect, sharedOptions: { store, now: () => NOW } }), null);
+  const retired = await readSharedOpenPageRank({ lane: "outreach", domain: websiteDomain }, {
+    apiKey: oprKey, client: noDirect, configured: true, store, now: () => NOW,
+  });
+  assert.equal(retired.reason, "shared_authority_outreach_retired");
   const outside = await readSharedSerpOrganic(website(), { apiKey, client: noDirect, store, now: () => NOW });
   assert.equal(outside.reason, "shared_quota_disabled");
   let legacyCalls = 0;

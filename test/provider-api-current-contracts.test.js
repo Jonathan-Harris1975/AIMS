@@ -40,8 +40,7 @@ test("current external-provider contracts stay aligned", async () => {
   assert.doesNotMatch(zeroBounce, /\/batch-validate/);
   assert.match(zeroBounce, /item\?\.address/);
   assert.match(zeroBounce, /ZEROBOUNCE_BATCH_SIZE", 25, 100/);
-  assert.match(outreach, /openpagerank\.keywordseverywhere\.com/);
-  assert.match(outreach, /\/v1\/domains\/bulk/);
+  assert.doesNotMatch(outreach, /openpagerank|\/v1\/domains\/bulk/i);
   assert.doesNotMatch(outreach, /api\.prospeo\.io\/api\/email-finder/);
   assert.doesNotMatch(outreach, /api\.apollo\.io\/v1\/mixed_people\/search/);
   assert.match(blotato, /blotato-api-key/);

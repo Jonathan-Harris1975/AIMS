@@ -172,3 +172,75 @@ test("older HTML works without the field, score hard gates stay blocked, and ren
   assert.match(html, /&lt;script&gt;not executable&lt;\/script&gt;/);
   assert.equal(evaluateWebsiteAuditStageHealth({}).ok, false);
 });
+
+const capture = { observedAt: "2026-12-30T00:00:00Z", evidenceId: "citation-capture" };
+const citedUrl = DISCOVERY_ORIGIN + "/ebooks/";
+const promptRow = (surface, overrides = {}) => ({
+  ...capture, surface, panelVersion: "uk-citations/v1", market: "GB", locale: "en-GB", device: "desktop", session: "signed-out",
+  prompts: [
+    { id: "A01", outcome: "answer", ownedLinks: [citedUrl] },
+    { id: "A04", outcome: "answer", ownedLinks: [] },
+    { id: "A06", outcome: "no-ai-answer", ownedLinks: [] },
+    { id: "A10", outcome: "answer", ownedLinks: [] },
+  ], ...overrides,
+});
+const bingRow = overrides => ({
+  ...capture, surface: "bing-copilot-partners", property: DISCOVERY_ORIGIN,
+  start: date.start, end: date.end, pages: [{ url: citedUrl, citations: 119 }], ...overrides,
+});
+const coverage = rows => call({ imported: { ...envelope([]), aiCitationCoverage: rows } });
+
+test("citation coverage separates two fixed prompt panels from the Bing publisher export in JSON and HTML", () => {
+  const advisory = coverage([promptRow("google-ai-mode"), promptRow("chatgpt-search", { session: "signed-in" }), bingRow()]);
+  const [google, chatgpt, microsoft] = advisory.aiCitationCoverage;
+  assert.equal(google.status, "complete_sample");
+  assert.deepEqual(google.groups, [
+    { cohort: "branded", checked: 1, planned: 1, answers: 1, promptsWithOwnedCitation: 1 },
+    { cohort: "unbranded", checked: 3, planned: 3, answers: 2, promptsWithOwnedCitation: 0 },
+  ]);
+  assert.equal(chatgpt.session, "signed-in");
+  assert.equal(microsoft.status, "export_sample");
+  assert.deepEqual(microsoft.pages, [{ url: citedUrl, citations: 119 }]);
+  assert.equal(microsoft.groups, undefined);
+  assert.deepEqual(advisory.observations, []);
+  assert.equal(advisory.providerExecution, "disabled");
+  const html = buildWebsiteAuditHtml({
+    websiteUrl: DISCOVERY_ORIGIN, sessionId: "test", generatedAt, council: {}, stageReports: {}, websiteDiscovery: advisory,
+  });
+  for (const text of ["Google AI Mode", "ChatGPT Search", "Bing / Copilot / select partners", "visible citations in export",
+    "Prompts with an owned citation", citedUrl, "119"]) assert.ok(html.toLowerCase().includes(text.toLowerCase()), text);
+});
+
+test("partial prompt no-hit, missing publisher rows and duplicate surfaces never become measured zeros", () => {
+  const google = promptRow("google-ai-mode");
+  google.prompts.pop();
+  const [partial, missing, empty] = coverage([google, bingRow({ pages: [] })]).aiCitationCoverage;
+  assert.equal(partial.status, "partial_sample");
+  assert.equal(partial.groups[1].checked, 2);
+  assert.equal(partial.groups[1].promptsWithOwnedCitation, null);
+  assert.equal(missing.status, "unavailable");
+  assert.equal(empty.status, "unavailable");
+  assert.equal(coverage([google, google]).aiCitationCoverage[0].status, "unavailable");
+  google.prompts[1].ownedLinks.push(citedUrl);
+  assert.equal(coverage([google]).aiCitationCoverage[0].groups[1].promptsWithOwnedCitation, 1);
+});
+
+test("citation imports reject invented cohorts, non-owned URLs, future/stale captures, bad counts and private URL variants", () => {
+  for (const url of ["/ebooks/", "https://other.example/ebooks/", citedUrl + "?campaign=secret", DISCOVERY_ORIGIN + "/admin"]) {
+    const google = promptRow("google-ai-mode");
+    google.prompts[0].ownedLinks = [url];
+    assert.equal(coverage([google, bingRow({ pages: [{ url, citations: 1 }] })]).aiCitationCoverage[0].status, "unavailable");
+    assert.equal(coverage([bingRow({ pages: [{ url, citations: 1 }] })]).aiCitationCoverage[2].status, "unavailable");
+  }
+  for (const patch of [{ observedAt: "2026-11-30T00:00:00Z" }, { observedAt: "2027-01-01T00:00:00Z" },
+    { panelVersion: "arbitrary-panel" }, { prompts: [{ id: "A02", outcome: "answer", ownedLinks: [] }] }, { market: "US" }]) {
+    assert.equal(coverage([promptRow("google-ai-mode", patch)]).aiCitationCoverage[0].status, "unavailable");
+  }
+  for (const patch of [{ property: citedUrl }, { pages: [{ url: citedUrl, citations: "119" }] },
+    { pages: [{ url: citedUrl, citations: 0 }] }, { pages: Array(21).fill({ url: citedUrl, citations: 5 }) },
+    { pages: Array(2).fill({ url: citedUrl, citations: 5 }) }, { end: "2026-12-31T01:00:00Z" }]) {
+    assert.equal(coverage([bingRow(patch)]).aiCitationCoverage[2].status, "unavailable");
+  }
+  const result = coverage([bingRow({ account: "do-not-retain", pages: [{ url: citedUrl, citations: 1, raw: "not-an-answer" }] })]);
+  assert.doesNotMatch(JSON.stringify(result), /do-not-retain|not-an-answer/);
+});
