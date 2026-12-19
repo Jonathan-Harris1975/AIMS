@@ -14,6 +14,12 @@ import { parseTrustProxy } from "./services/shared/http/trustProxy.js";
 import { hasDurableStateEnv, durableStateEnvHint } from "./services/shared/utils/durableStateEnv.js";
 import * as lifecycle from "./services/shared/utils/lifecycle.js";
 import { requireAimsBearerAuth } from "./services/shared/middleware/suiteAuth.js";
+import {
+  RESTRICTED_WORKSPACE_CAPABILITY_PATH,
+  isRestrictedWorkspaceCapabilityPath,
+  readRestrictedWorkspaceCapability,
+  restrictedWorkspaceNoStore,
+} from "./services/ops/restrictedWorkspaceCapability.js";
 import { getCommsHubReadiness } from "./services/comms-hub/config.js";
 import { describeCommsHubRuntimeReadiness, getCommsHubRuntimeReadiness, startCommsHubRuntime, stopCommsHubRuntime } from "./services/comms-hub/runtime.js";
 import { startPageCountSyncWorker, stopPageCountSyncWorker } from "./services/kdp/pageCountSync.js";
@@ -294,10 +300,12 @@ app.use(
       ignore: isQuietAccessLogRequest,
     },
     genReqId(req, res) {
-      const inherited =
-        req.headers["x-request-id"] ||
-        req.headers["x-trigger-run-key"] ||
-        req.headers["x-idempotency-key"];
+      // Status-only: do not inherit caller-controlled metadata on this route.
+      const inherited = isRestrictedWorkspaceCapabilityPath(req)
+        ? undefined
+        : req.headers["x-request-id"] ||
+          req.headers["x-trigger-run-key"] ||
+          req.headers["x-idempotency-key"];
 
       const requestId =
         typeof inherited === "string" && inherited.trim()
@@ -312,8 +320,11 @@ app.use(
         return {
           id: req.id,
           method: req.method,
-          url: /^\/newsletter\/(confirm|unsubscribe)\//.test(req.url || '')
-            ? String(req.url).replace(/(\/newsletter\/(?:confirm|unsubscribe)\/).*$/, '$1[redacted]') : req.url,
+          url: isRestrictedWorkspaceCapabilityPath(req)
+            ? RESTRICTED_WORKSPACE_CAPABILITY_PATH
+            : /^\/newsletter\/(confirm|unsubscribe)\//.test(req.url || '')
+              ? String(req.url).replace(/(\/newsletter\/(?:confirm|unsubscribe)\/).*$/, '$1[redacted]')
+              : req.url,
           remoteAddress: req.ip,
         };
       },
@@ -348,6 +359,14 @@ app.use((req, res, next) => {
  * webhook signatures after the bounded parser has preserved the raw body.
  */
 app.use(createRateLimitMiddleware());
+// This fixed status endpoint accepts no request body. Keep it ahead of the
+// generic parsers so even an authenticated caller cannot submit data to it.
+app.all(
+  RESTRICTED_WORKSPACE_CAPABILITY_PATH,
+  restrictedWorkspaceNoStore,
+  requireAimsBearerAuth,
+  readRestrictedWorkspaceCapability,
+);
 app.use(requireAimsBearerAuth);
 
 const commsHubMaxWebhookBytes = (() => {
