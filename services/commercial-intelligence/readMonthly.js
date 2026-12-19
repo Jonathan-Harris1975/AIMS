@@ -1,6 +1,4 @@
-import { monthlyWindow, summariseMonthlyCommercial } from "./monthly.js";
-
-const MAX_INPUT_BYTES = 512 * 1024;
+import { MONTHLY_COMMERCIAL_MAX_BYTES, monthlyWindow, summariseMonthlyCommercial } from "./monthly.js";
 
 async function readRetainedMonth(key, maxBytes) {
   const { getObjectAsBuffer } = await import("../shared/utils/r2-client.js");
@@ -14,10 +12,10 @@ async function readRetainedMonth(key, maxBytes) {
 
 export async function readCommercialMonthly({ month, now = new Date(), read = readRetainedMonth }) {
   if (!monthlyWindow(month, now)) return { month: null, status: "invalid", reason: "invalid_or_open_month" };
-  const raw = await read(`reports/commercial-intelligence/${month}.json`, MAX_INPUT_BYTES);
+  const raw = await read(`reports/commercial-intelligence/${month}.json`, MONTHLY_COMMERCIAL_MAX_BYTES);
   let payload = null;
   if (raw !== null) {
-    if (!Buffer.isBuffer(raw) || raw.length > MAX_INPUT_BYTES) throw new Error("Invalid retained response");
+    if (!Buffer.isBuffer(raw) || raw.length > MONTHLY_COMMERCIAL_MAX_BYTES) throw new Error("Invalid retained response");
     try { payload = JSON.parse(raw.toString("utf8")); }
     catch { payload = undefined; }
     if (payload === null) payload = undefined; // Distinguish JSON null from a missing object.

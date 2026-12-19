@@ -35,6 +35,63 @@ no-store`. Route errors are generic. A missing object returns
 `status: unavailable`, an invalid object returns HTTP 422, and an inaccessible
 storage dependency returns HTTP 503. Do not display an unavailable field as £0.
 
+## Offline preflight and staging
+
+The local preflight assembles reviewed source files, validates them with the
+same code as the HTTP report, and emits only coverage statuses by default:
+
+```sh
+node scripts/prepareCommercialMonth.js reviewed-manifest.json
+node scripts/prepareCommercialMonth.js reviewed-manifest.json --out reviewed-snapshot.json
+```
+
+Keep the manifest and source files in a private directory outside the repo.
+The optional output is staged locally at an unused path with mode 0600; the
+command never overwrites existing files or uploads, and refuses to stage a
+wholly unavailable month. Review coverage and any partial FX before separately
+authorising the existing private upload path. Missing lanes may be omitted;
+mark a reviewed lane complete and empty only if zero was actually verified.
+
+Synthetic manifest example:
+
+```json
+{
+  "version": 1,
+  "month": "2026-11",
+  "basis": "calendar_month_utc",
+  "asOf": "2026-12-16T12:00:00Z",
+  "include": ["kdpEarned"]
+}
+```
+
+Each included lane uses the exact sibling basename `<lane>.json`, e.g.
+`kdpEarned.json`, with the same version, month and basis. The `data` payload is
+the reviewed source entry described below. An export from a different month
+cannot be accidentally carried over, even when its rows have no per-row dates.
+
+```json
+{
+  "version": 1,
+  "month": "2026-11",
+  "basis": "calendar_month_utc",
+  "source": "kdpEarned",
+  "data": {
+    "state": "partial",
+    "refs": ["synthetic-royalty-export"],
+    "rows": [{
+      "id": "synthetic-aggregate-row",
+      "ref": "synthetic-segment",
+      "date": "2026-11-30",
+      "currency": "GBP",
+      "amountMinor": 1234
+    }]
+  }
+}
+```
+
+This only prepares previously reviewed evidence; it is not a downloader,
+financial-data connector, or proof that a reported amount is genuine.
+
 ## Version 1 retained input
 
 Envelope: `{ "version": 1, "month": "2026-11", "basis": "calendar_month_utc",
