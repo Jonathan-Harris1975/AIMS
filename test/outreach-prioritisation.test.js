@@ -12,3 +12,10 @@ test("editorial relevance outranks authority when prioritising verified opportun
   assert.deepEqual(sortEditorialOpportunities([largeButWeakFit, smallStrongFit]).map((row) => row.domain),
     ["niche.example", "large.example"]);
 });
+
+test("legacy authority tiers and vendor scores cannot influence otherwise tied candidates", () => {
+  const a = { domain: "a.example", editorialRelevanceScore: 25, editorialEvidence: { classification: "confirmed" },
+    emails: [{}], authority: { tier: "A", totalScore: 200, openPageRank: 10 } };
+  const b = { ...a, domain: "b.example", authority: { tier: "D", totalScore: 0 } };
+  assert.deepEqual(sortEditorialOpportunities([b, a]).map(row => row.domain), ["b.example", "a.example"]);
+});

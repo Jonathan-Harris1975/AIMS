@@ -43,7 +43,7 @@ The article cannot auto-send unless:
 ## Deployment
 
 1. Run `npm run comms:migrate` so `0009_outreach_automation` is present.
-2. Provide the existing SERP/Hunter/ZeroBounce/OpenPageRank, one.com, D1, R2 and OpenRouter secrets.
+2. Provide the existing SERP/Hunter/ZeroBounce, one.com, D1, R2 and OpenRouter secrets.
 3. Keep `AIMS_OPERATION_OUTREACH_ENABLED=true` and MAST as the single schedule owner.
 4. Authenticate every `POST /outreach/batch/next` trigger with the AIMS suite bearer token.
 5. Keep exactly one scheduler owner for Outreach: MAST. The AIMS route is an execution endpoint and manual recovery control, not a second clock.

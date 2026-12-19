@@ -16,13 +16,13 @@ const makeCase = i => ({
   at: i, partition: i < 30 ? "train" : "holdout", labels: { reply: i % 2, acceptance: Number(i % 3 === 0), publication: Number(i % 4 === 0) },
   baseline: scoreOpportunity({
     keyword: "ai governance",
-    evidence: { classification: "confirmed", supportingExcerpt: "ai governance", recentActivity: Boolean(i % 2) },
-    contact: { eligible: true, editorialContact: true }, validation: { status: "valid" }, authority: { openPageRank: i % 3 ? 2 : 4 },
+    evidence: { classification: i % 3 ? "strong_probable" : "confirmed", supportingExcerpt: "ai governance", recentActivity: Boolean(i % 2) },
+    contact: { eligible: true, editorialContact: true }, validation: { status: "valid" },
   }),
 });
 const cohort = () => Array.from({ length: 60 }, (_, i) => makeCase(i));
 
-test("Synthetic chronological holdout fits separate outcomes with monotone bounded v2 weights and unchanged v1 eligibility", () => {
+test("Synthetic chronological holdout fits separate outcomes with monotone bounded v2 weights and unchanged baseline eligibility", () => {
   const rows = cohort();
   const baseline = structuredClone(rows);
   const reply = evaluateQualificationFixture(rows, "reply");

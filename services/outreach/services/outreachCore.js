@@ -3,7 +3,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { classifyEditorialEvidence } from "../utils/qualification.js";
 import { sharedDiscoveryQuotaEnabled } from "../../shared/utils/sharedDiscoveryProviderQuota.js";
-import { readSharedOpenPageRank, readSharedSerpOrganic } from "../../shared/utils/sharedDiscoveryProviders.js";
+import { readSharedSerpOrganic } from "../../shared/utils/sharedDiscoveryProviders.js";
 
 const http = axios.create({
   timeout: 15000,
@@ -23,7 +23,6 @@ const editorialHttp = axios.create({
    🔑 ENV KEYS
 ============================================================ */
 const SERP_API_KEY = process.env.API_SERP_KEY;
-const OPENPAGERANK_KEY = process.env.API_OPENPAGERANK_KEY;
 
 const KEY_URLSCAN = process.env.API_URLSCAN_KEY || process.env.URLSCAN_API_KEY;
 const KEY_HUNTER = process.env.API_HUNTER_KEY || process.env.HUNTER_API_KEY;
@@ -251,65 +250,6 @@ export async function serpLookup(keyword, { client = http, apiKey = SERP_API_KEY
 }
 
 /* ============================================================
-   📊 OPENPAGERANK (AUTHORITY SIGNAL)
-============================================================ */
-function normaliseOpenPageRank(row) {
-  if (!row || typeof row !== "object") return null;
-  const score = row.open_page_rank ?? row.page_rank_decimal;
-  return {
-    ...row,
-    page_rank_decimal: Number.isFinite(Number(score)) ? Number(score) : null,
-    rank: row.rank ?? null,
-  };
-}
-
-async function getOpenPageRankCurrent(domain, client, apiKey) {
-  const base = String(process.env.OPENPAGERANK_API_BASE || "https://openpagerank.keywordseverywhere.com").replace(/\/+$/, "");
-  const res = await client.post(
-    `${base}/v1/domains/bulk`,
-    { domains: [domain], include_history: false },
-    {
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      timeout: 15000,
-    }
-  );
-  return normaliseOpenPageRank(res.data?.results?.[0]);
-}
-
-async function getOpenPageRankLegacy(domain, client, apiKey) {
-  const res = await client.get(
-    "https://openpagerank.com/api/v1.0/getPageRank",
-    {
-      params: { "domains[]": domain },
-      headers: { "API-OPR": apiKey },
-      timeout: 15000,
-    }
-  );
-  return normaliseOpenPageRank(res.data?.response?.[0]);
-}
-
-export async function getOpenPageRank(domain, { apiKey = OPENPAGERANK_KEY, client = http, sharedOptions } = {}) {
-  if (!apiKey) return null;
-  if (sharedDiscoveryQuotaEnabled("openpagerank")) {
-    const result = await readSharedOpenPageRank({ lane: "outreach", domain },
-      { ...sharedOptions, apiKey, client, configured: undefined });
-    return result.status === "observed" ? result.evidence : null;
-  }
-
-  // New OPR keys use the current bearer-token bulk API. Existing legacy keys
-  // remain usable during migration so outreach does not break on deployment.
-  const currentKey = /^opr_(?:live|test)_/i.test(apiKey);
-  const attempts = currentKey ? [getOpenPageRankCurrent, getOpenPageRankLegacy] : [getOpenPageRankLegacy, getOpenPageRankCurrent];
-  for (const request of attempts) {
-    try {
-      const result = await request(domain, client, apiKey);
-      if (result) return result;
-    } catch {}
-  }
-  return null;
-}
-
-/* ============================================================
    📰 URLSCAN — LIGHT EDITORIAL HINTS ONLY
 ============================================================ */
 async function getUrlscan(domain) {
@@ -382,7 +322,7 @@ export async function enrichDomain(domain, serpMeta = {}) {
       sourceTitle: serpMeta.sourceTitle || null,
       sourceSnippet: serpMeta.sourceSnippet || null,
       editorialEvidence,
-      authority: { serpPosition: serpMeta.position || null, serpScore: 0, openPageRank: null, openPageRankRank: null, editorialSurface: false, totalScore: 0 },
+      authority: { serpPosition: serpMeta.position || null, serpScore: 0, editorialSurface: false, totalScore: 0 },
       blocked: false,
       rejectedReason: `editorial_evidence_${editorialEvidence.classification}`,
     };
@@ -415,17 +355,15 @@ export async function enrichDomain(domain, serpMeta = {}) {
 
   const domainInfo = await getUrlscan(d);
   const hasEditorial = detectEditorialHints(domainInfo);
-  const opr = await getOpenPageRank(d);
 
   const serpPosition = serpMeta.position || null;
   const serpScore = serpPosition ? Math.max(0, 30 - serpPosition) : 0;
-  const oprScore = opr?.page_rank_decimal ? opr.page_rank_decimal * 2 : 0;
   const editorialBonus = hasEditorial ? 5 : 0;
   const emailBonus = emails.size ? 5 : 0;
 
   // Search rank is retained as context for diagnosis, but is not added to
   // authority: doing so double-counted the same SERP position in prioritisation.
-  const totalScore = Math.round(oprScore + editorialBonus + emailBonus);
+  const totalScore = editorialBonus + emailBonus;
 
   return {
     domain: d,
@@ -437,8 +375,6 @@ export async function enrichDomain(domain, serpMeta = {}) {
     authority: {
       serpPosition,
       serpScore,
-      openPageRank: opr?.page_rank_decimal ?? null,
-      openPageRankRank: opr?.rank ?? null,
       editorialSurface: hasEditorial,
       totalScore,
     },

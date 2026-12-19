@@ -1,7 +1,7 @@
 import { serpOutreach } from "./serp-OutreachService.js";
 import { extractGoodLeads, emailValidationScore } from "../utils/filters.js";
 import { resolveOutreachThresholds } from "../config.js";
-import { scoreOpportunity } from "../utils/qualification.js";
+import { OUTREACH_QUALIFICATION_POLICY_VERSION, scoreOpportunity } from "../utils/qualification.js";
 
 const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com", "icloud.com", "yahoo.com", "yahoo.co.uk", "aol.com", "proton.me", "protonmail.com"]);
 const EXCLUDED_LOCAL_PARTS = /^(?:no-?reply|donotreply|do-?not-?reply|sales|support|billing|accounts|recruitment|careers?|jobs?|hr|webmaster|admin)$/i;
@@ -99,6 +99,6 @@ export async function runKeyword(keyword, { assertLease = async () => {}, single
     thresholds,
     storage,
     automation,
-    qualificationPolicy: "outreach-qualification-v1",
+    qualificationPolicy: OUTREACH_QUALIFICATION_POLICY_VERSION,
   };
 }

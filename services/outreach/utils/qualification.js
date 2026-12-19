@@ -1,5 +1,5 @@
 import { PARAMETER_REGISTRY } from "../../shared/intelligence/parameterRegistry.js";
-export const OUTREACH_QUALIFICATION_POLICY_VERSION = "outreach-qualification-v1";
+export const OUTREACH_QUALIFICATION_POLICY_VERSION = "outreach-qualification-v1.1";
 export const OUTREACH_QUALIFICATION_THRESHOLD = PARAMETER_REGISTRY.outreachQualificationThreshold.baseline;
 
 export const CONTRIBUTOR_INTENT_PHRASES = Object.freeze([
@@ -95,7 +95,8 @@ export function scoreOpportunity({ keyword = "", evidence = {}, contact = {}, va
   const relevancePoints = relevanceScore(keyword, evidence);
   const contactPoints = contact.editorialContact ? 20 : contact.role ? 15 : contact.named ? 10 : 0;
   const recentPoints = evidence.recentActivity ? 10 : 5;
-  const credibilityPoints = Number(authority.openPageRank || 0) >= 3 ? 10 : authority.blocked ? 0 : 5;
+  // Preserve the former no-provider baseline without giving any domain an authority bonus.
+  const credibilityPoints = authority.blocked ? 0 : 5;
   const historicalPoints = historicalEngagement === true ? 5 : 0;
   const total = evidencePoints + relevancePoints + contactPoints + recentPoints + credibilityPoints + historicalPoints;
   const mandatoryGates = {

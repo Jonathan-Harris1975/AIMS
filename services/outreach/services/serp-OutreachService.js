@@ -8,26 +8,17 @@ import { relevanceScore } from "../utils/qualification.js";
    🧠 REPLY-RATE–AWARE SCORING
 ============================================================ */
 
-function classifyTier(score) {
-  if (score >= 32) return "A";   // big brands, low replies
-  if (score >= 22) return "B";   // solid mid-range
-  if (score >= 14) return "C";   // small / niche — best replies
-  return "D";                    // junk
-}
-
 function normaliseHost(host) {
   return String(host || "").toLowerCase().replace(/^www\./, "").trim();
 }
 
 export function sortEditorialOpportunities(domains = []) {
-  const tierWeight = { A: 1, B: 2, C: 3, D: 4 };
   return [...domains].sort((a, b) =>
     (Number(b.editorialRelevanceScore || 0) - Number(a.editorialRelevanceScore || 0)) ||
     (Number(b.editorialEvidence?.classification === "confirmed") - Number(a.editorialEvidence?.classification === "confirmed")) ||
     (Number(b.editorialEvidence?.recentActivity === true) - Number(a.editorialEvidence?.recentActivity === true)) ||
     ((b.emails?.length || 0) - (a.emails?.length || 0)) ||
-    ((tierWeight[b.authority?.tier] || 0) - (tierWeight[a.authority?.tier] || 0)) ||
-    (Number(b.authority?.totalScore || 0) - Number(a.authority?.totalScore || 0))
+    (Number(b.authority?.editorialSurface === true) - Number(a.authority?.editorialSurface === true))
   );
 }
 
@@ -114,10 +105,9 @@ export async function serpOutreach(keyword) {
   });
 
   /* ------------------------------
-     🏷️ TIERS
+     🏷️ TOPICAL RELEVANCE
   ------------------------------ */
   enriched.forEach((e) => {
-    e.authority.tier = classifyTier(e.authority.totalScore);
     e.editorialRelevanceScore = relevanceScore(keyword, e.editorialEvidence);
   });
 
@@ -142,7 +132,6 @@ export async function serpOutreach(keyword) {
     domains: enriched.map((e) => ({
       domain: e.domain,
       score: e.authority.totalScore,
-      tier: e.authority.tier,
       emails: e.emails.length,
     })),
   });

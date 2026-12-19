@@ -123,6 +123,7 @@ export async function readSharedOpenPageRank({ lane, domain, approvalRef }, {
   apiKey = process.env.API_OPENPAGERANK_KEY, client = http,
   currentBase = process.env.OPENPAGERANK_API_BASE || "https://openpagerank.keywordseverywhere.com", ...options
 } = {}) {
+  if (lane !== "website") return unavailable("shared_authority_outreach_retired");
   const clean = requestDomain(domain);
   const operation = authorityOperation(apiKey);
   if (!clean || (operation === "current-bulk" && currentBase.replace(/\/+$/, "") !== "https://openpagerank.keywordseverywhere.com")) {

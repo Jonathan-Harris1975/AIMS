@@ -51,7 +51,7 @@ AIMS Outreach is a guest-article acquisition pipeline. Discovery and qualificati
 
 ## Discovery and contact eligibility
 
-SERP contributor-intent discovery is followed by a bounded public editorial-page check before paid enrichment. OpenPageRank, URLScan, Hunter and ZeroBounce-style validation are supporting signals only. A blog or high search rank is never treated as proof of accepting contributions. Evidence is classified as confirmed, strong probable, unconfirmed or unsuitable and persisted with URL, excerpt, retrieval time and policy version. Only confirmed or strong probable evidence can reach contact selection.
+SERP contributor-intent discovery is followed by a bounded public editorial-page check before paid enrichment. URLScan, Hunter and ZeroBounce-style validation are supporting signals only; Outreach no longer calls a domain-authority API. A blog or high search rank is never treated as proof of accepting contributions. Evidence is classified as confirmed, strong probable, unconfirmed or unsuitable and persisted with URL, excerpt, retrieval time and policy version. Only confirmed or strong probable evidence can reach contact selection.
 
 Cold email defaults are deliberately conservative:
 
@@ -65,7 +65,7 @@ Cold email defaults are deliberately conservative:
 - every cold email clearly identifies Jonathan and provides a simple reply-based opt-out;
 - only one automated follow-up is sent by default.
 
-Initial qualification uses the versioned `outreach-qualification-v1` rubric: contribution evidence 30, expertise relevance 25, editorial contact suitability 20, recent activity 10, credibility 10 and historical engagement 5. The initial automated threshold is 75/100, with mandatory evidence, recipient, validation, suppression and compliance gates overriding the score. Unknown historical engagement is neutral.
+Qualification uses the versioned `outreach-qualification-v1.1` rubric. Contribution evidence, topical relevance, editorial contact suitability, recent activity and historical engagement keep their original weights. Unblocked candidates keep the original five-point no-provider credibility baseline; legacy vendor scores give no bonus. The 75-point threshold and all mandatory evidence, recipient, validation, suppression and compliance gates are unchanged. Do not compare old authority tiers against new batches.
 
 Eligible opportunities are ranked by topic relevance first, then confirmed editorial evidence and freshness. Authority is only a late tie-breaker; SERP position is retained as diagnostic context and is excluded from the authority total to avoid counting it twice. A lower-authority specialist publication can therefore outrank a larger, less relevant outlet.
 
