@@ -204,8 +204,8 @@ export async function reconcileRoyaltyFloor({
       (!ledger.entries[row.titleId]?.nextAttemptAt ||
         Date.parse(ledger.entries[row.titleId].nextAttemptAt) <= +now()));
     // Give untouched titles a chance before revisiting previously blocked ones.
-    // A provider-wide outage still stops the tick; only a proven title-local
-    // pre-click marketplace drift permits another bounded candidate.
+    // A provider-wide outage still stops the tick; a verified no-op or proven
+    // title-local pre-click marketplace drift permits another bounded candidate.
     pending.sort((a, b) => Number(Boolean(ledger.entries[a.titleId])) - Number(Boolean(ledger.entries[b.titleId])));
     let applied = false;
     let attempted = false;
@@ -238,6 +238,7 @@ export async function reconcileRoyaltyFloor({
             verifiedMinor: price.price, reason: 'already_at_floor' };
           await persist();
           results.push({ titleId: row.titleId, status: 'verified_without_change' });
+          continueAfterPreview = true;
         } else {
           const errors = validateKdpPriceChanges('kindle',
             { prices: { GBP: (price.floor / 100).toFixed(2) } }, current.royaltyPlan, current.fileSizeKb);
