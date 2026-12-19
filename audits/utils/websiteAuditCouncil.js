@@ -1097,6 +1097,16 @@ function discoveryHtml(advisory) {
       esc(item.positionDifference ?? item.domainCountDifference ??
         (item.priorInlineCitation + " → " + item.currentInlineCitation)),
     ]));
+  const rank = advisory.commonCrawlPageRank;
+  const rankRows = arr(rank?.rows).map(row => [
+    esc(row.domain), esc(row.state === "not_observed" ? "Not observed" : "Observed"),
+    esc(row.pageRankPosition ?? "Unavailable"), esc(row.pageRank ?? "Unavailable"),
+  ]);
+  const rankSection = rank ? `<h3>Common Crawl PageRank</h3>
+    <p>${esc(rank.publishedDate ? "Graph publication: " + rank.publishedDate + ". " : "")}
+    ${rank.state === "available" ? "Lower position ranks higher in this domain graph. Not an OpenPageRank score or a search ranking." :
+    rank.state === "stale" ? "The graph snapshot is stale. No current rankings reported." : "No validated graph snapshot is available."}</p>
+    ${rankRows.length ? table(["Exact domain", "Coverage", "Global graph position", "PageRank"], rankRows) : ""}` : "";
   return `<section><h2>Website discovery: advisory evidence</h2>
   <p>${esc(counts.checked)} of ${esc(counts.planned)} sampled public routes had retained HTTP evidence.
   Optional evidence import: ${esc(advisory.import?.state)}. No live provider calls are made by this report.</p>
@@ -1105,6 +1115,7 @@ function discoveryHtml(advisory) {
   ${providerRows.length ? table(["Provider", "Availability", "Probes retained", "Basis"], providerRows) : ""}
   ${retainedRows.length ? table(["Provider", "Frozen probe", "Observed at (UTC)", "Measure", "Observation"], retainedRows) : ""}
   ${comparisonRows.length ? table(["Provider", "Probe", "Prior observation", "Comparison basis", "Change"], comparisonRows) : ""}
+  ${rankSection}
   <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
     "<p>No manual check was generated from this bounded sample.</p>"}
   ${listHtml(advisory.limitations)}</section>`;
