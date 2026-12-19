@@ -12,8 +12,21 @@ async function readRetainedMonth(key, maxBytes) {
   }
 }
 
+export async function readCommercialMonthly({ month, now = new Date(), read = readRetainedMonth }) {
+  if (!monthlyWindow(month, now)) return { month: null, status: "invalid", reason: "invalid_or_open_month" };
+  const raw = await read(`reports/commercial-intelligence/${month}.json`, MAX_INPUT_BYTES);
+  let payload = null;
+  if (raw !== null) {
+    if (!Buffer.isBuffer(raw) || raw.length > MAX_INPUT_BYTES) throw new Error("Invalid retained response");
+    try { payload = JSON.parse(raw.toString("utf8")); }
+    catch { payload = undefined; }
+    if (payload === null) payload = undefined; // Distinguish JSON null from a missing object.
+  }
+  return summariseMonthlyCommercial(payload, { month, now });
+}
+
 export function makeCommercialMonthlyHandler({ read = readRetainedMonth, clock = () => new Date() } = {}) {
-  return async function readCommercialMonthly(req, res) {
+  return async function handleCommercialMonthly(req, res) {
     res.set("Cache-Control", "private, no-store");
     if (req.aimsAuth?.strategy !== "suite-bearer") {
       return res.status(401).json({ ok: false, status: "unavailable", reason: "unauthorized" });
@@ -24,15 +37,7 @@ export function makeCommercialMonthlyHandler({ read = readRetainedMonth, clock =
       return res.status(400).json({ ok: false, status: "invalid", reason: "invalid_or_open_month" });
     }
     try {
-      const raw = await read(`reports/commercial-intelligence/${month}.json`, MAX_INPUT_BYTES);
-      let payload = null;
-      if (raw !== null) {
-        if (!Buffer.isBuffer(raw) || raw.length > MAX_INPUT_BYTES) throw new Error("Invalid retained response");
-        try { payload = JSON.parse(raw.toString("utf8")); }
-        catch { payload = undefined; }
-        if (payload === null) payload = undefined; // Distinguish JSON null from a missing object.
-      }
-      const report = summariseMonthlyCommercial(payload, { month, now });
+      const report = await readCommercialMonthly({ month, now, read });
       const statusCode = report.status === "invalid" ? 422 : 200;
       return res.status(statusCode).json({ ok: ["complete", "partial"].includes(report.status), status: report.status, report });
     } catch {

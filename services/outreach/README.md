@@ -22,6 +22,19 @@ Only QA-passed work can enter the transactional outbox. The worker rechecks effe
 
 `GET /outreach/book-feature/overview` exposes recent campaign, occurrence, outbox and cost states to authenticated operators. Unknown or unreported cost is distinct from zero. `POST /outreach/book-feature/dispatch/once` processes at most one already authorised outbox item. Delivery reconciliation is explicit at `/outreach/book-feature/delivery/:outboxId/reconcile`.
 
+### Diagnosing blocked Book Feature entity output
+
+When schema validation blocks an ordinary occurrence, the authenticated overview
+can include an `outputDiagnostic` for the current attempt: a fixed rejection
+category and bounded request/row ordinals, never model output, private
+passages, entity identities, contact information or parser errors. This
+occurrence audit receipt survives transient job-status retention and does not
+change eligibility, retries, recipients, bounces, monitoring or dispatch.
+Older coarse error codes do not prove a field-level cause. Use the next
+ordinary scheduled occurrence for live evidence; do not replay an old run just
+to obtain the receipt.
+
+
 AIMS Outreach is a guest-article acquisition pipeline. Discovery and qualification remain deterministic; qualified business editorial contacts can then move through an automated cold pitch, one restrained follow-up, inbound-reply classification, article research, premium drafting, independent editorial review, bounded repair, revision handling and threaded delivery.
 
 ## HTTP contract

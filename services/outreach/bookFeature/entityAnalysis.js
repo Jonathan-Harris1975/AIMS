@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
 import { parseStructuredJson, strictJsonResponseFormat } from "../../shared/utils/structuredJson.js";
 
-const MAX_CANDIDATES_PER_REQUEST = 12;
-const MAX_CANDIDATES_PER_MANUSCRIPT = 120;
+import {
+  BOOK_FEATURE_OUTPUT_INVALID, MAX_CANDIDATES_PER_REQUEST, MAX_CANDIDATES_PER_MANUSCRIPT, invalidOutput,
+} from "./entityOutputDiagnostics.js";
 const MAX_PASSAGE_LENGTH = 600;
 const ENTITY_TYPES = new Set(["company", "product", "research_body", "association", "person", "place", "other", "unclear"]);
 const SENTIMENTS = new Set(["positive", "neutral", "critical", "mixed", "unclear"]);
@@ -52,33 +53,6 @@ function prepareCandidate(candidate) {
     });
   }
   return { id: stableCandidateId(candidate), name: candidate.name, occurrences };
-}
-
-const OUTPUT_REJECTIONS = Object.freeze({
-  invalid_json: "Book Feature entity analysis was not valid JSON.",
-  candidate_count: "Book Feature entity analysis did not classify every candidate exactly once.",
-  invalid_row: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  unknown_candidate_id: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  duplicate_candidate_id: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  invalid_entity_type: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  invalid_sentiment: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  invalid_mention_type: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  invalid_confidence: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  invalid_rationale: "Book Feature entity analysis returned an invalid or ungrounded classification.",
-  omitted_candidate: "Book Feature entity analysis omitted one or more candidates.",
-  validation_error: "Book Feature entity analysis could not validate its output.",
-});
-
-function invalidOutput(reason, batchOrdinal, rowOrdinal = null) {
-  // Job persistence retains error.message. Use only code-owned strings and
-  // array ordinals, never raw provider output, manuscript data, or parse errors.
-  const location = rowOrdinal === null ? `batch=${batchOrdinal}` : `batch=${batchOrdinal}, row=${rowOrdinal}`;
-  return Object.assign(new Error(`${OUTPUT_REJECTIONS[reason]} [reason=${reason}, ${location}]`), {
-    code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID",
-    reason,
-    batchOrdinal,
-    rowOrdinal,
-  });
 }
 
 function validateBatchResult(raw, inputs, batchOrdinal) {
@@ -142,7 +116,7 @@ async function classifyBatch(inputs, batchOrdinal, { request = resilientRequest 
   try {
     return validateBatchResult(response?.content, inputs, batchOrdinal);
   } catch (error) {
-    if (error?.code === "BOOK_FEATURE_ENTITY_OUTPUT_INVALID") throw error;
+    if (error?.code === BOOK_FEATURE_OUTPUT_INVALID) throw error;
     throw invalidOutput("validation_error", batchOrdinal);
   }
 }

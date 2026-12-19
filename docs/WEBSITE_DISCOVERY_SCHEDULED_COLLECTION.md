@@ -1,4 +1,4 @@
-# Scheduled Website Council observations (W02 / W04)
+# Scheduled Website Council observations (W02 / W03 / W04)
 
 This is read-only web discovery evidence. It does not update a site, an index, search rankings, crawler rules, a provider subscription, pricing, or Outreach. The normal Website Council reads only the retained aggregates. It never calls a provider, and missing evidence does not affect audits, publish gates, or recovery.
 
@@ -13,6 +13,7 @@ AIMS reads provider-specific recurring owner references from server-side runtime
 | Provider ID | AIMS owner-reference setting | Required prior evidence and behavior |
 |---|---|---|
 | `seo-metrics-api` | `WEBSITE_DISCOVERY_SEO_RECURRING_APPROVAL_REF` | Existing guarded private approval, verified free allowance, applicable provider/platform terms, exact recurring grant separate from manual sampling. Existing `WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED` and `WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED` are both required. |
+| `crawlgraph` | `WEBSITE_DISCOVERY_CRAWLGRAPH_RECURRING_APPROVAL_REF` | Independent guarded W03 lane. Owned domain only; one pinned Common Crawl release, one reserved free backlink unit, no competitor, gap or changes queries. See below. |
 | `cloro` | `WEBSITE_DISCOVERY_CLORO_RECURRING_APPROVAL_REF` | Same existing controls, separately approved Google AI Mode observations only. Unsupported answer surfaces, indexing and referrals are not inferred from citations. |
 | `serpapi` | `WEBSITE_DISCOVERY_SERPAPI_RECURRING_APPROVAL_REF` | Shared provider policy with verified free plan, protected Outreach reserve, exact Website grant and one allowed fixed request: S01, `Jonathan Harris AI books`, UK/English. The fixed target is the owned `/ebooks/` URL. Only complete organic top-10 positions are comparable; an incomplete response is not a ranking or an absence. |
 | `openpagerank` | `WEBSITE_DISCOVERY_OPENPAGERANK_RECURRING_APPROVAL_REF` | Shared provider policy with the same quota and approval checks, exact `jonathan-harris.online` domain, one known account/API surface. This is a vendor score, not a backlink count or search result. |
@@ -23,6 +24,14 @@ AIMS reads provider-specific recurring owner references from server-side runtime
 Each shared provider run also requires its own `SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED` or `SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED` flag, or the legacy shared flag covering both, `SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED`. These flags default off. Populate the independent Website and Outreach allocation and account-identity evidence according to the shared quota policy; never copy Outreach's authority into a Website grant. A reused shared receipt keeps its original identity and timestamp rather than creating a new observation.
 
 Cloudflare uses `WEBSITE_DISCOVERY_CF_ZONE_ID` plus a narrowly scoped `WEBSITE_DISCOVERY_CF_ANALYTICS_TOKEN`. The two Cloudflare lanes must be approved independently. Google uses `WEBSITE_DISCOVERY_SEARCH_CONSOLE_CLIENT_EMAIL` and `WEBSITE_DISCOVERY_SEARCH_CONSOLE_PRIVATE_KEY` for an existing dedicated service account already approved for this exact property. Grant only the necessary read-only access; do not reuse unrelated service accounts or assume access based on key presence.
+
+## W03 CrawlGraph recurring slot
+
+The default-off AIMS flag `WEBSITE_DISCOVERY_CRAWLGRAPH_RECURRING_ENABLED` and MAST's independent `MAST_WEBSITE_DISCOVERY_CRAWLGRAPH_RECURRING_ENABLED` name the Friday 09:40–10:10 UTC slot. AIMS requires the same dual auth as the other lanes and enforces the window independently. Both existing provider controls (`WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED`, `WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED`) also apply. AIMS gives no lookup of the latest graph, no allowance lookup, no automatic grant and no backstop.
+
+Use the existing private CrawlGraph approval documented in [provider operations](WEBSITE_DISCOVERY_PROVIDER_OPERATIONS.md), including a recent free-only balance and exact UTC month, independent 24-hour owner and terms evidence, allowed `owned-graph`, the exact verified available `releaseId`, and `websiteAllocation: 1`. The minimum outside reserve is 3, so at least 4 verified free units are needed. Use the separate `recurrence.ownerApprovalRef`, exact mode `scheduled-one-probe`, `recurrence.retentionApproved: true` and `recurrence.credentialFingerprint`, a private digest generated with `crawlGraphScheduledCredentialFingerprint` from the existing deployed credential. Do not include the credential or any raw records. The exact policy, runtime credential and open slot are checked again immediately before transmission. An expired or missing approval does not schedule a replacement, top up the quota, or renew its own authority.
+
+R2 charges the reserved unit before the single request, under the same provider-wide CAS as the CLI. The scheduled release-attempt markers persist across UTC quota resets; an immutable graph already attempted by the scheduler does not become eligible again. Verified manually retained releases on this same panel are also carried forward for deduplication; the manual CLI's approval and budget behavior are unchanged. An ambiguous outbound attempt is not refunded or replayed. Do not edit the ledger or remove markers to force collection. A weekly slot is only an opportunity to use a newly approved graph. Safe rollout needs the exact production release and a retained real observation. The normal Council reads the existing provider ledger; W03 is a domain-level graph snapshot, not independent source-page links, live gained/lost links or competitor gaps.
 
 ## Owned-source grants and comparability
 

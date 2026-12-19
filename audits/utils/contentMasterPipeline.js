@@ -1,3 +1,4 @@
+import { collectContentCommercialEvidence, renderContentCommercialEvidence } from "./contentMasterCommercialEvidence.js";
 import { collectRenderedContentQa, renderRenderedContentQa } from "./renderedContent/index.js";
 import { actionableReport, loadPriorActionableEvidence, measureActionableEvidence, renderActionableEvidence } from "./contentActionableEvidence.js";
 import { renderNewsletterIntelligence } from "../../services/newsletter/intelligence/index.js";
@@ -104,16 +105,17 @@ export async function runContentMasterAudit({ sessionId = `content-master-${Date
   // Collect actual read-only media QA before synthesis; source outages do not
   // break the required audit inputs and never trigger new provider or KDP work.
   const capturedAt = new Date().toISOString();
-  const [podcastGrowth, visualQuality, commsAdvisory, priorActionableEvidence, renderedContentQa] = await Promise.all([
+  const [podcastGrowth, visualQuality, commsAdvisory, commercialEvidence, priorActionableEvidence, renderedContentQa] = await Promise.all([
     collectMonthlyGrowthEvidence().catch(() => normaliseMonthlyGrowthEvidence()),
     collectVisualQualityEvidence().catch(() => ({ video: { status: "unavailable" }, artwork: { status: "unavailable" } })),
     readContentCommsAdvisory({ capturedAt }),
+    collectContentCommercialEvidence({ capturedAt }),
     loadPriorActionableEvidence(auditMonth, readAuditJson, auditKeyFromPublicUrl),
     collectRenderedContentQa({ sources, capturedAt }).catch(() => ({ schemaVersion: "content-render-qa/v1", status: "unavailable", capturedAt, rows: [] })),
   ]);
   const mediaEvidence = buildMonthlyMediaEvidence({ podcastGrowth, visualQuality, newsletterAudit: sources.newsletter?.report || {} });
   const snapshot = makeContentSourceSnapshot({ sessionId, auditMonth, sources, sourceSessions, podcastGrowth, visualQuality,
-    mediaEvidence, generatedAt, capturedAt, commsAdvisory, priorActionableEvidence, renderedContentQa });
+    mediaEvidence, generatedAt, capturedAt, commsAdvisory, priorActionableEvidence, renderedContentQa, commercialEvidence });
   await persistContentSourceSnapshot(snapshot);
   const claim = await claimContentFinalisation(snapshot);
   if (!claim.claimed) throw new Error(claim.reason);
@@ -171,7 +173,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     + renderEditorialQuality("Blog editorial evidence", editorial.blog)
     + editorial.newsletter.map(profile => renderEditorialQuality(profile.displayName + " editorial evidence", profile.evidence)).join("")
     + renderNewsletterIntelligence(newsletterIntelligence) + (actionableEvidence ? renderActionableEvidence(actionableEvidence) : "")
-    + renderRenderedContentQa(snapshot.renderedContentQa);
+    + renderRenderedContentQa(snapshot.renderedContentQa) + renderContentCommercialEvidence(snapshot.commercialEvidence);
   const html = sourceHtml.includes("</body>")
     ? sourceHtml.replace("</body>", appendix + "</body>")
     : sourceHtml + appendix;
@@ -210,6 +212,7 @@ async function finaliseContentSnapshot(snapshot, claim, dependencies = {}) {
     editorialQuality: editorial,
     ...(actionableEvidence ? { actionableEvidence } : {}),
     ...(snapshot.renderedContentQa ? { renderedContentQa: snapshot.renderedContentQa } : {}),
+    ...(snapshot.commercialEvidence ? { commercialEvidence: snapshot.commercialEvidence } : {}),
     ...(newsletterIntelligence ? { newsletterIntelligence } : {}),
     podcastGrowth,
     visualQuality,

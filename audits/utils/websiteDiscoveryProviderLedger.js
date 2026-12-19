@@ -11,15 +11,19 @@ const ROOT = "audits/evidence/website-discovery/providers/v1";
 const DAY = 86_400_000;
 const RESET_GUARD_MS = 120_000;
 const MAX_WORK = 80;
+const MAX_KNOWN_GRAPH_RELEASES = 120;
 const MIN_COOLDOWN_MS = 5 * 60_000;
 const OUTSIDE_MINIMUM = Object.freeze({ "seo-metrics-api": 10, crawlgraph: 3, cloro: 50 });
 const WEBSITE_HARD_CAP = Object.freeze({ "seo-metrics-api": 40, crawlgraph: 5, cloro: 72 });
 export const DISCOVERY_PROVIDER_APPROVAL_OBJECT = `${ROOT}/approvals.json`;
+const ATTEMPT_STATES = new Set(["reserved", "observed", "uncertain"]);
 const EVIDENCE_STATES = new Set(["observed", "not_observed_within_sample", "verified_zero", "partial"]);
 const isInteger = (value, lo, hi) => Number.isSafeInteger(value) && value >= lo && value <= hi;
 const id = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 const panelId = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,48}\/v[1-9]\d{0,5}$/.test(value);
 const hash = text => createHash("sha256").update(text).digest("hex");
+export const crawlGraphScheduledCredentialFingerprint = credential => typeof credential === "string" &&
+  /^[\x21-\x7e]{12,256}$/.test(credential) ? hash("website-discovery-crawlgraph/v1:" + credential) : null;
 const utc = epoch => new Date(epoch).toISOString();
 const dayStart = epoch => Date.parse(utc(epoch).slice(0, 10) + "T00:00:00.000Z");
 const missing = error => error?.$metadata?.httpStatusCode === 404 || ["NoSuchKey", "NotFound"].includes(error?.name);
@@ -70,7 +74,9 @@ export function parseDiscoveryProviderApproval(document, provider, nowMs) {
     allowedProbeIds: Object.freeze([...row.allowedProbeIds]),
     websiteAllocation: row.websiteAllocation, outsideReserve: row.outsideReserve,
     remaining: row.verifiedFreeRemaining, releaseId: provider === "crawlgraph" ? row.releaseId : null,
-    approvalRef: row.ownerApprovalRef,
+    approvalRef: row.ownerApprovalRef, allowanceEvidenceId: row.allowanceEvidenceId, termsEvidenceId: row.termsEvidenceId,
+    scheduledGraphCredential: provider === "crawlgraph" && row.recurrence?.retentionApproved === true &&
+      /^[a-f0-9]{64}$/.test(row.recurrence?.credentialFingerprint ?? "") ? row.recurrence.credentialFingerprint : null,
     recurringApprovalRef: row.recurrence?.mode === "scheduled-one-probe" && id(row.recurrence.ownerApprovalRef) &&
       row.recurrence.ownerApprovalRef !== row.ownerApprovalRef ? row.recurrence.ownerApprovalRef : null,
   });
@@ -165,12 +171,16 @@ function verifyState(state, provider) {
       !Array.isArray(state.entries) || state.entries.length > MAX_WORK || !Number.isSafeInteger(state.blockUntil)) {
     throw new Error("invalid-provider-ledger");
   }
+  if (Object.hasOwn(state, "knownGraphReleases") && (provider !== "crawlgraph" ||
+      !Array.isArray(state.knownGraphReleases) || state.knownGraphReleases.length > MAX_KNOWN_GRAPH_RELEASES ||
+      new Set(state.knownGraphReleases).size !== state.knownGraphReleases.length ||
+      !state.knownGraphReleases.every(validReleaseId))) throw new Error("invalid-scheduled-graph-release-claims");
   const ids = new Set();
   let pending = 0;
   let units = 0;
   for (const row of state.entries) {
     if (!/^[a-f0-9]{64}$/.test(row?.fingerprint ?? "") || ids.has(row.fingerprint) ||
-        !["reserved", "observed", "uncertain"].includes(row.state) ||
+        (!ATTEMPT_STATES.has(row.state) && !(provider === "crawlgraph" && row.state === "not_sent")) ||
         !isInteger(row.units, 1, DISCOVERY_PROVIDER_SPECS[provider].maxFree) ||
         !Number.isSafeInteger(row.claimedAt) || row.claimedAt < state.windowStart || row.claimedAt >= state.windowEnd) {
       throw new Error("invalid-provider-ledger");
@@ -190,6 +200,16 @@ function newState(policy) {
     windowStart: policy.start, windowEnd: policy.end, grossReserved: 0, entries: [], blockUntil: policy.start,
   };
 }
+// Preserve observed manual releases (including from older ledger versions)
+// for scheduled deduplication without modifying manual grants or dispatch.
+function rememberGraphReleases(state, releases) {
+  const known = new Set(state.knownGraphReleases ?? []);
+  for (const release of releases) {
+    if (known.size >= MAX_KNOWN_GRAPH_RELEASES) break;
+    if (validReleaseId(release)) known.add(release);
+  }
+  if (known.size) state.knownGraphReleases = [...known];
+}
 function currentWindowState(existing, policy) {
   if (!existing) return newState(policy);
   verifyState(existing.value, policy.provider);
@@ -198,7 +218,12 @@ function currentWindowState(existing, policy) {
   if (policy.start < state.windowEnd) return null;
   // A prior cycle with an unresolved transmission is not safe to automatically roll forward.
   if (state.entries.some(row => row.state === "reserved")) return null;
-  return newState(policy);
+  const next = newState(policy);
+  if (policy.provider === "crawlgraph") {
+    if (state.knownGraphReleases) next.knownGraphReleases = state.knownGraphReleases;
+    rememberGraphReleases(next, state.entries.filter(row => row.state === "observed").map(row => row.evidence?.releaseId));
+  }
+  return next;
 }
 function probeIdentity(request, policy) {
   return hash(JSON.stringify([DISCOVERY_PROVIDER_POLICY_VERSION, request.panelVersion, request.provider,
@@ -215,11 +240,24 @@ function observedReceipt(provider, row, cache) {
     observedAt: utc(row.completedAt), panelVersion: panelId(row.panelVersion) ? row.panelVersion : null, evidence: compact, reservedUnits: row.units };
 }
 
-async function reserve({ store, provider, request, policy, now, key }) {
+async function reserve({ store, provider, request, policy, now, key, scheduledGraphGuard }) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const existing = await store.read(key);
     const state = currentWindowState(existing, policy);
     if (!state) return { receipt: fail(provider, "quota_window_mismatch_or_unresolved") };
+    if (scheduledGraphGuard) {
+      if (!scheduledGraphGuard()) return { receipt: fail(provider, "scheduled_slot_closed") };
+      // A Common Crawl graph is immutable for this panel. Keep both successful
+      // and uncertain scheduled attempts across billing windows; a reset is
+      // never another reason to query the same release.
+      if (state.knownGraphReleases?.includes(request.releaseId) || existing?.value.entries.some(row =>
+        row.state === "observed" && row.evidence?.releaseId === request.releaseId)) {
+        return { receipt: { provider, status: "no_work", reason: "release_already_attempted_or_retained" } };
+      }
+      if ((state.knownGraphReleases?.length ?? 0) >= MAX_KNOWN_GRAPH_RELEASES) {
+        return { receipt: fail(provider, "scheduled_release_claim_limit") };
+      }
+    }
     const fingerprint = probeIdentity(request, policy);
     const prior = state.entries.find(row => row.fingerprint === fingerprint);
     if (prior?.state === "observed") return {
@@ -235,19 +273,20 @@ async function reserve({ store, provider, request, policy, now, key }) {
     // A vanished/ambiguous archive write cannot make a paid call eligible.
     if (existing && existing.value.windowStart !== state.windowStart) await archiveBeforeRollover(store, existing.value);
     const claimedAt = now();
-    if (claimedAt >= policy.expires || claimedAt + RESET_GUARD_MS >= policy.end) {
+    if (claimedAt >= policy.expires || claimedAt + RESET_GUARD_MS >= policy.end || (scheduledGraphGuard && !scheduledGraphGuard())) {
       return { receipt: fail(provider, "approval_expired") };
     }
     const row = { fingerprint, probeId: request.probeId, panelVersion: request.panelVersion,
       units: policy.units, state: "reserved", claimedAt };
     state.grossReserved += row.units;
     state.entries.push(row);
+    if (scheduledGraphGuard) (state.knownGraphReleases ??= []).push(request.releaseId);
     verifyState(state, provider);
     if (await store.write(key, state, existing?.etag)) return { reservation: row };
   }
   return { receipt: fail(provider, "quota_reservation_contended") };
 }
-async function finish({ store, provider, key, reservation, result, now }) {
+async function finish({ store, provider, key, reservation, result, now, notSent = false }) {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const current = await store.read(key);
     verifyState(current?.value, provider);
@@ -256,7 +295,11 @@ async function finish({ store, provider, key, reservation, result, now }) {
     if (row?.state !== "reserved" || row.claimedAt !== reservation.claimedAt) return fail(provider, "ledger_completion_unverified");
     const completedAt = now();
     const accepted = result?.ok === true ? compactRetainedDiscoverySample(provider, result.evidence) : null;
-    if (accepted) Object.assign(row, { state: "observed", completedAt, evidence: accepted });
+    if (notSent) Object.assign(row, { state: "not_sent", completedAt });
+    else if (accepted) {
+      Object.assign(row, { state: "observed", completedAt, evidence: accepted });
+      if (provider === "crawlgraph") rememberGraphReleases(state, [accepted.releaseId]);
+    }
     else {
       Object.assign(row, { state: "uncertain", completedAt });
       // No retry or refund. Rate limiting honours Retry-After (bounded by the current provider-cycle end).
@@ -267,6 +310,7 @@ async function finish({ store, provider, key, reservation, result, now }) {
     }
     verifyState(state, provider);
     if (await store.write(key, state, current.etag)) {
+      if (notSent) return fail(provider, "reserved_not_sent_approval_changed");
       if (accepted) return observedReceipt(provider, row, "fresh");
       return fail(provider, result?.reason === "rate_limited" ? "rate_limited_no_retry" : "charge_uncertain_no_retry",
         { reservedUnits: row.units, retryNotBefore: utc(state.blockUntil) });
@@ -287,26 +331,44 @@ export async function runWebsiteDiscoveryProviderSample({ provider, probeId, app
   configured = process.env.WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED === "true",
   recurringConfigured = process.env.WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED === "true",
   store = privateWebsiteDiscoveryProviderStore, now = Date.now,
-  readCredential = approvedRuntimeCredential, send = executeDiscoveryProviderRequest,
+  readCredential = approvedRuntimeCredential, send = executeDiscoveryProviderRequest, scheduledGraphGuard = null,
 } = {}) {
   if (!configured) return fail(provider, "disabled");
   if (recurring && !recurringConfigured) return fail(provider, "recurrence_disabled");
   if (!namedDiscoveryProvider(provider) || !id(probeId) || !id(approvalRef)) return fail(provider, "unsupported_or_invalid_request");
+  if (scheduledGraphGuard && (provider !== "crawlgraph" || !recurring || !scheduledGraphGuard())) {
+    return fail(provider, "scheduled_slot_closed");
+  }
   let policy, request, credential, key, reserved;
   try {
     const stored = await store.read(DISCOVERY_PROVIDER_APPROVAL_OBJECT);
     policy = parseDiscoveryProviderApproval(stored?.value, provider, now());
     const expectedRef = recurring ? policy?.recurringApprovalRef : policy?.approvalRef;
-    if (!expectedRef || expectedRef !== approvalRef) return fail(provider, "current_free_plan_gate_unverified");
+    if (!expectedRef || expectedRef !== approvalRef || (scheduledGraphGuard && (policy.websiteAllocation !== 1 || !policy.scheduledGraphCredential))) {
+      return fail(provider, "current_free_plan_gate_unverified");
+    }
     request = createDiscoveryProviderRequest({ provider, probeId, releaseId: policy.releaseId });
     if (!request) return fail(provider, "outside_frozen_panel");
     if (!policy.allowedProbeIds.includes(probeId)) return fail(provider, "probe_not_in_owner_approval");
     credential = readCredential(provider);
     if (typeof credential !== "string" || !/^[\x21-\x7e]{12,256}$/.test(credential)) return fail(provider, "credential_not_available");
+    if (scheduledGraphGuard && crawlGraphScheduledCredentialFingerprint(credential) !== policy.scheduledGraphCredential) {
+      return fail(provider, "current_free_plan_gate_unverified");
+    }
     key = ledgerKey(provider);
-    reserved = await reserve({ store, provider, request, policy, now, key });
+    reserved = await reserve({ store, provider, request, policy, now, key, scheduledGraphGuard });
   } catch { return fail(provider, "quota_store_unavailable_no_call"); }
   if (!reserved.reservation) return reserved.receipt;
+  if (scheduledGraphGuard) {
+    let current;
+    try { current = parseDiscoveryProviderApproval((await store.read(DISCOVERY_PROVIDER_APPROVAL_OBJECT))?.value, provider, now()); }
+    catch { /* Failure to verify the exact grant is a pre-send veto. */ }
+    if (!current || JSON.stringify(current) !== JSON.stringify(policy) || !scheduledGraphGuard() ||
+        readCredential(provider) !== credential || now() >= policy.expires || now() + RESET_GUARD_MS >= policy.end) {
+      try { return await finish({ store, provider, key, reservation: reserved.reservation, now, notSent: true }); }
+      catch { return fail(provider, "ledger_completion_unverified"); }
+    }
+  }
   // A successful compare-and-set alone does not permit a late call across the approval or provider reset boundary.
   if (now() >= policy.expires || now() + RESET_GUARD_MS >= policy.end) return fail(provider, "reserved_not_sent_approval_expired");
   let result;

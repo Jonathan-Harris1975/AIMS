@@ -302,7 +302,12 @@ test("mounted MAST handler needs both auth layers and never emits body/provider 
   const noWork = await call({ provider: "cloudflare-self-identified-crawler", slotDate });
   assert.equal(noWork.status, 200);
   assert.deepEqual(await noWork.json(), status("cloudflare-self-identified-crawler", "no_work"));
-  assert.equal(jobs, 2);
+  assert.equal((await call({ provider: "crawlgraph", slotDate }, { "X-AIMS-Website-Scheduler-Token": "wrong" })).status, 401);
+  assert.equal((await call({ provider: "crawlgraph", slotDate, releaseId: "not-caller-supplied" })).status, 400);
+  const graph = await call({ provider: "crawlgraph", slotDate });
+  assert.equal(graph.status, 200);
+  assert.deepEqual(await graph.json(), status("crawlgraph", "no_work"));
+  assert.equal(jobs, 3);
 });
 
 // An all-plan Cloudflare query is a distinct User-Agent match sample. It does
