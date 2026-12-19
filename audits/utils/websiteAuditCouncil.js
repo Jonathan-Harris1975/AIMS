@@ -1067,6 +1067,28 @@ function seoCoverageRows(stageReports = {}) {
   });
 }
 
+function aiCitationCoverageHtml(coverage) {
+  const entries = arr(coverage);
+  if (!entries.length) return "";
+  const availability = entries.map(row => [esc(row.label), esc(row.method), esc(row.status), esc(row.observedAt || "Unavailable")]);
+  const prompts = entries.flatMap(row => arr(row.groups).map(group => [
+    esc(row.label), esc(group.cohort), esc([row.market, row.device, row.session].join(" / ")),
+    esc(group.checked + " / " + group.planned), esc(group.answers ?? "Unavailable"),
+    esc(group.promptsWithOwnedCitation ?? "Unavailable"),
+  ]));
+  const links = entries.flatMap(row => arr(row.prompts).flatMap(prompt =>
+    arr(prompt.ownedLinks).map(url => [esc(row.label), esc(prompt.id), esc(url)])));
+  const publisher = entries.flatMap(row => arr(row.pages).map(page => [
+    esc(row.label), esc(row.start), esc(row.end), esc(page.url), esc(page.citations),
+  ]));
+  return `<h3>AI citation coverage by surface</h3>
+    <p>Operator-supplied evidence, not live monitoring. Prompt samples and publisher export counts are separate and must not be added together. Missing publisher rows do not prove zero citations.</p>
+    ${table(["Surface", "Method", "Evidence state", "Observed at (UTC)"], availability)}
+    ${prompts.length ? table(["Surface", "Cohort", "Sample context", "Checked", "AI answers", "Prompts with an owned citation"], prompts) : ""}
+    ${links.length ? table(["Surface", "Prompt", "Owned page cited"], links) : ""}
+    ${publisher.length ? table(["Publisher surfaces", "Start (UTC)", "End (UTC)", "Owned page", "Visible citations in export"], publisher) : ""}`;
+}
+
 function discoveryHtml(advisory) {
   if (advisory?.schemaVersion !== "website-discovery-evidence/v1") return "";
   const counts = advisory.technical?.coverage || {};
@@ -1115,6 +1137,7 @@ function discoveryHtml(advisory) {
   ${providerRows.length ? table(["Provider", "Availability", "Probes retained", "Basis"], providerRows) : ""}
   ${retainedRows.length ? table(["Provider", "Frozen probe", "Observed at (UTC)", "Measure", "Observation"], retainedRows) : ""}
   ${comparisonRows.length ? table(["Provider", "Probe", "Prior observation", "Comparison basis", "Change"], comparisonRows) : ""}
+  ${aiCitationCoverageHtml(advisory.aiCitationCoverage)}
   ${rankSection}
   <h3>Manual checks</h3>${actionRows.length ? table(["Priority", "Route", "Evidence", "Owner", "Accept when"], actionRows) :
     "<p>No manual check was generated from this bounded sample.</p>"}
