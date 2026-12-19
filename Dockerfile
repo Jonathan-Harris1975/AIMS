@@ -57,11 +57,11 @@ RUN echo "[build] runtime packages" \
 # Pinned Cloudflare release; never download connector updates at runtime.
 RUN set -eu; \
     case "$(apk --print-arch)" in \
-      x86_64) arch=amd64; sum=55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef ;; \
-      aarch64) arch=arm64; sum=113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373 ;; \
+      x86_64) arch=amd64; sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;; \
+      aarch64) arch=arm64; sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;; \
       *) exit 1 ;; \
     esac; \
-    curl -fsSL --max-time 90 -o /tmp/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-${arch}"; \
+    curl -fsSL --max-time 90 -o /tmp/cloudflared "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-${arch}"; \
     printf '%s  %s\n' "$sum" /tmp/cloudflared | sha256sum -c -; \
     install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared; \
     rm /tmp/cloudflared; \
