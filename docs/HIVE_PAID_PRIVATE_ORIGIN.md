@@ -55,8 +55,11 @@ unpadded base64url strings `payload` and `signature`. The payload includes
 `schema`, `purpose` (`release` or `custody`), the fresh `challenge`, exact
 `binding`, exact `grant`, and the corresponding existing `evidence` object.
 The binding covers the workspace, a digest of the inference credential, R2
-access identity and both exact releases/deployments; it contains no secrets or
-operator data. Evidence must be obtained after receipt of the challenge,
+access identity and both exact releases/deployments. Use each service’s
+platform-provided `KOYEB_REGIONAL_DEPLOYMENT_ID` for deployment binding,
+not its service ID or the top-level deployment shown in the dashboard.
+AIMS rejects a missing or changed regional ID even if the commit is unchanged.
+The binding contains no secrets or operator data. Evidence must be obtained after receipt of the challenge,
 signed with the independent key, and received within ten seconds. The adapter
 separately validates the paid or custody evidence before authorizing a write.
 It never issues or signs a grant or makes an unsigned settings switch into

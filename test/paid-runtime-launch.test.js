@@ -20,12 +20,14 @@ const staged = {
 };
 const env = { NODE_ENV: "production", KOYEB_SERVICE_PRIVATE_DOMAIN: "aims.zeroth-kara.internal",
   KOYEB_PORT_18768_PROTOCOL: "tcp", KOYEB_REGION: "fra", KOYEB_ORGANIZATION_ID: id, KOYEB_SERVICE_ID: id, KOYEB_GIT_SHA: sha,
+  KOYEB_REGIONAL_DEPLOYMENT_ID: id,
   ...Object.fromEntries(Object.entries(staged).map(([key, value]) => ["AIMS_REDACTED_PAID_" + key, value])) };
 const interfaces = () => ({ eth0: [{ family: "IPv4", internal: false, address: "10.4.0.1" }] });
 
 test("off, wrong deployment, shared probe, public binding and token reuse never open a port or read evidence", () => {
   for (const overrides of [{ AIMS_REDACTED_PAID_ENABLED: "false" }, { NODE_ENV: "test" }, { KOYEB_REGION: "eu" },
-    { KOYEB_GIT_SHA: "e".repeat(40) }, { KOYEB_PORT_18768_PROTOCOL: "http" }, { AIMS_REDACTED_MESH_PROBE_ENABLED: "true" },
+    { KOYEB_GIT_SHA: "e".repeat(40) }, { KOYEB_REGIONAL_DEPLOYMENT_ID: undefined },
+    { KOYEB_REGIONAL_DEPLOYMENT_ID: "bcd1ac99-6a7b-4bd4-b75c-bb7ae4e88889" }, { KOYEB_PORT_18768_PROTOCOL: "http" }, { AIMS_REDACTED_MESH_PROBE_ENABLED: "true" },
     { AIMS_REDACTED_PAID_BIND_IPV4: "0.0.0.0" }, { AIMS_REDACTED_PAID_HIVE_PEER_IPV4: "192.0.2.1" },
     { AIMS_REDACTED_PAID_AUTHORITY_IPV4: "10.4.0.1" }, { AIMS_REDACTED_PAID_AUTHORITY_TOKEN: staged.RELAY_TOKEN },
     { OPENROUTER_API_KEY: staged.PROVIDER_KEY }, { AIMS_REDACTED_PAID_AUTHORITY_PUBLIC_KEY: "absent" }]) {

@@ -38,6 +38,8 @@ function compose(env, publicPort, interfaces) {
     || !UUID.test(get("ORG_ID")) || env.KOYEB_ORGANIZATION_ID !== get("ORG_ID")
     || !UUID.test(get("SERVICE_ID")) || env.KOYEB_SERVICE_ID !== get("SERVICE_ID")
     || !SHA.test(get("AIMS_SHA")) || env.KOYEB_GIT_SHA !== get("AIMS_SHA")
+    || !UUID.test(env.KOYEB_REGIONAL_DEPLOYMENT_ID || "")
+    || env.KOYEB_REGIONAL_DEPLOYMENT_ID !== get("AIMS_DEPLOYMENT")
     || ![bind, peer, authorityHost].every(permit) || bind === peer || bind === authorityHost
     || !TOKEN.test(authorityToken) || !TOKEN.test(paidScopedToken)
     || new Set([authorityToken, paidScopedToken, dedicatedOpenRouterKey, secretAccessKey]).size !== 4
