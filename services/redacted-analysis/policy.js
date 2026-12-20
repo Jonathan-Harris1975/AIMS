@@ -76,7 +76,7 @@ export async function before(deadline, now, scope, fn) {
   }
 }
 
-export async function readBoundedJson(message, limit, signal, { fromProvider = false } = {}) {
+export async function readBoundedJson(message, limit, signal, { fromProvider = false, canonical = false } = {}) {
   const { headers, body } = message;
   const length = headers.get("content-length");
   const compressed = headers.has("content-encoding");
@@ -97,7 +97,10 @@ export async function readBoundedJson(message, limit, signal, { fromProvider = f
       chunks.push(Buffer.from(value));
     }
     if (!compressed && length !== null && Number(length) !== total) throw new Error("invalid length");
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, total)));
+    const json = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks, total));
+    const value = JSON.parse(json);
+    if (canonical && JSON.stringify(value) !== json) throw new Error("noncanonical JSON");
+    return value;
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel();

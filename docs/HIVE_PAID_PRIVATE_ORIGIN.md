@@ -1,0 +1,41 @@
+# Paid HIVE redacted route: production activation checklist
+
+`makePaidPrivateOrigin` provides the AIMS server for the fixed `POST
+/ops/redacted-analysis/paid/analyse` contract. It does not listen on its own and
+is not registered on the AIMS public listener. It is not the no-content mesh
+probe or the free route. There is no free-to-paid fallback and no configuration
+switch in this change that makes a provider request possible in production.
+
+Use a dedicated scoped relay secret, a trusted mesh socket attestation and
+canonical UTF-8 JSON with a declared length. The body is limited to 8,192 bytes
+and the text to 4,096 bytes; paid mode must be chosen explicitly. The AIMS
+processor checks redaction policy and independently verified provider and ledger
+authority before dispatch. Invalid origin/credentials are indistinguishable from
+an unknown route. Responses are no-store, and there is no request/reply logging.
+The client must not retry ambiguous calls or send production publishing traffic,
+credentials, files, URLs or unredacted material through the route.
+
+## Release order
+
+1. Verify the dedicated private port with the no-content probe, including its
+   deny cases, from the exact HIVE and AIMS releases. Existing mesh connectivity
+   on the ordinary application port is not proof for the separate route. A
+   changed deployment or instance invalidates any address-bound probe.
+2. Establish independent live authority over the exact paid-only OpenRouter
+   workspace, key and provider; then verify the private, isolated R2 bucket,
+   prefix lock, single writer, current quota headroom and a finite nonoverlapping
+   grant. See [immutable custody](HIVE_PAID_IMMUTABLE_CUSTODY.md). A successful
+   bucket creation or a provider's dashboard spending threshold is insufficient.
+3. Connect the authenticated HIVE operator's explicit paid selection to this
+   endpoint with a distinct server-held relay credential. Keep free/default
+   chat separate and leave the native production routing untouched. Supply both
+   live authority adapters and verify they fail closed on missing, expired,
+   revoked or rolled-back state. Do not wire either to a constant or user input.
+4. Run the real operator path with synthetic text only. Require one bounded
+   provider receipt, independent settlement read-back, attempted duplicate/no
+   further dispatch when quota is exhausted, and no request/reply retention.
+   Stop on any uncertainty; disable the isolated route first on rollback.
+
+The loopback tests exercise the exact HTTP handler and real processor with
+synthetic inputs and mocked account/provider/storage operations. They do not
+prove live service identity, billing, lock custody or privacy settings.
