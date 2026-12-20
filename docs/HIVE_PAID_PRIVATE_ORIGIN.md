@@ -39,3 +39,25 @@ credentials, files, URLs or unredacted material through the route.
 The loopback tests exercise the exact HTTP handler and real processor with
 synthetic inputs and mocked account/provider/storage operations. They do not
 prove live service identity, billing, lock custody or privacy settings.
+
+## Runtime dependency boundary
+
+`makeVerifiedPaidRuntimeOrigin` assembles the scoped R2 transport and the
+verification side of the independent authority, but leaves binding to the
+supervisor. The R2 account endpoint, bucket, object keys, supported methods and
+create-only preconditions are fixed by the one admitted grant. The SDK is
+configured for a single attempt with no regional redirects. Pass an explicitly
+bucket-scoped S3 credential; do not pass a restore or control-plane credential.
+
+The separately operated authority must return a canonical compact JSON
+`hive-paid-online-attestation/v1` payload and detached Ed25519 signature as
+unpadded base64url strings `payload` and `signature`. The payload includes
+`schema`, `purpose` (`release` or `custody`), the fresh `challenge`, exact
+`binding`, exact `grant`, and the corresponding existing `evidence` object.
+The binding covers the workspace, a digest of the inference credential, R2
+access identity and both exact releases/deployments; it contains no secrets or
+operator data. Evidence must be obtained after receipt of the challenge,
+signed with the independent key, and received within ten seconds. The adapter
+separately validates the paid or custody evidence before authorizing a write.
+It never issues or signs a grant or makes an unsigned settings switch into
+a lease. Never copy the signing key or admin credentials into AIMS.
