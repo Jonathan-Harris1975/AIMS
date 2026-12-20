@@ -25,6 +25,7 @@ import { describeCommsHubRuntimeReadiness, getCommsHubRuntimeReadiness, startCom
 import { startPageCountSyncWorker, stopPageCountSyncWorker } from "./services/kdp/pageCountSync.js";
 import { restorePinnedModelDefaults } from "./services/shared/utils/pinnedModelDefaults.js";
 import { probeCriticalDependencies } from "./services/shared/readiness/dependencyProbes.js";
+import { startRedactedMeshProbe } from "./services/redacted-analysis/meshProbe.js";
 
 const require = createRequire(import.meta.url);
 const PACKAGE_VERSION = require("./package.json")?.version || "unknown";
@@ -509,6 +510,7 @@ app.use((err, req, res, _next) => {
 
 const PORT = process.env.PORT || 3000;
 let server;
+let redactedMeshProbe;
 let processHandlersBound = false;
 
 export function startServer(port = PORT, host = "0.0.0.0") {
@@ -536,6 +538,10 @@ export function startServer(port = PORT, host = "0.0.0.0") {
     debug("server.trustProxy", { trustProxy });
   });
 
+  redactedMeshProbe = startRedactedMeshProbe({
+    publicPort: port,
+    report: (outcome) => info("redacted.meshProbe", { outcome }),
+  });
   void restorePinnedModelDefaults()
     .catch((err) => error("model-defaults.startup-restore", { error: err?.message || String(err) }));
   void startCommsHubRuntime();
@@ -566,11 +572,18 @@ export function startServer(port = PORT, host = "0.0.0.0") {
   return server;
 }
 
+async function stopMeshProbe() {
+  const probe = redactedMeshProbe;
+  redactedMeshProbe = undefined;
+  await probe?.stop();
+}
+
 export async function stopServer() {
   if (!server) return;
   stopPageCountSyncWorker();
   stopOpenRouterSpendWorker();
   stopKoyebMonitor();
+  const meshStop = stopMeshProbe();
 
   await new Promise((resolve, reject) => {
     server.close((err) => {
@@ -579,12 +592,14 @@ export async function stopServer() {
     });
   });
 
+  await meshStop;
   await stopCommsHubRuntime();
   server = undefined;
 }
 
 function shutdown(signal) {
   info("server.shutdown.start", { signal });
+  const meshStop = stopMeshProbe();
   stopPageCountSyncWorker();
   stopKoyebMonitor();
 
@@ -601,7 +616,7 @@ function shutdown(signal) {
       return;
     }
 
-    void stopCommsHubRuntime()
+    void meshStop.then(() => stopCommsHubRuntime())
       .catch((runtimeError) => {
         error("commsHub.runtime.stopFailed", { signal, error: runtimeError?.message || String(runtimeError) });
       })
