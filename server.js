@@ -26,6 +26,7 @@ import { startPageCountSyncWorker, stopPageCountSyncWorker } from "./services/kd
 import { restorePinnedModelDefaults } from "./services/shared/utils/pinnedModelDefaults.js";
 import { probeCriticalDependencies } from "./services/shared/readiness/dependencyProbes.js";
 import { startRedactedMeshProbe } from "./services/redacted-analysis/meshProbe.js";
+import { startPaidRuntimeLaunch } from "./services/redacted-analysis/paidRuntimeLaunch.js";
 
 const require = createRequire(import.meta.url);
 const PACKAGE_VERSION = require("./package.json")?.version || "unknown";
@@ -511,6 +512,7 @@ app.use((err, req, res, _next) => {
 const PORT = process.env.PORT || 3000;
 let server;
 let redactedMeshProbe;
+let paidRuntimeLaunch;
 let processHandlersBound = false;
 
 export function startServer(port = PORT, host = "0.0.0.0") {
@@ -542,6 +544,10 @@ export function startServer(port = PORT, host = "0.0.0.0") {
     publicPort: port,
     report: (outcome) => info("redacted.meshProbe", { outcome }),
   });
+  paidRuntimeLaunch = startPaidRuntimeLaunch({
+    publicPort: port,
+    report: (outcome) => info("redacted.paidRuntime", { outcome }),
+  });
   void restorePinnedModelDefaults()
     .catch((err) => error("model-defaults.startup-restore", { error: err?.message || String(err) }));
   void startCommsHubRuntime();
@@ -572,10 +578,12 @@ export function startServer(port = PORT, host = "0.0.0.0") {
   return server;
 }
 
-async function stopMeshProbe() {
+async function stopPrivateRedactedListeners() {
   const probe = redactedMeshProbe;
+  const paid = paidRuntimeLaunch;
   redactedMeshProbe = undefined;
-  await probe?.stop();
+  paidRuntimeLaunch = undefined;
+  await Promise.all([probe?.stop(), paid?.stop()]);
 }
 
 export async function stopServer() {
@@ -583,7 +591,7 @@ export async function stopServer() {
   stopPageCountSyncWorker();
   stopOpenRouterSpendWorker();
   stopKoyebMonitor();
-  const meshStop = stopMeshProbe();
+  const meshStop = stopPrivateRedactedListeners();
 
   await new Promise((resolve, reject) => {
     server.close((err) => {
@@ -599,7 +607,7 @@ export async function stopServer() {
 
 function shutdown(signal) {
   info("server.shutdown.start", { signal });
-  const meshStop = stopMeshProbe();
+  const meshStop = stopPrivateRedactedListeners();
   stopPageCountSyncWorker();
   stopKoyebMonitor();
 

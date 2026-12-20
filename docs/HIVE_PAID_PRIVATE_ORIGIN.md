@@ -61,3 +61,21 @@ signed with the independent key, and received within ten seconds. The adapter
 separately validates the paid or custody evidence before authorizing a write.
 It never issues or signs a grant or makes an unsigned settings switch into
 a lease. Never copy the signing key or admin credentials into AIMS.
+
+The AIMS supervisor is default-off at boot. To use it, provide the verified
+Frankfurt service/release and socket identities, dedicated R2 grant and tokens,
+and the independent Ed25519 public key. The lease client makes a single bounded
+request to the verified private IPv4 address for
+`hive.liable-loreen.internal:18769`, with the fixed
+`/ops/redacted-analysis/paid/lease` path and a separate secret. It accepts only
+a signed current attestation, does not route to the HIVE public port, and never
+sends operator text. The public AIMS service does not mount the analysis route.
+The supervisor cannot be enabled alongside the diagnostic listener.
+
+Use Koyeb ports 18768 and 18769 with Public disabled and no route or domain
+mapped to either. First perform the no-content mesh probe and verify current
+peer identity and encrypted mesh. Deployment must not advance when addresses,
+release, region or independently attested policies differ. Keep the UI and HIVE
+paid switches off until the authority is reachable, its signer and credentials
+are managed separately, and a live synthetic acceptance run is authorised.
+This repository contains the AIMS lease client, not the HIVE-side live signer.
