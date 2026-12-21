@@ -33,7 +33,7 @@ function foldersForRole(folders, role) {
 function canonicalOneComFolders(folders, role) {
   const expected = ONECOM_CANONICAL_MAILBOXES[role] || [];
   return folders.filter((folder) => {
-    const name = String(folder?.name || "").trim().replace(/\\\\/g, "/").toLowerCase();
+    const name = String(folder?.name || "").trim().replace(/\\/g, "/").toLowerCase();
     if (!folder?.selectable || !expected.includes(name)) return false;
     const flags = folderFlags(folder);
     return !PROTECTED_SPECIAL_USE_FLAGS.some((flag) => flags.has(flag));
