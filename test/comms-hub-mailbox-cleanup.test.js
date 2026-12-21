@@ -46,6 +46,38 @@ test("cleanup accepts only one.com's exact canonical Trash and Spam names when s
   );
 });
 
+test("cleanup normalises one.com single-backslash paths and preserves canonical safety", () => {
+  assert.deepEqual(resolveCleanupMailboxes([
+    { name: "INBOX\\Trash", delimiter: "\\", selectable: true, flags: ["\\HasNoChildren"] },
+    { name: "INBOX\\Spam", delimiter: "\\", selectable: true, flags: ["\\HasNoChildren"] },
+  ]), {
+    trash: "INBOX\\Trash",
+    spam: "INBOX\\Spam",
+  });
+  assert.deepEqual(resolveCleanupMailboxes([
+    { name: "Trash", delimiter: "/", selectable: true, flags: [] },
+    { name: "Spam", delimiter: "/", selectable: true, flags: [] },
+  ]), {
+    trash: "Trash",
+    spam: "Spam",
+  });
+  assert.throws(
+    () => resolveCleanupMailboxes([
+      { name: "Trash", delimiter: "/", selectable: true, flags: [] },
+      { name: "INBOX/Trash", delimiter: "/", selectable: true, flags: [] },
+      { name: "Spam", delimiter: "/", selectable: true, flags: [] },
+    ]),
+    (error) => error?.code === "email_cleanup_special_use_folders_unresolved"
+  );
+  assert.throws(
+    () => resolveCleanupMailboxes([
+      { name: "Trash", delimiter: "/", selectable: true, flags: ["\\Sent"] },
+      { name: "Spam", delimiter: "/", selectable: true, flags: [] },
+    ]),
+    (error) => error?.code === "email_cleanup_special_use_folders_unresolved"
+  );
+});
+
 test("cleanup never selects INBOX or another protected special-use mailbox", () => {
   assert.throws(
     () => resolveCleanupMailboxes([
