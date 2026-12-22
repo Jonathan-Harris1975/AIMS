@@ -2,9 +2,10 @@ import base64
 import copy
 import json
 import unittest
+import urllib.error
 from datetime import datetime, timezone
 
-from maintenance_operation_evidence import collect_maintenance_operations, collect_operation_attribution, operation_event
+from maintenance_operation_evidence import collect_maintenance_operations, collect_operation_attribution, operation_event, digest, collect_check_history
 
 
 class MaintenanceEvidenceTests(unittest.TestCase):
@@ -122,6 +123,74 @@ class MaintenanceEvidenceTests(unittest.TestCase):
         self.assertEqual(value["attribution"]["origin"], "unattended_automation")
         self.assertTrue(value["attribution"]["origin_verified"])
         self.assertEqual(value["attribution"]["mode"], "unknown")
+
+
+    def test_attribution_http_failure_keeps_valid_unattributed_observation(self):
+        now, pr, checks, record = self.fixture()
+        pr["head"]["ref"] = "repair/current"
+        origin = {"operation_id": f"github:{record['repository_slug']}:pr:42", "repository_slug": record["repository_slug"],
+                  "pr_number": 42, "source_head_sha": "a" * 40, "target_branch": "repair/current",
+                  "run_id": 12, "run_attempt": 1, "event": "schedule", "triggering_actor": "owner"}
+        marker = base64.b64encode(json.dumps(origin).encode()).decode()
+        comments = [{"user": {"login": "Jonathan-Harris1975"}, "body": "/risk-approve " + "a" * 40,
+                     "created_at": now, "id": 1},
+                    {"user": {"login": "github-actions[bot]"}, "body": f"<!-- maintenance-origin-v1:{marker} -->"}]
+        def read(path):
+            if path.startswith("/pulls?"):
+                return [pr]
+            if path == "/pulls/42":
+                return pr
+            if "/check-runs?" in path:
+                return {"total_count": len(checks), "check_runs": checks}
+            if "/comments?" in path:
+                return comments
+            raise urllib.error.HTTPError("https://example.invalid/private", 403, "secret-sentinel", {}, None)
+        collect_maintenance_operations(record, read=read)
+        self.assertFalse(record["maintenance_collection"]["complete"])
+        self.assertEqual(record["maintenance_collection"]["reason"], "maintenance_github_http_403_attribution")
+        self.assertEqual(len(record["maintenance_events"]), 1)
+        event = record["maintenance_events"][0]
+        self.assertEqual(event["event_id"], digest({k: v for k, v in event.items() if k != "event_id"}))
+        self.assertEqual(event["attribution"]["mode"], "unknown")
+        self.assertEqual(event["interventions"], [])
+        self.assertNotIn("secret-sentinel", json.dumps(record))
+
+    def test_inventory_http_error_is_bounded_and_not_marked_complete(self):
+        _, _, _, record = self.fixture()
+        def read(_):
+            raise urllib.error.HTTPError("https://example.invalid/private", 429, "private-body", {}, None)
+        collect_maintenance_operations(record, read=read)
+        self.assertFalse(record["maintenance_collection"]["complete"])
+        self.assertEqual(record["maintenance_collection"]["reason"], "maintenance_github_http_429_inventory")
+        self.assertNotIn("private-body", json.dumps(record))
+
+    def test_check_history_preserves_exact_pr_receipt(self):
+        _, pr, checks, record = self.fixture()
+        other = {**checks[0], "id": 30, "external_id": "trusted-autonomy-admission:99:" + "a" * 40}
+        first_page = [other] + [{"id": n} for n in range(10, 29)]
+        calls = []
+        def read(path):
+            calls.append(path)
+            self.assertIn("filter=all", path)
+            if path.endswith("page=1"):
+                return {"total_count": 22, "check_runs": first_page}
+            return {"total_count": 22, "check_runs": checks}
+        history = collect_check_history(read, "a" * 40)
+        self.assertEqual(len(calls), 2)
+        value = operation_event(pr, history, record, observed_at=pr["created_at"], source={})
+        self.assertEqual(value["classification"]["eligibility"], "eligible")
+        self.assertTrue(value["checks"]["verified"])
+
+    def test_check_history_fails_closed_on_moving_or_truncated_pages(self):
+        first = [{"id": n} for n in range(1, 21)]
+        for second in ({"total_count": 22, "check_runs": [{"id": 21}]},
+                       {"total_count": 21, "check_runs": [{"id": 21}]},
+                       {"total_count": 22, "check_runs": [{"id": 20}, {"id": 21}]}):
+            replies = iter([{"total_count": 22, "check_runs": first}, second])
+            with self.assertRaisesRegex(ValueError, "incomplete_maintenance_checks"):
+                collect_check_history(lambda _: next(replies), "a" * 40)
+        with self.assertRaisesRegex(ValueError, "incomplete_maintenance_checks"):
+            collect_check_history(lambda _: {"total_count": 401, "check_runs": first}, "a" * 40)
 
 
 if __name__ == "__main__":
