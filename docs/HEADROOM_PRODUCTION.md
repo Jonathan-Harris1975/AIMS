@@ -9,3 +9,7 @@ The AIMS deployment overlay binds `HEADROOM_PROXY_TOKEN` to the existing `AIMS_A
 After exact-SHA deployment, the synthetic probe must demonstrate positive compression savings and preservation of message/system shape and the latest protected instruction. It makes no LLM inference request. The workflow checks an explicit success marker rather than relying on Koyeb exec exit status.
 
 Content protections, exact-source and visual handling, and transient recovery retain their existing behaviour. Missing/unsafe compression cannot replace the original input. The production check exposes unavailability rather than silently turning the configured enabled flag off.
+
+## Optional local companion
+
+The standalone Docker Compose companion uses the inline Headroom core and a bounded, bearer-authenticated compression-only adapter. It does not install the full provider-proxy extra (which introduces unpatched orjson), and exposes no inference endpoint. Configure a non-empty HEADROOM_PROXY_TOKEN for local readiness. CI runs authenticated contract tests, a real synthetic compression check and the unchanged HIGH/CRITICAL image scan. Production HIVE wiring is unchanged.
