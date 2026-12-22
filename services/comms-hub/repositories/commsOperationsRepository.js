@@ -99,7 +99,10 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     }
     if (query) {
       const term = query.trim().toLowerCase();
-      clauses.push("instr(lower(COALESCE(ct.display_name, '') || ' ' || COALESCE(ct.primary_email, '') || ' ' || COALESCE(c.subject, '') || ' ' || COALESCE(s.summary_text, '') || ' ' || COALESCE(s.intent, '') || ' ' || c.channel || ' ' || COALESCE(st.platform, '') || ' ' || COALESCE(et.account_key, '') || ' ' || COALESCE(st.thread_type, '')), ?) > 0");
+      clauses.push(`instr(lower(COALESCE(ct.display_name, '') || ' ' || COALESCE(ct.primary_email, '') ||
+        ' ' || COALESCE(c.subject, '') || ' ' || COALESCE(s.summary_text, '') || ' ' || COALESCE(s.intent, '') ||
+        ' ' || c.channel || ' ' || COALESCE(st.platform, '') || ' ' || COALESCE(et.account_key, '') ||
+        ' ' || COALESCE(st.thread_type, '')), ?) > 0`);
       params.push(term);
     }
     if (priority) {
