@@ -751,14 +751,39 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
-  router.get("/ui/approvals", permit("read_queue"), async (_req, res, next) => {
-    try { return res.json({ ok: true, ...await contextProvider().operationsRepository.listOperatorApprovals() }); }
-    catch (error) { next(error); }
+  router.get("/ui/approvals", permit("read_queue"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      const result = await context.operationsRepository.listOperatorApprovals({
+        limit: Number(req.query.limit || 50),
+        cursor: String(req.query.cursor || ""),
+      });
+      await context.auditService.record({
+        actor: req.commsIdentity?.actor || "system",
+        role: req.commsIdentity?.role || "admin",
+        action: "operator_evidence_read",
+        objectType: "operator_approvals",
+        requestId: req.id || null,
+        details: { endpoint: "/ui/approvals", count: result.approvals.length, total: result.total },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
   });
 
-  router.get("/ui/workflows", permit("read_queue"), async (_req, res, next) => {
-    try { return res.json({ ok: true, ...await contextProvider().operationsRepository.listOperatorWorkflowEvidence() }); }
-    catch (error) { next(error); }
+  router.get("/ui/workflows", permit("read_queue"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      const result = await context.operationsRepository.listOperatorWorkflowEvidence();
+      await context.auditService.record({
+        actor: req.commsIdentity?.actor || "system",
+        role: req.commsIdentity?.role || "admin",
+        action: "operator_evidence_read",
+        objectType: "operator_workflow_evidence",
+        requestId: req.id || null,
+        details: { endpoint: "/ui/workflows", count: result.workflows.length },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
   });
 
   router.get("/archives/conversations", permit("read_queue"), async (req, res, next) => {

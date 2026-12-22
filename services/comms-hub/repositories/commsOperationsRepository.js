@@ -61,7 +61,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     tag = "", overdue = false, before = "", limit = 50, paged = false, cursor = "", query = "", ownerMode = "",
   } = {}) {
     const boundedLimit = Number.isInteger(Number(limit)) ? Math.min(Math.max(Number(limit), 1), 200) : 50;
-    const page = paged ? queuePageContext({ status, channel, interactionType, emailAccountKey, owner, priority, aiStatus, tag, overdue, query, ownerMode }, cursor) : null;
+    const queryTerm = query.trim().toLowerCase();
+    const page = paged ? queuePageContext({ status, channel, interactionType, emailAccountKey, owner, priority, aiStatus, tag, overdue, query: queryTerm, ownerMode }, cursor) : null;
     const observedAt = page?.asOf || nowIso();
     const clauses = ["(c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))"];
     const params = [];
@@ -97,8 +98,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       clauses.push("o.owner_type = ?");
       params.push(ownerMode);
     }
-    if (query) {
-      const term = query.trim().toLowerCase();
+    if (queryTerm) {
+      const term = queryTerm;
       clauses.push(`instr(lower(COALESCE(ct.display_name, '') || ' ' || COALESCE(ct.primary_email, '') ||
         ' ' || COALESCE(c.subject, '') || ' ' || COALESCE(s.summary_text, '') || ' ' || COALESCE(s.intent, '') ||
         ' ' || c.channel || ' ' || COALESCE(st.platform, '') || ' ' || COALESCE(et.account_key, '') ||
@@ -173,8 +174,20 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return page ? queuePageResult(mapped, boundedLimit, page) : mapped;
   }
 
-  async listOperatorApprovals() {
+  async listOperatorApprovals({ limit = 50, cursor = "" } = {}) {
     const observedAt = nowIso();
+    const boundedLimit = Number.isInteger(Number(limit)) ? Math.min(Math.max(Number(limit), 1), 200) : 50;
+    const params = [observedAt];
+    let cursorAfter = null;
+    if (cursor) {
+      try { cursorAfter = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { cursorAfter = null; }
+    }
+    const cursorClause = cursorAfter && typeof cursorAfter.requested_at === "string" && typeof cursorAfter.id === "string"
+      ? `AND (a.requested_at > ? OR (a.requested_at = ? AND a.id > ?))`
+      : "";
+    if (cursorClause) {
+      params.push(cursorAfter.requested_at, cursorAfter.requested_at, cursorAfter.id);
+    }
     const result = await this.d1.query(
       `SELECT a.id, a.conversation_id, a.action_type, a.target_type, a.risk_level, a.requested_at, a.expires_at,
               c.subject, ct.display_name, COUNT(*) OVER () AS total_count
@@ -183,9 +196,17 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
         WHERE a.status = 'pending' AND (a.expires_at IS NULL OR a.expires_at > ?)
           AND (c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))
-        ORDER BY a.requested_at ASC, a.id ASC LIMIT 200`, [observedAt]);
+          ${cursorClause}
+        ORDER BY a.requested_at ASC, a.id ASC LIMIT ?`, [...params, boundedLimit + 1]);
     const items = rows(result);
-    return { observedAt, total: Number(items[0]?.total_count || 0), approvals: items.map(({ total_count, ...item }) => item) };
+    const hasMore = items.length > boundedLimit;
+    const page = hasMore ? items.slice(0, -1) : items;
+    let nextCursor = null;
+    if (hasMore) {
+      const last = page[page.length - 1];
+      nextCursor = Buffer.from(JSON.stringify({ requested_at: last.requested_at, id: last.id })).toString("base64url");
+    }
+    return { observedAt, total: Number(page[0]?.total_count || 0), approvals: page.map(({ total_count, ...item }) => item), nextCursor, hasMore };
   }
 
   async listOperatorWorkflowEvidence() {
