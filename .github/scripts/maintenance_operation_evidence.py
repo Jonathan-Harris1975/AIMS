@@ -271,7 +271,6 @@ def collect_maintenance_operations(record, read=None):
             if len(body) > 2_000_000:
                 raise ValueError("maintenance_payload_limit")
             return json.loads(body)
-    stage = "inventory"
     try:
         complete = False
         seen = set()
