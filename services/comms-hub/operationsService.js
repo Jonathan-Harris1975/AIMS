@@ -62,7 +62,7 @@ export class CommsHubOperationsService {
       action: "queue_read",
       objectType: "queue",
       requestId: req.id || null,
-      details: { filters: { ...filters, query: undefined }, resultCount: result.length },
+      details: { filters: { ...filters, query: undefined }, resultCount: Array.isArray(result) ? result.length : result.conversations.length },
     });
     return result;
   }
@@ -443,3 +443,4 @@ export class CommsHubOperationsService {
 }
 
 export default CommsHubOperationsService;
+

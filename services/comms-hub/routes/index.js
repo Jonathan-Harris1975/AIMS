@@ -735,6 +735,30 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/ui/queue-page", permit("read_queue"), async (req, res, next) => {
+    try {
+      const page = await contextProvider().operationsService.queue({
+        paged: true, cursor: String(req.query.cursor || ""), query: String(req.query.query || "").slice(0, 200),
+        status: String(req.query.status || ""), channel: String(req.query.channel || ""),
+        interactionType: String(req.query.interactionType || ""), ownerMode: String(req.query.ownerMode || ""),
+        owner: String(req.query.ownerId || ""), priority: String(req.query.priority || ""),
+        aiStatus: String(req.query.aiStatus || ""), overdue: String(req.query.overdue || "") === "true",
+        limit: Number(req.query.limit || 50),
+      }, req);
+      return res.json({ ok: true, ...page });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/ui/approvals", permit("read_queue"), async (_req, res, next) => {
+    try { return res.json({ ok: true, ...await contextProvider().operationsRepository.listOperatorApprovals() }); }
+    catch (error) { next(error); }
+  });
+
+  router.get("/ui/workflows", permit("read_queue"), async (_req, res, next) => {
+    try { return res.json({ ok: true, ...await contextProvider().operationsRepository.listOperatorWorkflowEvidence() }); }
+    catch (error) { next(error); }
+  });
+
   router.get("/archives/conversations", permit("read_queue"), async (req, res, next) => {
     try {
       const archives = await contextProvider().operationsService.listConversationArchives({
@@ -1981,3 +2005,4 @@ async function readIntelligenceShadow(active, period) {
     return { mode: "unavailable", changesApplied: 0 };
   }
 }
+
