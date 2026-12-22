@@ -740,9 +740,11 @@ export function createCommsHubRouter({
       const page = await contextProvider().operationsService.queue({
         paged: true, cursor: String(req.query.cursor || ""), query: String(req.query.query || "").slice(0, 200),
         status: String(req.query.status || ""), channel: String(req.query.channel || ""),
-        interactionType: String(req.query.interactionType || ""), ownerMode: String(req.query.ownerMode || ""),
-        owner: String(req.query.ownerId || ""), priority: String(req.query.priority || ""),
-        aiStatus: String(req.query.aiStatus || ""), overdue: String(req.query.overdue || "") === "true",
+        interactionType: String(req.query.interactionType || "").trim().toLowerCase(),
+        emailAccountKey: String(req.query.emailAccountKey || "").trim().toLowerCase(),
+        ownerMode: String(req.query.ownerMode || ""),
+        owner: String(req.query.ownerId || req.query.owner || ""), priority: String(req.query.priority || ""),
+        aiStatus: String(req.query.aiStatus || ""), tag: String(req.query.tag || ""), overdue: String(req.query.overdue || "") === "true",
         limit: Number(req.query.limit || 50),
       }, req);
       return res.json({ ok: true, ...page });
