@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from kilo_webhook_url import valid_kilo_webhook_url
 from kilo_failure_classifier import repairable_failed_steps
-from maintenance_operation_evidence import repair_origin_receipt
+from maintenance_operation_evidence import repair_origin_receipt, capture_provider_request_id, provider_capture_marker
 
 class KiloConfigurationError(RuntimeError):
     """The repair webhook configuration is missing or unsupported."""
@@ -537,6 +537,7 @@ def dispatch(pr: dict, kind: str, findings: list[str]) -> str:
         with urllib.request.urlopen(request, timeout=30) as response:
             if response.status not in (200, 201, 202, 204):
                 raise KiloProviderError(response.status)
+            _DISPATCH_ORIGINS[reservation_id] = origin_receipt + provider_capture_marker(capture_provider_request_id(response))
     except urllib.error.HTTPError as exc:
         if 400 <= exc.code < 500 and exc.code not in (408, 409):
             patch_reservation(
