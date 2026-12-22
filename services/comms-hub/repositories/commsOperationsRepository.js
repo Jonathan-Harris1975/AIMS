@@ -133,7 +133,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const result = await this.d1.query(
-      `WITH queue_rows AS (SELECT c.id, c.channel, c.provider, c.workflow, c.subject, c.contact_id,
+      `SELECT * FROM (SELECT c.id, c.channel, c.provider, c.workflow, c.subject, c.contact_id,
               c.created_at, c.updated_at, c.last_message_at,
               COALESCE(o.operational_status, c.status) AS operational_status,
               o.owner_type, o.owner_id, o.team_id, o.snoozed_until,
@@ -157,8 +157,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          LEFT JOIN comms_hub_conversation_state s ON s.conversation_id = c.id
          LEFT JOIN comms_hub_social_threads st ON st.conversation_id = c.id
          LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
-         ${where})
-        SELECT * FROM queue_rows
+         ${where}) AS queue_rows
         ${page?.after ? "WHERE (-response_overdue, -COALESCE(priority_score, 0), COALESCE(last_message_at, ''), id) > (?, ?, ?, ?)" : ""}
         ORDER BY response_overdue DESC,
                  COALESCE(priority_score, 0) DESC,

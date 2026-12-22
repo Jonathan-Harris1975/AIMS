@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { queuePageContext, queuePageResult } from "../services/comms-hub/domain/operatorQueue.js";
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
 
 const now = "2026-12-22T18:00:00.000Z";
@@ -82,4 +83,27 @@ test("listOperatorApprovals page 2 equals OFFSET page 2 across ties", async () =
 
   const cursorParams = capturedParams;
   assert.ok(typeof cursorParams[cursorParams.length - 1] === "number");
+});
+
+test("operator queue and bootstrap SQL pass the production data-plane statement validator", async () => {
+  const calls = [];
+  const d1 = {
+    query: async (sql, params) => {
+      const statement = validateStatement({ sql, params });
+      calls.push(statement);
+      return { results: [
+        { id: "a", response_overdue: 1, priority_score: 10, last_message_at: now },
+        { id: "b", response_overdue: 1, priority_score: 10, last_message_at: now },
+      ] };
+    },
+  };
+  const repository = new CommsOperationsRepository(d1);
+  assert.equal((await repository.listUnifiedQueue({ limit: 50 })).length, 2);
+  const page = await repository.listUnifiedQueue({ paged: true, limit: 1, query: "Example" });
+  assert.equal(page.conversations.length, 1);
+  assert.ok(page.nextCursor);
+  await repository.listUnifiedQueue({ paged: true, limit: 1, query: "Example", cursor: page.nextCursor });
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(({ sql, params }) => /^SELECT\b/i.test(sql) && (sql.match(/\?/g) || []).length === params.length));
+  assert.throws(() => validateStatement({ sql: "WITH forbidden AS (SELECT 1) SELECT * FROM forbidden", params: [] }));
 });
