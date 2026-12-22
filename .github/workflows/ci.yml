@@ -123,10 +123,11 @@ jobs:
           from importlib.metadata import version
           from importlib.util import find_spec
           from pathlib import Path
-          assert version("headroom-ai") == "0.38.0", version("headroom-ai")
+          assert version("headroom-ai") == "0.46.0", version("headroom-ai")
           assert version("msgpack") == "1.2.3", version("msgpack")
           assert version("setuptools") == "83.0.0", version("setuptools")
           assert find_spec("pip") is None, "pip must not be present in the production image"
+          assert find_spec("orjson") is None, "vulnerable proxy-only extra must be absent"
           assert not any(Path("/opt/headroom/bin").glob("pip*")), "pip entrypoint present"
           site = Path("/opt/headroom/lib")
           stale = [p for p in site.rglob("*") if p.name.startswith(("msgpack-1.1.2.dist-info", "setuptools-70.3.0.dist-info"))]
@@ -134,9 +135,11 @@ jobs:
           from headroom._core import DiffCompressor, SmartCrusher
           print(f"Headroom runtime verified: {DiffCompressor.__name__}, {SmartCrusher.__name__}")
           '
+          docker run --rm --network none -v "$GITHUB_WORKSPACE/headroom/test_companion.py:/opt/aims-headroom/test_companion.py:ro" \
+            --entrypoint /opt/headroom/bin/python aims-headroom:ci -m unittest -v test_companion
           health_container=aims-headroom-health
           trap 'docker rm -f "$health_container" >/dev/null 2>&1 || true' EXIT
-          docker run --detach --name "$health_container" --health-interval=30s --health-timeout=5s --health-start-period=20s --health-retries=3 aims-headroom:ci
+          docker run --detach --name "$health_container" -e HEADROOM_PROXY_TOKEN=synthetic-ci-readiness --health-interval=30s --health-timeout=5s --health-start-period=20s --health-retries=3 aims-headroom:ci
           health_checks_remaining=30
           while [ "$health_checks_remaining" -gt 0 ]; do
             health="$(docker inspect --format '{{.State.Health.Status}}' "$health_container")"

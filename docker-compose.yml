@@ -4,8 +4,8 @@ services:
       context: .
       dockerfile: headroom/Dockerfile
       args:
-        HEADROOM_VERSION: ${HEADROOM_VERSION:-0.38.0}
-    image: aims-headroom:${HEADROOM_VERSION:-0.38.0}
+        HEADROOM_VERSION: ${HEADROOM_VERSION:-0.46.0}
+    image: aims-headroom:${HEADROOM_VERSION:-0.46.0}
     container_name: aims-headroom
     restart: unless-stopped
     environment:
@@ -18,7 +18,7 @@ services:
       HEADROOM_COMPRESS_SYSTEM_MESSAGES: "false"
       HEADROOM_PROTECT_RECENT: ${HEADROOM_PROTECT_RECENT:-1}
       HEADROOM_MIN_TOKENS: "250"
-      HEADROOM_KOMPRESS_BACKEND: auto
+      HEADROOM_KOMPRESS_BACKEND: disabled
       HEADROOM_TELEMETRY: "on"
       HEADROOM_STATELESS: "false"
     ports:

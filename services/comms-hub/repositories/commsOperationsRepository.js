@@ -3,6 +3,7 @@ import { log } from "../../../logger.js";
 import { PARAMETER_SET_VERSION } from "../../shared/intelligence/parameterRegistry.js";
 import { inspectGovernedLesson, listGovernedLessons, retireGovernedLesson, syncGovernedLessons } from "../intelligence/governedLessons.js";
 import { recordOperatorAdjudication } from "../intelligence/operatorAdjudication.js";
+import { queuePageContext, queuePageResult } from "../domain/operatorQueue.js";
 import { CommsHubError } from "../errors.js";
 import { sha256Hex, stableId } from "../domain/ids.js";
 import { channelFamily, COMMS_AUTONOMY_CHANNELS } from "../domain/channels.js";
@@ -57,9 +58,12 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
 
   async listUnifiedQueue({
     status = "", channel = "", interactionType = "", emailAccountKey = "", owner = "", priority = "", aiStatus = "",
-    tag = "", overdue = false, before = "", limit = 50,
+    tag = "", overdue = false, before = "", limit = 50, paged = false, cursor = "", query = "", ownerMode = "",
   } = {}) {
     const boundedLimit = Number.isInteger(Number(limit)) ? Math.min(Math.max(Number(limit), 1), 200) : 50;
+    const queryTerm = query.trim().toLowerCase();
+    const page = paged ? queuePageContext({ status, channel, interactionType, emailAccountKey, owner, priority, aiStatus, tag, overdue, query: queryTerm, ownerMode }, cursor) : null;
+    const observedAt = page?.asOf || nowIso();
     const clauses = ["(c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))"];
     const params = [];
     if (!status) clauses.push("COALESCE(o.operational_status, c.status) <> 'archived'");
@@ -89,6 +93,19 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       clauses.push("o.owner_id = ?");
       params.push(owner);
     }
+    if (ownerMode) {
+      if (!["person", "automation"].includes(ownerMode)) throw new CommsHubError(400, "owner_mode_invalid", "Invalid assignment type.");
+      clauses.push("o.owner_type = ?");
+      params.push(ownerMode);
+    }
+    if (queryTerm) {
+      const term = queryTerm;
+      clauses.push(`instr(lower(COALESCE(ct.display_name, '') || ' ' || COALESCE(ct.primary_email, '') ||
+        ' ' || COALESCE(c.subject, '') || ' ' || COALESCE(s.summary_text, '') || ' ' || COALESCE(s.intent, '') ||
+        ' ' || c.channel || ' ' || COALESCE(st.platform, '') || ' ' || COALESCE(et.account_key, '') ||
+        ' ' || COALESCE(st.thread_type, '')), ?) > 0`);
+      params.push(term);
+    }
     if (priority) {
       clauses.push("s.priority_label = ?");
       params.push(priority);
@@ -109,14 +126,14 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       params.push(tag);
     }
     if (overdue) clauses.push("o.response_due_at IS NOT NULL AND o.response_due_at <= ?");
-    if (overdue) params.push(nowIso());
+    if (overdue) params.push(observedAt);
     if (before) {
       clauses.push("c.updated_at < ?");
       params.push(before);
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     const result = await this.d1.query(
-      `SELECT c.id, c.channel, c.provider, c.workflow, c.subject, c.contact_id,
+      `WITH queue_rows AS (SELECT c.id, c.channel, c.provider, c.workflow, c.subject, c.contact_id,
               c.created_at, c.updated_at, c.last_message_at,
               COALESCE(o.operational_status, c.status) AS operational_status,
               o.owner_type, o.owner_id, o.team_id, o.snoozed_until,
@@ -140,18 +157,64 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
          LEFT JOIN comms_hub_conversation_state s ON s.conversation_id = c.id
          LEFT JOIN comms_hub_social_threads st ON st.conversation_id = c.id
          LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
-         ${where}
+         ${where})
+        SELECT * FROM queue_rows
+        ${page?.after ? "WHERE (-response_overdue, -COALESCE(priority_score, 0), COALESCE(last_message_at, ''), id) > (?, ?, ?, ?)" : ""}
         ORDER BY response_overdue DESC,
-                 COALESCE(s.priority_score, 0) DESC,
-                 c.last_message_at ASC
+                 COALESCE(priority_score, 0) DESC,
+                 COALESCE(last_message_at, '') ASC, id ASC
         LIMIT ?`,
-      [nowIso(), ...params, boundedLimit]
+      [observedAt, ...params, ...(page?.after ? [-page.after[0], -page.after[1], page.after[2], page.after[3]] : []), boundedLimit + (paged ? 1 : 0)]
     );
-    return rows(result).map((row) => ({
+    const mapped = rows(result).map((row) => ({
       ...row,
       response_overdue: Boolean(row.response_overdue),
       escalation_required: Boolean(row.escalation_required),
     }));
+    return page ? queuePageResult(mapped, boundedLimit, page) : mapped;
+  }
+
+  async listOperatorApprovals({ limit = 50, cursor = "" } = {}) {
+    const observedAt = nowIso();
+    const boundedLimit = Number.isInteger(Number(limit)) ? Math.min(Math.max(Number(limit), 1), 200) : 50;
+    const params = [observedAt];
+    let cursorAfter = null;
+    if (cursor) {
+      try { cursorAfter = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")); } catch { cursorAfter = null; }
+    }
+    const cursorClause = cursorAfter && typeof cursorAfter.requested_at === "string" && typeof cursorAfter.id === "string"
+      ? `AND (a.requested_at > ? OR (a.requested_at = ? AND a.id > ?))`
+      : "";
+    if (cursorClause) {
+      params.push(cursorAfter.requested_at, cursorAfter.requested_at, cursorAfter.id);
+    }
+    const result = await this.d1.query(
+      `SELECT a.id, a.conversation_id, a.action_type, a.target_type, a.risk_level, a.requested_at, a.expires_at,
+              c.subject, ct.display_name, COUNT(*) OVER () AS total_count
+         FROM comms_hub_approvals a JOIN comms_hub_conversations c ON c.id = a.conversation_id
+         JOIN comms_hub_contacts ct ON ct.id = c.contact_id
+         LEFT JOIN comms_hub_email_threads et ON et.conversation_id = c.id
+        WHERE a.status = 'pending' AND (a.expires_at IS NULL OR a.expires_at > ?)
+          AND (c.channel <> 'email' OR COALESCE(et.account_key, '') NOT IN ('admin', 'newsletter'))
+          ${cursorClause}
+        ORDER BY a.requested_at ASC, a.id ASC LIMIT ?`, [...params, boundedLimit + 1]);
+    const items = rows(result);
+    const hasMore = items.length > boundedLimit;
+    const page = hasMore ? items.slice(0, -1) : items;
+    let nextCursor = null;
+    if (hasMore) {
+      const last = page[page.length - 1];
+      nextCursor = Buffer.from(JSON.stringify({ requested_at: last.requested_at, id: last.id })).toString("base64url");
+    }
+    return { observedAt, total: Number(page[0]?.total_count || 0), approvals: page.map(({ total_count, ...item }) => item), nextCursor, hasMore };
+  }
+
+  async listOperatorWorkflowEvidence() {
+    const result = await this.d1.query(
+      `SELECT workflow_key, status, COUNT(*) AS count, MAX(updated_at) AS last_updated_at,
+              MIN(CASE WHEN status IN ('active','waiting') THEN next_action_at END) AS next_action_at
+         FROM comms_hub_workflow_runs GROUP BY workflow_key, status ORDER BY workflow_key, status`, []);
+    return { observedAt: nowIso(), workflows: rows(result) };
   }
 
   async updateConversationStatus({ conversationId, status, actor, expectedVersion = null, snoozedUntil = null, reason = "", at = nowIso() }) {

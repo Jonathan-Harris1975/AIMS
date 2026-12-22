@@ -735,6 +735,57 @@ export function createCommsHubRouter({
     } catch (error) { next(error); }
   });
 
+  router.get("/ui/queue-page", permit("read_queue"), async (req, res, next) => {
+    try {
+      const page = await contextProvider().operationsService.queue({
+        paged: true, cursor: String(req.query.cursor || ""), query: String(req.query.query || "").slice(0, 200),
+        status: String(req.query.status || ""), channel: String(req.query.channel || ""),
+        interactionType: String(req.query.interactionType || "").trim().toLowerCase(),
+        emailAccountKey: String(req.query.emailAccountKey || "").trim().toLowerCase(),
+        ownerMode: String(req.query.ownerMode || ""),
+        owner: String(req.query.ownerId || req.query.owner || ""), priority: String(req.query.priority || ""),
+        aiStatus: String(req.query.aiStatus || ""), tag: String(req.query.tag || ""), overdue: String(req.query.overdue || "") === "true",
+        limit: Number(req.query.limit || 50),
+      }, req);
+      return res.json({ ok: true, ...page });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/ui/approvals", permit("read_queue"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      const result = await context.operationsRepository.listOperatorApprovals({
+        limit: Number(req.query.limit || 50),
+        cursor: String(req.query.cursor || ""),
+      });
+      await context.auditService.record({
+        actor: req.commsIdentity?.actor || "system",
+        role: req.commsIdentity?.role || "admin",
+        action: "operator_evidence_read",
+        objectType: "operator_approvals",
+        requestId: req.id || null,
+        details: { endpoint: "/ui/approvals", count: result.approvals.length, total: result.total },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
+  });
+
+  router.get("/ui/workflows", permit("read_queue"), async (req, res, next) => {
+    try {
+      const context = contextProvider();
+      const result = await context.operationsRepository.listOperatorWorkflowEvidence();
+      await context.auditService.record({
+        actor: req.commsIdentity?.actor || "system",
+        role: req.commsIdentity?.role || "admin",
+        action: "operator_evidence_read",
+        objectType: "operator_workflow_evidence",
+        requestId: req.id || null,
+        details: { endpoint: "/ui/workflows", count: result.workflows.length },
+      });
+      return res.json({ ok: true, ...result });
+    } catch (error) { next(error); }
+  });
+
   router.get("/archives/conversations", permit("read_queue"), async (req, res, next) => {
     try {
       const archives = await contextProvider().operationsService.listConversationArchives({
@@ -1981,3 +2032,4 @@ async function readIntelligenceShadow(active, period) {
     return { mode: "unavailable", changesApplied: 0 };
   }
 }
+
