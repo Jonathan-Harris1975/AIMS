@@ -301,7 +301,8 @@ function flattenRecord(record, context) {
       status: row.status || record.status || null,
       syncStatus: row.syncStatus || record.syncStatus || null,
       isExternal: Boolean(record.isExternal),
-      providerAiLabel: record.isExternal && String(row.platform || record.platform || context.platform).toLowerCase() === "instagram" && typeof merged.isAiGenerated === "boolean" ? merged.isAiGenerated : null,
+      providerAiLabel: record.isExternal && String(row.platform || record.platform || context.platform).toLowerCase() === "instagram"
+        && typeof merged.isAiGenerated === "boolean" ? merged.isAiGenerated : null,
       sourcePipeline: attribution.sourcePipeline,
       contentLane: attribution.contentLane,
       mediaType: record.mediaType || null,
@@ -543,7 +544,10 @@ async function buildSocialPerformanceSummary({ collections, missingAccounts, dat
     labelEvidence.set(row.platformPostId, old === undefined ? value : old === value ? value : null);
   }
   const labels = [...labelEvidence.values()];
-  editorial.nativeLabelObservations = { platform: "instagram", publishedSamples: labels.length, labelled: labels.filter(v => v === true).length, notLabelled: labels.filter(v => v === false).length, unknown: labels.filter(v => v === null).length, recommendationEligibility: "not_reported" };
+  editorial.nativeLabelObservations = {
+    platform: "instagram", publishedSamples: labels.length, labelled: labels.filter(v => v === true).length,
+    notLabelled: labels.filter(v => v === false).length, unknown: labels.filter(v => v === null).length, recommendationEligibility: "not_reported"
+  };
   editorial.period = dateRange;
   editorial.comparisonScope = JSON.stringify([config.source, collections.map(row => [row.accountId, row.platform].join(":")).sort()]);
   editorial.sourceRows = rows.length;

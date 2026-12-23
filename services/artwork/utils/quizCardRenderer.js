@@ -108,7 +108,10 @@ export async function renderSocialCardPng(html, { signal, verifyFit = false } = 
   try {
     const page = await browser.newPage({ viewport: { width: 1080, height: 1080 }, deviceScaleFactor: 1 });
     await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
-    if (verifyFit && !(await page.evaluate(() => [...document.querySelectorAll("main, blockquote, cite, footer")].every(el => el.scrollHeight <= el.clientHeight + 1 && el.getBoundingClientRect().bottom <= 1080)))) throw new Error("Editorial card does not fit");
+    if (verifyFit && !(await page.evaluate(() => [...document.querySelectorAll("main, blockquote, cite, footer")]
+      .every(el => el.scrollHeight <= el.clientHeight + 1 && el.getBoundingClientRect().bottom <= 1080)))) {
+      throw new Error("Editorial card does not fit");
+    }
     return await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
   } finally {
     signal?.removeEventListener?.("abort", onAbort);

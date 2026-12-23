@@ -40,7 +40,12 @@ test("platform copy foregrounds an independent practical step without rewriting 
 });
 test("qualified current performance evidence is advisory; stale and partial evidence ignored", async () => {
   const now=Date.parse("2026-12-23T00:00:00Z");
-  const sample={auditType:"social-performance",updatedAt:"2026-12-02",editorialQuality:{status:"measured",sourceComplete:true,period:{toDate:"2026-11-30"},socialAssociations:[{platform:"instagram",format:"reel",sampleSize:12,perCohort:4,higherEngagement:{openingWordsMean:5},lowerEngagement:{openingWordsMean:12}}]}};
+  const sample = {
+    auditType: "social-performance", updatedAt: "2026-12-02",
+    editorialQuality: { status: "measured", sourceComplete: true, period: { toDate: "2026-11-30" },
+      socialAssociations: [{ platform: "instagram", format: "reel", sampleSize: 12, perCohort: 4,
+        higherEngagement: { openingWordsMean: 5 }, lowerEngagement: { openingWordsMean: 12 } }] }
+  };
   assert.match(buildSocialEditorialFeedback(sample,{kind:"video",now}),/more concise/);
   assert.equal(buildSocialEditorialFeedback(sample,{kind:"image",now}),"");
   assert.equal(buildSocialEditorialFeedback(sample,{kind:"video",now:Date.parse("2027-04-01")}),"");

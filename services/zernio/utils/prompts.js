@@ -28,7 +28,8 @@ function renderRssBlock(rssItems = []) {
 
 const BRAND_VOICE = buildZernioPersona();
 
-export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [], verifiedQuote = null, buildContext = "", performanceFeedback = "" }) {
+export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [],
+  verifiedQuote = null, buildContext = "", performanceFeedback = "" }) {
   const laneGuidance = {
     monday: `Write a Monday post built around the verified quote supplied below.
 Use the exact quote and author once only. Do not alter, British-localise, paraphrase, repeat, retype, modernise, or "correct" any word, punctuation, dash, spelling, or \

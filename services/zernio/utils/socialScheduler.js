@@ -1,6 +1,7 @@
 import { loadSocialEditorialFeedback } from "../../content-quality/socialEditorialFeedback.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
-import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE, zernioImageDisclosure, adaptSocialCopy, quizMediaStatus } from "../../content-quality/socialEditorial.js";
+import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE,
+  zernioImageDisclosure, adaptSocialCopy, quizMediaStatus } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { readFileSync } from "node:fs";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
