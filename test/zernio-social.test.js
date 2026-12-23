@@ -756,7 +756,7 @@ test("Thursday recovery blocks rejected artwork, then schedules one fresh approv
   assert.equal(scheduledRequests[0].body.mediaItems[0].url, approvedUrl);
   assert.deepEqual(scheduledRequests[0].body.platforms, [
     { platform: "facebook", accountId: "fb-page-1" },
-    { platform: "instagram", accountId: "ig-account-1" },
+    { platform: "instagram", accountId: "ig-account-1", platformSpecificData: { isAiGenerated: true } },
   ]);
   const duplicate = await mod.buildAndScheduleDailyLane("thursday", { ...options, operationAttempt: 3 });
   assert.equal(duplicate.duplicatePrevented, true);
