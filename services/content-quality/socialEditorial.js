@@ -43,3 +43,24 @@ export function socialPhraseOverlap(left, right) {
   for (const phrase of a) if (b.has(phrase)) shared++;
   return shared / (a.size + b.size - shared);
 }
+
+export function zernioImageDisclosure(platform, imageStatus) {
+  return imageStatus === "generated" && ["instagram", "pinterest"].includes(platform) ? { isAiGenerated: true } : {};
+}
+
+// Preserve every approved sentence; move only a standalone practical paragraph
+// to the front for Instagram's action-led audience. Locked formats stay intact.
+export function adaptSocialCopy(content, { platform, laneKey } = {}) {
+  const text = String(content || "");
+  if (platform !== "instagram" || !["tuesday", "wednesday", "thursday", "friday"].includes(laneKey)) return text;
+  const paragraphs = text.split(/\n\s*\n/);
+  const index = paragraphs.findIndex((p, i) => i > 0 &&
+    /^(?:Check|Compare|Measure|Test|Review|Record|Ask|Verify)\s+[a-z]/.test(p) &&
+    !/https?:|#|["“”]|\b(?:this|that|these|those|above|earlier|it|they|them|former|latter)\b/i.test(p) &&
+    /^[^\n]+[.!?]$/.test(p));
+  return index < 1 ? text : [paragraphs[index], ...paragraphs.filter((_, i) => i !== index)].join("\n\n");
+}
+export function quizMediaStatus(artwork = {}) {
+  if (artwork.source === "deterministic-renderer") return "deterministic-renderer";
+  return artwork.imageStatus || (artwork.source === "generated" ? "generated" : "unknown");
+}
