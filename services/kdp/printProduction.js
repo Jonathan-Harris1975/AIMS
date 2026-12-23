@@ -296,8 +296,8 @@ async function produceOne(book, format, shelf, options) {
         titleId, errors: result?.errors || [] };
     }
     await markPrintQuota(book.ebookId, format, "submit", "done", week);
-    await savePrintJob(book.ebookId, format, { state: "submitted", titleId, isbn, manifestKey });
     await writePrintEditionState(book.ebookId, format, "submitted", isbn);
+    await savePrintJob(book.ebookId, format, { state: "submitted", titleId, isbn, manifestKey });
     return { ebookId: book.ebookId, format, status: "submitted_to_kdp_review",
       titleId, isbn, pages: manifest.finalPageCount,
       ukPrintPrice: plan.uk.price, usPrintPrice: plan.us.price };
