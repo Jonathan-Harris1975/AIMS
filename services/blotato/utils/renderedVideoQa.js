@@ -280,10 +280,16 @@ fail gibberish, cropped/unreadable captions, accidental logos or image-generated
     "Do not claim those audio qualities were audited by this visual-only review; a separate evidence-based audio review follows.",
     "The first three cells are deliberately sampled from the opening three seconds. Assess the hook as one part of publication readiness: movement, specificity, \
 visual tension, immediate source relevance and whether it stops a rapid scroll.",
-    "0–3 seconds: score visible source-specific action, context-appropriate viewer relevance in the first readable captions, and framing that still works on mute. A generic worker at a desk and an abstract command are weak even if the captions are technically legible. Do not infer actual motion between stills.",
-    "3–15 seconds: look for the next meaningful story beat in observed captions and visuals. For operational stories, this may be a distinct consequence, check, comparison or decision. For foundational science, physics or theoretical research, it may be the research question, evidence or result and why it matters. Do not require an immediate practical use, operational decision or literal visualisation of an abstract phenomenon. Do not credit promises the sampled render does not support.",
-    "Require a named affected person and practical consequence only when the source establishes one. For foundational research, assess whether the narration and visuals accurately connect the research question, method or evidence, result and stated significance; do not invent a user, application or downstream impact.",
-    "Judge affected people through source-specific scenes and observed captions together when the source concerns them. For stories involving children or people who cannot be depicted under the visual rules, a relevant adult viewpoint with concrete, matching action is appropriate. Do not require a child or likeness in-frame. Generic proxies and off-topic scenes remain defects.",
+    "0–3 seconds: score visible source-specific action, context-appropriate viewer relevance in the first readable captions, and framing that still works on mute. A generic worker at a desk and an \
+    abstract command are weak even if the captions are technically legible. Do not infer actual motion between stills.",
+    "3–15 seconds: look for the next meaningful story beat in observed captions and visuals. For operational stories, this may be a distinct consequence, check, comparison or \
+    decision. For foundational science, physics or theoretical research, it may be the research question, evidence or result and why it matters. Do not require an immediate \
+    practical use, operational decision or literal visualisation of an abstract phenomenon. Do not credit promises the sampled render does not support.",
+    "Require a named affected person and practical consequence only when the source establishes one. For foundational research, assess whether the narration and visuals accurately \
+    connect the research question, method or evidence, result and stated significance; do not invent a user, application or downstream impact.",
+    "Judge affected people through source-specific scenes and observed captions together when the source concerns them. For stories involving children or people who cannot be \
+    depicted under the visual rules, a relevant adult viewpoint with concrete, matching action is appropriate. Do not require a child or likeness in-frame. Generic proxies and \
+    off-topic scenes remain defects.",
     "Give special weight to source relevance, scene-to-narration fit, visual progression and whether the sequence tells one coherent story.",
     "Penalise repeated static portraits, repeated desk scenes, arbitrary cards/board games/miniatures/toys/puzzles, generic AI imagery, irrelevant lifestyle imagery, weak \
 change between scenes and visuals that could illustrate any article.",
