@@ -1,3 +1,4 @@
+import { SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
 import { buildZernioPersona } from "../../script/utils/toneSetter.js";
 import { britishEnglishPromptGuidance } from "../../content-quality/britishEnglish.js";
 import { ZERNIO_POST_MAX_CHARACTERS } from "./config.js";
@@ -91,6 +92,7 @@ Content target: 100 to 160 words.`,
 
   return {
     system: `${BRAND_VOICE}
+${SOCIAL_EDITORIAL_GUIDANCE}
 Return valid JSON only with exactly these keys: title, topic, content, firstComment, sourceUrls${lane.key === "sunday" ? ", spotlightPerson" : ""}.
 No extra keys.
 Every value must be a plain string except sourceUrls, which must be an array of exact URLs from the supplied RSS context.
@@ -214,6 +216,7 @@ export function buildQuizPrompt({ questionDate, answerDate, history = [], format
   }[format] || "Use the standard knowledge-check format: ask one direct practical question, then four parallel A)–D) options.";
   return {
     system: `${BRAND_VOICE}
+${SOCIAL_EDITORIAL_GUIDANCE}
 Return valid JSON only with exactly these keys: topic, questionTitle, questionContent, answerTitle, answerContent.
 No extra keys.
 Every value must be a plain string.
@@ -296,6 +299,7 @@ export function buildEbookPostPrompt({ day, publishDate, featuredBook }) {
 
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 Additional ebook-post rules:
 - ${britishEnglishPromptGuidance()}
@@ -365,6 +369,7 @@ export function buildPodcastPromoPrompt({ publishDate, episode = {} } = {}) {
   return {
     system: [
       buildZernioPersona(),
+      SOCIAL_EDITORIAL_GUIDANCE,
       "Write the existing Thursday social advertisement for Turing's Torch: AI Weekly.",
       "This is not a podcast performance. Do not write voiceover, spoken script, narration, dialogue or text-to-speech instructions.",
       "The podcast audio identity belongs solely to the production pipeline. Never synthesise or replace the show voice.",
@@ -420,6 +425,7 @@ export function buildMiniSeriesResearchPrompt({
 } = {}) {
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are the Research Panel for Jonathan Harris's weekly Zernio topical mini-series.
 Your job is editorial selection, not content generation.
@@ -481,6 +487,7 @@ JSON only.`,
 export function buildMiniSeriesThemePrompt({ weekStartDate, research = {}, sourceItems = [], requiredTopic = "", editorialContext = "" } = {}) {
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are the Articles Theme Panel for Jonathan Harris's weekly Zernio mini-series.
 The Research Panel has already approved the topic. Turn it into one coherent social editorial series.
@@ -534,6 +541,7 @@ export function buildMiniSeriesPostPrompt({ weekStartDate, series = {}, postPlan
   const relevantSources = sourceItems.filter((item) => relevantUrls.includes(item.link));
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are writing one post in Jonathan Harris's weekly topical Zernio mini-series.
 Write in British English with Jonathan's practical, sceptical, no-hype AI voice.
