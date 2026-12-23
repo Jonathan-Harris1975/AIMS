@@ -151,10 +151,10 @@ async function collectBookshelfRefsFromReportsApi(
 }
 
 /** Never substitute an internal title ID for the retail ASIN. */
-export function verifiedRefAsin(pricingAsin: string, reportAsin?: string): string {
+export function verifiedRefAsin(pricingAsin: string, reportAsin?: string, format: KdpBookFormat = 'kindle'): string {
   const pricing = pricingAsin.trim().toUpperCase()
   const report = (reportAsin || '').trim().toUpperCase()
-  const valid = (value: string) => /^B0[A-Z0-9]{8}$/.test(value)
+  const valid = (value: string) => (format === 'kindle' ? /^B0[A-Z0-9]{8}$/ : /^[A-Z0-9]{10}$/).test(value)
   if (valid(pricing) && valid(report) && pricing !== report) return ''
   if (valid(pricing)) return pricing
   return valid(report) ? report : ''
@@ -446,7 +446,7 @@ export function normalizeRefs(raw: Array<{ titleId: string; format: string; asin
     const key = `${ref.titleId}:${format}`
     const existing = map.get(key)
     if (ref.asinConflict) conflicts.add(key)
-    const asin = verifiedRefAsin('', ref.asin)
+    const asin = verifiedRefAsin('', ref.asin, format)
     if (existing?.asin && asin && existing.asin !== asin) conflicts.add(key)
     const priorStatus = existing?.bookshelfUpdateStatus
     const observedStatus = ref.bookshelfUpdateStatus
@@ -707,7 +707,7 @@ export async function fetchBookMetadata(
     pageCount: content.pageCount,
     manuscriptStatus: content.manuscriptStatus,
     coverStatus: content.coverStatus,
-    asin: ref.asinConflict ? '' : verifiedRefAsin(pricing.asin, ref.asin),
+    asin: ref.asinConflict ? '' : verifiedRefAsin(pricing.asin, ref.asin, ref.format),
     listPriceUsd: pricing.listPriceUsd,
     prices: pricing.prices,
     territory: pricing.territory,
@@ -722,15 +722,19 @@ export async function fetchBookMetadata(
  * A non-empty Sales Reports response is not proof of Bookshelf completeness:
  * it can omit an unlisted title, draft, edition or unpublished format.
  */
-async function scanCompleteBookshelf(action: Page): Promise<BookshelfScan> {
-  // The default Your titles view omits archived titles, which remain part
-  // of the account and can still have published editions.
-  const scan = await collectBookshelfRefsViaBrowser(action, { allTitles: true })
-  // The signed-in count is corroboration, not a shortcut: it cannot prove
-  // that a Reports/HTML subset includes all existing Bookshelf editions.
-  const count = await fetchAccountCatalogSize(action)
-  assertBookshelfCoverage(scan.uniqueTitleIds, count)
-  return scan
+export async function scanCompleteBookshelf(action: Page, {
+  scanShelf = collectBookshelfRefsViaBrowser, readCount = fetchAccountCatalogSize,
+} = {}): Promise<BookshelfScan> {
+  // Reopen All titles once if the count exposes an incomplete scan. Do not
+  // merge partial scans, relax the count or retry authentication failures.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const scan = await scanShelf(action, { allTitles: true })
+    const count = await readCount(action)
+    if (count !== null && scan.uniqueTitleIds < count && attempt === 0) continue
+    assertBookshelfCoverage(scan.uniqueTitleIds, count)
+    return scan
+  }
+  throw new KdpClientError('KDP Bookshelf inventory could not be verified.', 'bookshelf_coverage_incomplete')
 }
 
 export function assertBookshelfCoverage(uniqueTitleIds: number, accountCount: number | null) {
