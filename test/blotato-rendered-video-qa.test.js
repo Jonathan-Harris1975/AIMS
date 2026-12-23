@@ -108,7 +108,7 @@ test("finished-video review calibrates early payoff to the source genre without 
   const prompt = buildRenderedVideoQaPrompt({ technical: { durationSeconds: 47 }, frameCount: 6 });
   assert.match(prompt, /Frame times in row-major order \(seconds\): 0.25, 1.15, 2.65, 7.5, 13.5, 46.8/);
   assert.match(prompt, /generic worker at a desk/);
-  assert.match(prompt, /For foundational science, physics or theoretical research/);
+  assert.match(prompt, /source-specific action, evidence or setting/);\n  assert.match(prompt, /For foundational science, physics or theoretical research/);
   assert.match(prompt, /Do not require an immediate practical use/);
   assert.match(prompt, /Do not infer actual motion between stills/);
 });
