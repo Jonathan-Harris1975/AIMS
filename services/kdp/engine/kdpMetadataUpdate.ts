@@ -652,6 +652,27 @@ export class KdpGuardedMetadataPreflightError extends KdpClientError {
   }
 }
 
+/**
+ * A Save click can return before the exact authenticated details GET reflects
+ * persisted changes. Poll only that read, never Save or Publish again.
+ * fetchBookMetadata's GET is throttled by kdpRequestGet. A missing or wrong
+ * identity/route, auth failure or transport error must not become a success.
+ */
+export async function readGuardedKindleSave(
+  read: () => Promise<KdpBookMetadata | null>, titleId: string, changes: KdpMetadataChanges,
+): Promise<{ book: KdpBookMetadata | null; verified: boolean }> {
+  let book: KdpBookMetadata | null = null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    book = await read()
+    if (!book || book.titleId !== titleId || book.format !== 'kindle') break
+    if ((!changes.keywords || book.kindleKeywordSlots?.length === 7) &&
+        metadataChangesApplied({ ...book, keywords: book.kindleKeywordSlots || book.keywords }, changes)) {
+      return { book, verified: true }
+    }
+  }
+  return { book, verified: false }
+}
+
 /** Save just the approved Kindle description/keywords, with no release-setting or recovery mutations. */
 export async function saveGuardedKindleOptimisation(
   page: Page, titleId: string, changes: KdpMetadataChanges,
@@ -691,13 +712,15 @@ export async function saveGuardedKindleOptimisation(
   await clickExactKindleMetadataAction(page, 'save')
   const parse = await page.context().newPage()
   let book: KdpBookMetadata | null
+  let verified: boolean
   try {
-    book = await fetchBookMetadata(page, parse, { titleId, format: 'kindle' }, { exactKindleDetails: true })
+    ({ book, verified } = await readGuardedKindleSave(
+      () => fetchBookMetadata(page, parse, { titleId, format: 'kindle' }, { exactKindleDetails: true }),
+      titleId, changes,
+    ))
   } finally {
     await parse.close().catch(() => {})
   }
-  const verified = book && (!changes.keywords || book.kindleKeywordSlots?.length === 7) &&
-    metadataChangesApplied({ ...book, keywords: book.kindleKeywordSlots || book.keywords }, changes)
   return { titleId, format: 'kindle', dryRun: false, ...fill, saved: Boolean(verified),
     errors: verified ? [] : ['Signed-in Kindle metadata readback did not match the approved fields.'], book }
 }

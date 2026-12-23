@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { reconcileRoyaltyFloor } from '../services/kdp/royaltyFloorRollout.js';
 import { KdpGuardedPricePreflightError } from '../services/kdp/engine/kdpPricingUpdate.ts';
-import { saveGuardedKindleOptimisation } from '../services/kdp/engine/kdpMetadataUpdate.ts';
+import { saveGuardedKindleOptimisation, readGuardedKindleSave } from '../services/kdp/engine/kdpMetadataUpdate.ts';
 
 const ledgerKey = 'pricing/royalty-floor/ledger.json';
 const stamp = '2026-12-21T12:05:00Z';
@@ -178,4 +178,34 @@ test('guarded description accepts equivalent HTML up to the isolated Save bounda
   await assert.rejects(saveGuardedKindleOptimisation(h.page, ids[0], { description: 'Approved & verified' }),
     error => error === h.stop);
   assert.equal(h.calls(), 1);
+});
+
+
+test('guarded Kindle save tolerates a delayed exact keyword readback without retrying any action', async () => {
+  const titleId = ids[0];
+  const approved = { keywords: ['first', 'second'] };
+  const stale = { titleId, format: 'kindle', keywords: ['old'], kindleKeywordSlots: ['old', '', '', '', '', '', ''] };
+  const fresh = { ...stale, kindleKeywordSlots: ['first', 'second', '', '', '', '', ''] };
+  let reads = 0;
+  const result = await readGuardedKindleSave(async () => ++reads === 1 ? stale : fresh, titleId, approved);
+  assert.equal(reads, 2);
+  assert.equal(result.verified, true);
+  assert.deepEqual(result.book, fresh);
+});
+
+test('guarded Kindle save stops after three stale reads and never accepts incomplete or wrong identity', async () => {
+  const titleId = ids[0];
+  const changes = { keywords: ['approved'] };
+  const stale = { titleId, format: 'kindle', keywords: ['old'], kindleKeywordSlots: ['old', '', '', '', '', '', ''] };
+  let reads = 0;
+  assert.equal((await readGuardedKindleSave(async () => { reads++; return stale; }, titleId, changes)).verified, false);
+  assert.equal(reads, 3);
+  for (const wrong of [null, { ...stale, titleId: ids[1] }, { ...stale, format: 'paperback' }]) {
+    reads = 0;
+    assert.equal((await readGuardedKindleSave(async () => { reads++; return wrong; }, titleId, changes)).verified, false);
+    assert.equal(reads, 1);
+  }
+  assert.equal((await readGuardedKindleSave(async () => ({ ...stale, keywords: ['approved'], kindleKeywordSlots: ['approved'] }), titleId, changes)).verified, false);
+  const failure = new Error('provider read failure');
+  await assert.rejects(readGuardedKindleSave(async () => { throw failure; }, titleId, changes), error => error === failure);
 });
