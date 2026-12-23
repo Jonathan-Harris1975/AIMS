@@ -102,13 +102,13 @@ test("finished-video contact sheet oversamples the first three seconds", () => {
   assert.ok(times.at(-1) > 39);
 });
 
-test("finished-video review samples and scores the early payoff without inventing audio or motion", () => {
+test("finished-video review calibrates early payoff to the source genre without inventing audio or motion", () => {
   const times = renderedVideoSampleTimes(47, 6);
   assert.deepEqual(times, [0.25, 1.15, 2.65, 7.5, 13.5, 46.8]);
   const prompt = buildRenderedVideoQaPrompt({ technical: { durationSeconds: 47 }, frameCount: 6 });
   assert.match(prompt, /Frame times in row-major order \(seconds\): 0.25, 1.15, 2.65, 7.5, 13.5, 46.8/);
   assert.match(prompt, /generic worker at a desk/);
-  assert.match(prompt, /3–15 seconds: look for a visually distinct consequence/);
+  assert.match(prompt, /For foundational science, physics or theoretical research/);\n  assert.match(prompt, /Do not require an immediate practical use/);
   assert.match(prompt, /Do not infer actual motion between stills/);
 });
 
@@ -154,5 +154,22 @@ test("finished-video QA requires the real decision, not a prohibited likeness or
   assert.match(prompt, /relevant adult viewpoint with concrete, matching action/);
   assert.match(prompt, /Do not require a child or likeness in-frame/);
   assert.match(prompt, /Generic proxies and off-topic scenes are still defects/);
+  assert.match(prompt, /Hard defects include seriously off-topic visuals/);
+});
+
+
+test("science stories can earn a payoff from evidence and significance without an invented practical use", () => {
+  const prompt = buildRenderedVideoQaPrompt({
+    article: {
+      title: "Fundamental physics result changes a model of the early universe",
+      summary: "Researchers report new evidence that revises a theoretical prediction.",
+    },
+    pack: { hook: "The evidence changes the model", script: "Researchers observed a result and explain its significance.", scenes: [] },
+    technical: { durationSeconds: 42 },
+  });
+  assert.match(prompt, /For foundational science, physics or theoretical research/);
+  assert.match(prompt, /Require a named affected person and practical consequence only when the source establishes one/);
+  assert.match(prompt, /do not invent a user, application or downstream impact/);
+  assert.match(prompt, /Generic proxies and off-topic scenes remain defects/);
   assert.match(prompt, /Hard defects include seriously off-topic visuals/);
 });
