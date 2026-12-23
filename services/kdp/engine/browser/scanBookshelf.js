@@ -20,8 +20,8 @@
         const href = link.getAttribute('href') || ''
         const linkedRef = setupRef(href)
         if (linkedRef) rowRefs.add(`${linkedRef.titleId}:${linkedRef.format}`)
-        const asin = href.match(/^\/amazon-dp-action\/[a-z]+\/dualbookshelf\.marketplacelink\/(B0[A-Z0-9]{8})(?:[/?#]|$)/i)?.[1]
-        if (asin) asins.add(asin.toUpperCase())
+        const asin = href.match(/^\/amazon-dp-action\/[a-z]+\/dualbookshelf\.marketplacelink\/([A-Z0-9]{10})(?:[/?#]|$)/i)?.[1]
+        if (asin && (ref.format !== 'kindle' || /^B0[A-Z0-9]{8}$/i.test(asin))) asins.add(asin.toUpperCase())
       }
       if (rowRefs.size === 1 && rowRefs.has(key) && asins.size === 1) {
         ref.asin = [...asins][0]
