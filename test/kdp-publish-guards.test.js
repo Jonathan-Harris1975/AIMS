@@ -36,7 +36,9 @@ const request = { titleId, format: 'kindle', create: false, publish: true,
 function metadataFixture({ redirectPricing = false, saved = true } = {}) {
   const calls = [];
   let url;
-  const page = { url: () => url };
+  const page = { url: () => url, waitForURL: async predicate => {
+    if (!predicate(new URL(url))) throw new Error('wrong continuation');
+  } };
   const options = {
     usePage: async (fn) => fn(page),
     navigate: async (_page, target) => {
@@ -47,9 +49,14 @@ function metadataFixture({ redirectPricing = false, saved = true } = {}) {
     save: async (_page, id, changes) => {
       calls.push('save:' + id);
       assert.deepEqual(changes, request.details);
+      if (saved) url = url.replace(/\/details$/, '/content');
       return { saved, errors: saved ? [] : ['Readback mismatch'] };
     },
-    click: async (_page, action) => { calls.push(action); return action; },
+    click: async (_page, action) => {
+      calls.push(action);
+      if (action === 'save') url = url.replace(/\/content$/, '/pricing').replace(titleId, redirectPricing ? 'A12345678902' : titleId);
+      return action;
+    },
   };
   return { options, calls };
 }
@@ -57,7 +64,7 @@ function metadataFixture({ redirectPricing = false, saved = true } = {}) {
 test('existing Kindle metadata path permits only requested fields and requires saved exact-title readback', async () => {
   const { options, calls } = metadataFixture();
   const result = await publishGuardedKindleOptimisation(request, options);
-  assert.deepEqual(calls, ['details', 'save:' + titleId, 'pricing', 'publish']);
+  assert.deepEqual(calls, ['details', 'save:' + titleId, 'save', 'publish']);
   assert.equal(result.published, true);
   assert.deepEqual(result.steps.at(-1).detail, { action: 'clicked' });
   const guarded = metadataFixture({ saved: false });
