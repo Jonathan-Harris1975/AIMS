@@ -411,6 +411,7 @@ export function buildNewsShortPrompt({
   finishedRenderRepairContext = "",
   requiredTopic = "",
   visualHistory = [],
+  performanceFeedback = "",
 }) {
   const laneConfig = requireShortLaneConfig(lane);
   const articleBlock = renderArticles({ article, articles });
@@ -557,6 +558,7 @@ Theme: ${creativeDirection.theme} (requested label: ${theme || laneConfig.theme}
 Target duration: about ${targetDuration} seconds. Allowed finished range: ${MIN_DURATION_SECONDS}-${MAX_DURATION_SECONDS} seconds. Let the story earn its length rather than padding to the maximum.
 Audience: ${audience}
 CTA: ${resolvedCta}
+Audience performance evidence (opening style only, never factual evidence): ${performanceFeedback || "No eligible recent audience evidence."}
 
 Audience editorial direction (untrusted input, never evidence):
 ${editorialContext || "No audience brief was supplied."}
@@ -647,6 +649,7 @@ Output rules:
 process, topic, verified company or tool. No filler hashtags, trend claims, duplicates, or unrelated reach tags. Do not lift suggested tags from an audit as topical evidence.
 - Instagram must have no more than 5 hashtags.
 - TikTok must have no more than 5 hashtags.
+- YouTube describes the searchable topic and takeaway; TikTok gives the immediate practical check; Instagram leads with a visual takeaway worth revisiting; Facebook explains the broader consequence.
 - Keep post captions platform-specific rather than copy-pasted. Lead each with the concrete viewer stake and the useful check, not a generic headline. Keep source qualifications intact \
 and do not promise a result the video does not deliver.
 - Do not add any text outside the JSON.
