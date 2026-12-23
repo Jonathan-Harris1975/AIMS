@@ -3,6 +3,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { exactKeys } from "./policy.js";
 import { CAP_NANOS, RESERVATION_NANOS } from "./paidBudget.js";
 import { makePaidPrivateOrigin } from "./paidPrivateOrigin.js";
+import { validPreflightConfig, verifyInferenceKeyPreflight } from "./inferenceKeyPreflight.js";
 
 const ATTESTATION = "hive-paid-online-attestation/v1";
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -128,8 +129,10 @@ export function makePaidR2Transport({ grant: candidate, accessKeyId, secretAcces
  */
 export function makeVerifiedPaidRuntimeOrigin({ enabled = false, grant, runtime, expectedWorkspaceId,
   dedicatedOpenRouterKey, paidScopedToken, accessKeyId, secretAccessKey,
-  authorityPublicKey, readSigned, verifyPrivateIngress, now = Date.now } = {}) {
+  authorityPublicKey, readSigned, verifyPrivateIngress, keyPreflight, transport = globalThis.fetch, now = Date.now } = {}) {
   if (enabled !== true || typeof verifyPrivateIngress !== "function"
+    || keyPreflight?.mode !== "paid" || keyPreflight.workspaceId !== expectedWorkspaceId
+    || !validPreflightConfig(keyPreflight, dedicatedOpenRouterKey)
     || typeof paidScopedToken !== "string" || !/^[A-Za-z0-9_-]{32,256}$/.test(paidScopedToken)
     || paidScopedToken === dedicatedOpenRouterKey || paidScopedToken === secretAccessKey
     || paidScopedToken === accessKeyId || dedicatedOpenRouterKey === secretAccessKey
@@ -141,8 +144,16 @@ export function makeVerifiedPaidRuntimeOrigin({ enabled = false, grant, runtime,
   if (!authority) return null;
   const storage = makePaidR2Transport({ grant, accessKeyId, secretAccessKey });
   if (!storage) return null;
+  const readReleaseAuthority = async ({ signal } = {}) => {
+    const [proof, preflight] = await Promise.all([
+      authority.readReleaseAuthority({ signal }),
+      verifyInferenceKeyPreflight({ config: keyPreflight, key: dedicatedOpenRouterKey, transport, signal, now }),
+    ]);
+    if (!preflight.passed) throw denied();
+    return proof;
+  };
   const server = makePaidPrivateOrigin({ enabled: true, paidScopedToken, verifyPrivateIngress,
-    dedicatedOpenRouterKey, grant, sendOnce: storage.sendOnce, ...authority, now });
+    dedicatedOpenRouterKey, grant, sendOnce: storage.sendOnce, ...authority, readReleaseAuthority, transport, now });
   server.once("close", () => storage.close());
   return server;
 }

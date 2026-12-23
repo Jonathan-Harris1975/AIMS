@@ -21,3 +21,9 @@ The immutable authority and dedicated bucket controls are described in the [cust
 Before release: run independent paid-path acceptance against the production-shaped private route and synthetic redacted text only, after separately verifying account controls and ledger custody. Confirm the provider completion receipt exposes trustworthy settlement fields; a missing or unproven receipt must not advance quota. Never route free failures into this path.
 
 Primary references: [OpenRouter provider selection and maximum prices](https://openrouter.ai/docs/guides/routing/provider-selection), [OpenRouter ZDR and Safety Retention](https://openrouter.ai/docs/guides/features/zdr), [OpenRouter end-point model metadata](https://openrouter.ai/api/v1/models/openai/gpt-oss-120b/endpoints), [OpenRouter ZDR eligibility metadata](https://openrouter.ai/api/v1/endpoints/zdr), [AWS GPT-OSS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-oss-120b.html), [R2 conditional operation semantics](https://developers.cloudflare.com/r2/api/s3/conditional-operations/), [R2 strong consistency](https://developers.cloudflare.com/r2/reference/consistency/).
+
+The deployed paid runtime requires the supplemental
+[dedicated inference-key preflight](HIVE_REDACTED_ANALYSIS_ORIGIN.md#dedicated-inference-key-preflight-read-only)
+at launch and per request. The named budget and dedicated key fingerprint must
+be independently configured. This is not a replacement for the signed HIVE
+authority, exact paid model/provider, privacy settings or immutable custody.

@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { makePaidAuthorityVerifier, makeVerifiedPaidRuntimeOrigin } from "./paidRuntimeDependencies.js";
 import { validPaidReleaseAuthority } from "./paidProcessor.js";
 import { readBoundedJson } from "./policy.js";
+import { validPreflightConfig, verifyInferenceKeyPreflight } from "./inferenceKeyPreflight.js";
 
 const PRIVATE_HOST = "aims.zeroth-kara.internal";
 const AUTHORITY_HOST = "hive.liable-loreen.internal:18769";
@@ -53,9 +54,12 @@ function compose(env, publicPort, interfaces) {
   const runtime = Object.freeze({ aimsRelease: get("AIMS_SHA"), hiveRelease: get("HIVE_SHA"),
     aimsDeployment: get("AIMS_DEPLOYMENT"), hiveDeployment: get("HIVE_DEPLOYMENT") });
   const expectedWorkspaceId = get("WORKSPACE_ID"), accessKeyId = get("R2_ACCESS_KEY_ID");
+  const keyPreflight = Object.freeze({ mode: "paid", workspaceId: expectedWorkspaceId,
+    budgetGuardrailId: get("BUDGET_GUARDRAIL_ID"), keySha256: get("PROVIDER_KEY_SHA256") });
+  if (!validPreflightConfig(keyPreflight, dedicatedOpenRouterKey)) return null;
   const authorityPublicKey = get("AUTHORITY_PUBLIC_KEY").replaceAll("\\n", "\n");
   return { grant, runtime, bind, peer, authorityHost, authorityToken, paidScopedToken, accessKeyId, secretAccessKey,
-    dedicatedOpenRouterKey, expectedWorkspaceId, authorityPublicKey };
+    dedicatedOpenRouterKey, expectedWorkspaceId, authorityPublicKey, keyPreflight };
 }
 
 function readLease(config, { purpose, challenge, binding, grant, signal }, requestOnce) {
@@ -83,7 +87,7 @@ function readLease(config, { purpose, challenge, binding, grant, signal }, reque
 
 /** Supervisor lifecycle. No public Express route or ambient credential fallbacks. */
 export function startPaidRuntimeLaunch({ env = process.env, publicPort, interfaces = networkInterfaces,
-  requestOnce = request, now = Date.now, report = () => {} } = {}) {
+  requestOnce = request, transport = globalThis.fetch, now = Date.now, report = () => {} } = {}) {
   if (env.AIMS_REDACTED_PAID_ENABLED !== "true") return null;
   let config, server, verifier;
   try {
@@ -91,7 +95,7 @@ export function startPaidRuntimeLaunch({ env = process.env, publicPort, interfac
     if (config) {
       const readSigned = (scope) => readLease(config, scope, requestOnce);
       verifier = makePaidAuthorityVerifier({ ...config, r2AccessKeyId: config.accessKeyId, readSigned, now });
-      if (verifier) server = makeVerifiedPaidRuntimeOrigin({ ...config, enabled: true, readSigned, now,
+      if (verifier) server = makeVerifiedPaidRuntimeOrigin({ ...config, enabled: true, readSigned, transport, now,
         verifyPrivateIngress: ({ localAddress, peerAddress }) => localAddress === config.bind && peerAddress === config.peer });
     }
   } catch { /* never reflect configuration or provider errors */ }
@@ -110,6 +114,9 @@ export function startPaidRuntimeLaunch({ env = process.env, publicPort, interfac
       const proof = await verifier.readReleaseAuthority({ signal: controller.signal });
       if (!validPaidReleaseAuthority(proof, now()) || proof.ledgerEpoch !== config.grant.epoch
         || controller.signal.aborted) throw bad();
+      const preflight = await verifyInferenceKeyPreflight({ config: config.keyPreflight, key: config.dedicatedOpenRouterKey,
+        transport, signal: controller.signal, now });
+      if (!preflight.passed || controller.signal.aborted || !validPaidReleaseAuthority(proof, now())) throw bad();
       // No R2 writes and no model call at startup. The per-request processor
       // independently re-verifies controls and reserves before any provider POST.
       return await new Promise((resolve) => {

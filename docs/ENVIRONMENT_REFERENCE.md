@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **555**
-- Present in curated templates: **417**
+- Runtime variables referenced in production code: **559**
+- Present in curated templates: **421**
 - Not present in curated templates: **138**
 
 | Variable | Curated template | Production references |
@@ -323,11 +323,15 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ON_BRAND_AUDIT_TIMEOUT_MS` | No | audits/utils/onBrandAudit.js:551<br>audits/utils/onBrandAudit.js:566<br>audits/utils/onBrandAudit.js:611 |
 | `OPENPAGERANK_API_BASE` | No | services/shared/utils/sharedDiscoveryProviders.js:124 |
 | `OPENROUTER_API_BASE` | Yes | services/artwork/artwork.js:30<br>services/artwork/utils/artwork.js:43<br>services/shared/utils/ai-service.js:17 |
-| `OPENROUTER_API_KEY` | Yes | server.js:196 |
+| `OPENROUTER_API_KEY` | Yes | scripts/redactedInferencePreflight.js:7<br>server.js:196 |
+| `OPENROUTER_API_KEY_ART` | Yes | scripts/redactedInferencePreflight.js:7 |
+| `OPENROUTER_API_KEY_ART_BACKUP` | Yes | scripts/redactedInferencePreflight.js:8 |
 | `OPENROUTER_APP_NAME` | Yes | ai-config.js:386<br>services/artwork/artwork.js:291<br>services/artwork/utils/artwork.js:384 |
 | `OPENROUTER_BASE_URL` | Yes | services/artwork/artwork.js:30<br>services/artwork/utils/artwork.js:43<br>services/shared/utils/ai-service.js:17 |
 | `OPENROUTER_DATA_COLLECTION` | No | services/shared/utils/ai-service.js:220 |
 | `OPENROUTER_ENABLE_FALLBACKS` | Yes | services/shared/utils/ai-service.js:206 |
+| `OPENROUTER_MANAGEMENT_API_KEY` | Yes | scripts/redactedInferencePreflight.js:8 |
+| `OPENROUTER_MASTER_KEY` | Yes | scripts/redactedInferencePreflight.js:8 |
 | `OPENROUTER_MODEL_MIGRATION_ENABLED` | Yes | ai-config.js:27 |
 | `OPENROUTER_PROVIDER_IGNORE` | No | services/shared/utils/ai-service.js:203 |
 | `OPENROUTER_PROVIDER_ONLY` | No | services/shared/utils/ai-service.js:200 |
