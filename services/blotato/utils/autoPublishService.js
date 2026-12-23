@@ -1,3 +1,4 @@
+import { appendSocialDisclosure, GENERATED_VIDEO_DISCLOSURE } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { randomBytes } from "node:crypto";
 import { CONTENT_AM_RECOVERY_TIMES } from "../../ops/contentRecoverySchedule.js";
@@ -1040,6 +1041,7 @@ function buildTarget(platform, pack, channel = {}) {
   }
 
   if (platform === "tiktok") {
+    if (!parseBoolean(process.env.BLOTATO_TIKTOK_IS_AI_GENERATED, true)) warn("blotato.disclosure.override_ignored", { platform });
     return {
       targetType: "tiktok",
       privacyLevel: trim(process.env.BLOTATO_TIKTOK_PRIVACY_LEVEL, "PUBLIC_TO_EVERYONE"),
@@ -1048,7 +1050,8 @@ function buildTarget(platform, pack, channel = {}) {
       disabledStitch: parseBoolean(process.env.BLOTATO_TIKTOK_DISABLED_STITCH, false),
       isBrandedContent: parseBoolean(process.env.BLOTATO_TIKTOK_IS_BRANDED_CONTENT, false),
       isYourBrand: parseBoolean(process.env.BLOTATO_TIKTOK_IS_YOUR_BRAND, false),
-      isAiGenerated: parseBoolean(process.env.BLOTATO_TIKTOK_IS_AI_GENERATED, true),
+      // All current Blotato render paths use synthetic narration. Configuration must not suppress disclosure.
+      isAiGenerated: true,
     };
   }
 
@@ -1166,7 +1169,9 @@ async function publishAndWait({
     post = await publishPost({
       accountId,
       platform,
-      text: buildPlatformText(platform, pack),
+      text: ["facebook", "instagram"].includes(platform)
+        ? appendSocialDisclosure(buildPlatformText(platform, pack), GENERATED_VIDEO_DISCLOSURE)
+        : buildPlatformText(platform, pack),
       mediaUrls: [mediaUrl],
       target,
       ...(scheduledTime ? { scheduledTime } : {}),
