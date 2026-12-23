@@ -1188,7 +1188,13 @@ export async function scheduleToZernio({
   });
   if (repeatedPhrasing) {
     warnings.push("Editorial originality advisory: substantial phrasing overlaps another recent post on a target account.");
-    emitQaEvent({ source: `scheduler.dedupe.${laneKey || "unknown"}`, type: "editorial_phrase_overlap", severity: "medium", message: warnings.at(-1), detail: { laneKey, scheduledDateTime: effectiveScheduledDateTime } });
+    emitQaEvent({
+      source: `scheduler.dedupe.${laneKey || "unknown"}`,
+      type: "editorial_phrase_overlap",
+      severity: "medium",
+      message: warnings.at(-1),
+      detail: { laneKey, scheduledDateTime: effectiveScheduledDateTime }
+    });
   }
 
   if (preflightOnly) {
