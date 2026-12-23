@@ -134,7 +134,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       const labels = container?.innerText?.split(/\r?\n/).map(line => line.trim().replace(/\s+/g, ' ')) || []
       const linked = labels.filter(line => /^Based on Amazon\.co\.uk$/i.test(line)).length
       const primary = labels.filter(line => /^All marketplaces are based on this price\.?$/i.test(line)).length
-      const rowFields = container?.querySelectorAll('input[name^="data[digital][channels][amazon]"][name$="[price_vat_inclusive]"]').length
+      const rowFields = container?.querySelectorAll('input[name^="data[digital][channels][amazon]"][name$="[price_vat_inclusive]"]')?.length || 0
       if (visible && rowFields === 1 && linked === 1 && !primary && marketplace !== 'UK') row.providerPricingMode = 'linked_uk'
       if (visible && rowFields === 1 && primary === 1 && !linked && marketplace === 'UK') row.providerPricingMode = 'primary'
     }
