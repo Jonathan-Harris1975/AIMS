@@ -60,14 +60,16 @@ type ExactUkPriceIntent = {
   title?: string
   previousMinor: number
   targetMinor: number
+  recordLinkedConversions?: (rows: StorefrontPriceProbe[]) => Promise<void>
 }
 
 type PricingFieldDrift = { marketFields: string[]; nonPriceFields: string[] }
 type StorefrontPriceControl = {
   marketplace: string; count: number; visible: boolean; editable: boolean; disabled: boolean
+  providerPricingMode?: 'primary' | 'linked_uk' | 'unverified'
 }
 type StorefrontPriceProbe = StorefrontPriceControl & {
-  beforeMinor: number | null; afterMinor: number | null; providerPricingMode: 'unverified'
+  beforeMinor: number | null; afterMinor: number | null
 }
 
 export class KdpGuardedPricePreflightError extends KdpClientError {
@@ -126,6 +128,15 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       row.visible ||= visible
       row.disabled ||= disabled
       row.editable ||= visible && !disabled && !el.readOnly
+      // Publicly documented KDP conversion label, scoped to one exact price
+      // row. Missing, hidden, duplicate or ambiguous labels remain unverified.
+      const container = el.closest?.('tr')
+      const labels = container?.innerText?.split(/\r?\n/).map(line => line.trim().replace(/\s+/g, ' ')) || []
+      const linked = labels.filter(line => /^Based on Amazon\.co\.uk$/i.test(line)).length
+      const primary = labels.filter(line => /^All marketplaces are based on this price\.?$/i.test(line)).length
+      const rowFields = container?.querySelectorAll('input[name^="data[digital][channels][amazon]"][name$="[price_vat_inclusive]"]').length
+      if (visible && rowFields === 1 && linked === 1 && !primary && marketplace !== 'UK') row.providerPricingMode = 'linked_uk'
+      if (visible && rowFields === 1 && primary === 1 && !linked && marketplace === 'UK') row.providerPricingMode = 'primary'
     }
     return Object.values(found)
   })
@@ -133,7 +144,8 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
   return rows.filter(row => /^[A-Z]{2}$/.test(row?.marketplace) && Number.isSafeInteger(row?.count) && row.count > 0)
     .sort((a, b) => a.marketplace.localeCompare(b.marketplace)).slice(0, 32)
     .map(row => ({ marketplace: row.marketplace, count: row.count, visible: row.visible === true,
-      editable: row.count === 1 && row.editable === true, disabled: row.disabled === true }))
+      editable: row.count === 1 && row.editable === true, disabled: row.disabled === true,
+      providerPricingMode: row.count === 1 && row.visible && (row.providerPricingMode === 'primary' || row.providerPricingMode === 'linked_uk') ? row.providerPricingMode : 'unverified' }))
 }
 
 function changedGuardedPricingFields(before: GuardedPricingPage, after: GuardedPricingPage): PricingFieldDrift {
@@ -245,6 +257,7 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       const changes = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
       const errors = validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb)
       if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '), 'pricing_rules_invalid')
+      const beforeControls = await inspectStorefrontPriceControls(page).catch(() => [])
       const filled = await fill(page, 'kindle', changes)
       if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
         throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.', 'pricing_field_fill_failed')
@@ -255,25 +268,43 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         await verifyWithoutFormAsin()
       })
       const drift = changedGuardedPricingFields(signedIn, afterFill)
+      let linkedConversions: StorefrontPriceProbe[] = []
       if (drift.marketFields.length || drift.nonPriceFields.length) {
-        // Best-effort read-only evidence on the same verified form. It is
-        // private and can never convert this decision into permission to click.
         const controls = exactPricingUrl(page.url(), intent.titleId)
           ? await inspectStorefrontPriceControls(page).catch(() => []) : []
-        const probe = controls.map(row => ({ ...row, providerPricingMode: 'unverified' as const,
+        const probe = controls.map(row => ({ ...row,
           beforeMinor: readComparablePriceMinor(signedIn.prices[row.marketplace]),
           afterMinor: readComparablePriceMinor(afterFill.prices[row.marketplace]) }))
-        throw new KdpGuardedPricePreflightError(
+        const mode = (rows: StorefrontPriceControl[], market: string) =>
+          rows.find(row => row.marketplace === market && row.count === 1 && row.visible)?.providerPricingMode
+        const linked = !drift.nonPriceFields.length &&
+          mode(beforeControls, 'UK') === 'primary' && mode(controls, 'UK') === 'primary' &&
+          drift.marketFields.every(key => {
+            const market = key === 'USD' ? 'US' : key
+            if (key === 'USD' && (!priceFieldEqual(signedIn.prices.USD, signedIn.prices.US) ||
+              !priceFieldEqual(afterFill.prices.USD, afterFill.prices.US))) return false
+            const row = probe.find(item => item.marketplace === market)
+            return mode(beforeControls, market) === 'linked_uk' && mode(controls, market) === 'linked_uk' &&
+              row?.beforeMinor != null && row.afterMinor != null &&
+              validateKdpPriceChanges('kindle', { prices: { [market]: afterFill.prices[market] } },
+                signedIn.royaltyPlan, signedIn.fileSizeKb).length === 0
+          })
+        if (!linked) throw new KdpGuardedPricePreflightError(
           'UK price entry changed pricing fields outside the intended marketplace.',
-          'pricing_other_marketplace_changed',
-          drift,
-          probe.length ? probe : undefined,
+          'pricing_other_marketplace_changed', drift, probe.length ? probe : undefined,
         )
+        linkedConversions = probe.filter(row => drift.marketFields.includes(row.marketplace) ||
+          (row.marketplace === 'US' && drift.marketFields.includes('USD')))
+      }
+      if (linkedConversions.length) {
+        if (!intent.recordLinkedConversions) throw new KdpGuardedPricePreflightError(
+          'Linked price changes require durable pre-submit evidence.', 'pricing_linked_evidence_missing')
+        await intent.recordLinkedConversions(linkedConversions)
       }
       submissionStarted = true
       await submit() // Any failure here is uncertain: never replay the click.
       const submissionErrors = await pageErrors(page)
-      return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [] }
+      return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [], linkedConversions }
     })
   } catch (error) {
     if (submissionStarted) throw error
