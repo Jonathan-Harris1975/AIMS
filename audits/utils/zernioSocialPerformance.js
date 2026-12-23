@@ -301,6 +301,7 @@ function flattenRecord(record, context) {
       status: row.status || record.status || null,
       syncStatus: row.syncStatus || record.syncStatus || null,
       isExternal: Boolean(record.isExternal),
+      providerAiLabel: record.isExternal && String(row.platform || record.platform || context.platform).toLowerCase() === "instagram" && typeof merged.isAiGenerated === "boolean" ? merged.isAiGenerated : null,
       sourcePipeline: attribution.sourcePipeline,
       contentLane: attribution.contentLane,
       mediaType: record.mediaType || null,
@@ -422,6 +423,7 @@ function compactPost(row) {
     postId: row.postId,
     platformPostId: row.platformPostId,
     url: row.platformPostUrl,
+    providerAiLabel: typeof row.providerAiLabel === "boolean" ? row.providerAiLabel : null,
     contentPreview: row.content ? `${row.content.slice(0, 180)}${row.content.length > 180 ? "…" : ""}` : "",
     metrics: {
       impressions: toNumber(row.metrics.impressions),
@@ -531,6 +533,17 @@ async function buildSocialPerformanceSummary({ collections, missingAccounts, dat
   const editorial = await editorialQuality(socialEditorialDocuments(rows, dateRange), "social", {
     complete: !missingAccounts.length && !collectionErrors.length && !collections.some(row => row.paginationCapped),
   });
+  const labelEvidence = new Map();
+  for (const row of rows) {
+    if (row.platform !== "instagram" || !row.isExternal || row.errorMessage || trim(row.status).toLowerCase() !== "published" || !row.platformPostId) continue;
+    const date = safeDate(row.observedPublishedAt || "");
+    if (!date || isoDate(date) < dateRange.fromDate || isoDate(date) > dateRange.toDate) continue;
+    const old = labelEvidence.get(row.platformPostId);
+    const value = typeof row.providerAiLabel === "boolean" ? row.providerAiLabel : null;
+    labelEvidence.set(row.platformPostId, old === undefined ? value : old === value ? value : null);
+  }
+  const labels = [...labelEvidence.values()];
+  editorial.nativeLabelObservations = { platform: "instagram", publishedSamples: labels.length, labelled: labels.filter(v => v === true).length, notLabelled: labels.filter(v => v === false).length, unknown: labels.filter(v => v === null).length, recommendationEligibility: "not_reported" };
   editorial.period = dateRange;
   editorial.comparisonScope = JSON.stringify([config.source, collections.map(row => [row.accountId, row.platform].join(":")).sort()]);
   editorial.sourceRows = rows.length;
