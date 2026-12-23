@@ -1,3 +1,4 @@
+import { loadSocialEditorialFeedback } from "../../content-quality/socialEditorialFeedback.js";
 import { appendSocialDisclosure, GENERATED_VIDEO_DISCLOSURE } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { randomBytes } from "node:crypto";
@@ -2009,6 +2010,7 @@ async function runPublishJobImpl({
       finishedRenderRepairContext: failedRenderReplacement?.repairContext || "",
       requiredTopic,
       visualHistory: getRecentBlotatoVisualHistory(),
+      performanceFeedback: await loadSocialEditorialFeedback("video"),
     };
     const maxQualityAttempts = positiveIntEnv("BLOTATO_QUALITY_RETRY_ATTEMPTS", 3, 5);
     const qualityAttempts = [];
