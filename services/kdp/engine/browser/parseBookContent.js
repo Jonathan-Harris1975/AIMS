@@ -35,7 +35,7 @@
   return {
     isbn:
       readHidden('print-isbn-free-isbn', ['data[view][free_isbn]']) ||
-      readHidden('', ['data[print_book][owner_isbn]', 'data[print_book][csp_isbn]']),
+      readHidden('', ['data[print_book][owner_isbn]', 'data[print_book][csp_isbn]', 'data[hardcover_book][owner_isbn]']),
     imprint:
       readHidden('print-isbn-free-imprint', ['data[view][free_imprint]']) ||
       readHidden('', [
