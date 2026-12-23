@@ -1,5 +1,6 @@
+import { loadSocialEditorialFeedback } from "../../content-quality/socialEditorialFeedback.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
-import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
+import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE, zernioImageDisclosure, adaptSocialCopy, quizMediaStatus } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { readFileSync } from "node:fs";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
@@ -1230,7 +1231,13 @@ export async function scheduleToZernio({
     content: post.content,
     scheduledFor: effectiveScheduledDateTime.replace(" ", "T"),
     timezone: DEFAULT_TIMEZONE,
-    platforms: targetedAccounts.map((account) => ({ platform: account.platform, accountId: account.accountId })),
+    platforms: targetedAccounts.map((account) => {
+      const disclosure = post.imageUrl ? zernioImageDisclosure(account.platform, post.imageStatus) : {};
+      const customContent = adaptSocialCopy(post.content, { platform: account.platform, laneKey });
+      return { platform: account.platform, accountId: account.accountId,
+        ...(customContent !== post.content ? { customContent } : {}),
+        ...(Object.keys(disclosure).length ? { platformSpecificData: disclosure } : {}) };
+    }),
     // Our lane images are served from clean, extensionless URLs (e.g.
     // https://images.jonathan-harris.online/Monday). Zernio's `mediaUrls`
     // shorthand appears to infer media type from the URL itself, which
@@ -1845,6 +1852,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       rssItems: rssContext.items,
       verifiedQuote,
       buildContext,
+      performanceFeedback: await loadSocialEditorialFeedback("image"),
     });
 
     const sessionId = `ZERNIO-${lane.key.toUpperCase()}-${publishDate}`;
@@ -1986,11 +1994,13 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
         lane: laneKey,
         date: publishDate,
         prompt: imagePrompt,
+        ...(laneKey === "monday" && verifiedQuote ? { editorialCard: { quote: verifiedQuote.quote, author: verifiedQuote.author } } : {}),
         fallbackUrl: lane.imageUrl,
         allowFallback: false,
       });
 
-      if (!artwork?.ok || !artwork.publicUrl || artwork.fallback || artwork.imageStatus !== "generated") {
+      const approvedOriginalCard = laneKey === "monday" && artwork?.imageStatus === "deterministic-renderer" && artwork?.source === "verified-quote-card";
+      if (!artwork?.ok || !artwork.publicUrl || artwork.fallback || (artwork.imageStatus !== "generated" && !approvedOriginalCard)) {
         const err = new Error(artwork?.error || `The ${lane.label} lane did not produce a usable image.`);
         err.statusCode = 502;
         err.code = "zernio-daily-artwork-unavailable";
@@ -2369,11 +2379,8 @@ export async function buildAndScheduleDailyLaneAccountVariants(laneKey, options 
       content: variantContent,
       allowDuplicate: true,
     };
-    const gate = runZernioSocialGate({
-      contentType: `zernio-daily-${laneKey}-variant`,
-      laneKey,
-      post: variantPost,
-    });
+    const gate = primaryResult.zernioSocialGate;
+    if (!variantContent || !gate?.ok) throw new Error("Account cross-post requires a reviewed canonical post");
 
     const scheduling = await scheduleToZernio({
       post: variantPost,
@@ -4020,7 +4027,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
           }
           questionImageUrl = questionArtwork.publicUrl;
           questionPost.imageUrl = questionArtwork.publicUrl;
-          questionPost.imageStatus = questionArtwork.imageStatus || (questionArtwork.fallback ? "curated-static-fallback" : "generated");
+          questionPost.imageStatus = quizMediaStatus(questionArtwork);
           if (questionArtwork.fallback && questionArtwork.warning) artworkWarnings.push(questionArtwork.warning);
         }
 
@@ -4054,7 +4061,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
           }
           answerImageUrl = answerArtwork.publicUrl;
           answerPost.imageUrl = answerArtwork.publicUrl;
-          answerPost.imageStatus = answerArtwork.imageStatus || (answerArtwork.fallback ? "curated-static-fallback" : "generated");
+          answerPost.imageStatus = quizMediaStatus(answerArtwork);
           if (answerArtwork.fallback && answerArtwork.warning) artworkWarnings.push(answerArtwork.warning);
         }
       }
