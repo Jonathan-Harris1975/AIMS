@@ -113,7 +113,23 @@ export async function publishGuardedKindleOptimisation(request: PublishBookReque
     if (!saved.saved || saved.errors.length) {
       return { titleId, format: 'kindle', dryRun: false, published: false, steps, errors: saved.errors }
     }
-    await openExact('pricing')
+    const requireContinuation = async (step: 'content' | 'pricing') => {
+      try {
+        await page.waitForURL(url => exactSetupStep(url.href, titleId, step), { timeout: 20_000 })
+      } catch {
+        if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+        throw new KdpClientError('The Kindle wizard did not continue to the exact expected step.', 'metadata_setup_route_mismatch')
+      }
+      if (!exactSetupStep(page.url(), titleId, step)) {
+        throw new KdpClientError('The Kindle wizard did not continue to the exact expected step.', 'metadata_setup_route_mismatch')
+      }
+    }
+    // Follow KDP's documented wizard rather than jumping directly to pricing.
+    // No content, rights, release or pricing edit is performed.
+    await requireContinuation('content')
+    await click(page, 'save')
+    steps.push({ step: 'continue-content', success: true, errors: [] })
+    await requireContinuation('pricing')
     await click(page, 'publish')
     // This records only the button action. Reconciliation must observe a
     // separate signed-in provider transition before accepting changed keywords.
