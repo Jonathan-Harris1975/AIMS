@@ -396,3 +396,43 @@ test('unavailable drift probe cannot mask the guarded price failure', async () =
     error => error.code === 'pricing_other_marketplace_changed' && error.storefrontPriceProbe === undefined)
   assert.equal(p.clicks(), 0)
 })
+
+
+test('only explicit UK-primary conversion linkage in both price inspections permits foreign drift', async () => {
+  for (const scenario of ['linked', 'unknown-before', 'unknown-after', 'out-of-band', 'non-price-drift']) {
+    const p = guardedPage({ changeOtherPrice: true })
+    const use = p.deps.usePage
+    p.deps.usePage = fn => use(page => {
+      const evaluate = page.evaluate
+      page.evaluate = async script => {
+        const filled = p.fills() > 0
+        if (typeof script !== 'function') {
+          const result = await evaluate(script)
+          if (filled && scenario === 'out-of-band') result.prices.DE = '99.99'
+          if (filled && scenario === 'non-price-drift') result.territory = 'individual'
+          return result
+        }
+        const controls = [
+          { marketplace: 'UK', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: 'primary' },
+          { marketplace: 'DE', count: 1, visible: true, editable: true, disabled: false,
+            providerPricingMode: scenario === 'unknown-before' && !filled || scenario === 'unknown-after' && filled ? 'unverified' : 'linked_uk' },
+        ]
+        return controls
+      }
+      return fn(page)
+    })
+    let durable = false
+    p.intent.recordLinkedConversions = async rows => { assert.equal(rows[0].marketplace, 'DE'); assert.equal(p.clicks(), 0); durable = true }
+    if (scenario === 'linked') {
+      const result = await publishGuardedUkKindlePrice(p.intent, p.deps)
+      assert.equal(result.published, true)
+      assert.equal(result.linkedConversions[0].marketplace, 'DE')
+      assert.equal(result.linkedConversions[0].afterMinor, 689)
+      assert.equal(durable, true)
+      assert.equal(p.clicks(), 1)
+    } else {
+      await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => error.code === 'pricing_other_marketplace_changed')
+      assert.equal(p.clicks(), 0)
+    }
+  }
+})
