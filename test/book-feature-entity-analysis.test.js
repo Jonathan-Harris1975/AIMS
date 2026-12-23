@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyseCandidateContext } from "../services/outreach/bookFeature/entityAnalysis.js";
+import { analyseCandidateContext, entityAnalysisLimits } from "../services/outreach/bookFeature/entityAnalysis.js";
+import { BOOK_FEATURE_OUTPUT_INVALID } from "../services/outreach/bookFeature/entityOutputDiagnostics.js";
 
 const candidates = [{ name: "Acme Group", occurrences: [{ pdfPage: 7, offset: 104,
   passage: "Acme Group was discussed as a historical example, and the author criticised its approach." }] }];
@@ -93,6 +94,15 @@ test("context analysis makes one bounded schema repair without weakening validat
   } });
   assert.equal(requests, 2);
   assert.equal(result.entities[0].entityType, "company");
+});
+
+test("entity analysis stops at the exported repair limit for a permanently invalid batch", async () => {
+  let calls = 0;
+  await assert.rejects(analyseCandidateContext(candidates, { request: async () => {
+    calls++;
+    return { content: "{invalid" };
+  } }), { code: BOOK_FEATURE_OUTPUT_INVALID, reason: "invalid_json" });
+  assert.equal(calls, 1 + entityAnalysisLimits.maxOutputRepairsPerBatch);
 });
 
 test("entity analysis distinguishes evidence, provider and output failures", async () => {

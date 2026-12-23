@@ -87,6 +87,10 @@ function validateBatchResult(raw, inputs, batchOrdinal) {
   return rows;
 }
 
+export const entityAnalysisLimits = Object.freeze({ maxCandidatesPerRequest: MAX_CANDIDATES_PER_REQUEST,
+  maxCandidatesPerManuscript: MAX_CANDIDATES_PER_MANUSCRIPT, maxPassageLength: MAX_PASSAGE_LENGTH,
+  maxOutputRepairsPerBatch: 1 });
+
 async function classifyBatch(inputs, batchOrdinal, { request = resilientRequest } = {}) {
   const requestBatch = async (repairReason = null) => {
     let response;
@@ -130,20 +134,17 @@ async function classifyBatch(inputs, batchOrdinal, { request = resilientRequest 
     return response;
   };
 
-  const validate = (response) => {
+  const validate = (response) => validateBatchResult(response?.content, inputs, batchOrdinal);
+  const maxRepairs = entityAnalysisLimits.maxOutputRepairsPerBatch;
+  let repairReason = null;
+  for (let attempt = 0; ; attempt += 1) {
     try {
-      return validateBatchResult(response?.content, inputs, batchOrdinal);
+      return validate(await requestBatch(repairReason));
     } catch (error) {
-      if (error?.code === BOOK_FEATURE_OUTPUT_INVALID) throw error;
-      throw invalidOutput("validation_error", batchOrdinal);
+      if (error?.code !== BOOK_FEATURE_OUTPUT_INVALID) throw error;
+      if (attempt >= maxRepairs) throw error;
+      repairReason = error.reason;
     }
-  };
-
-  try {
-    return validate(await requestBatch());
-  } catch (error) {
-    if (error?.code !== BOOK_FEATURE_OUTPUT_INVALID) throw error;
-    return validate(await requestBatch(error.reason));
   }
 }
 
@@ -161,7 +162,3 @@ export async function analyseCandidateContext(candidates, options = {}) {
   }
   return { entities, classification: "context_classified_identity_unverified", batches: Math.ceil(prepared.length / MAX_CANDIDATES_PER_REQUEST) };
 }
-
-export const entityAnalysisLimits = Object.freeze({ maxCandidatesPerRequest: MAX_CANDIDATES_PER_REQUEST,
-  maxCandidatesPerManuscript: MAX_CANDIDATES_PER_MANUSCRIPT, maxPassageLength: MAX_PASSAGE_LENGTH,
-  maxOutputRepairsPerBatch: 1 });
