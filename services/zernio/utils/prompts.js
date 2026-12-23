@@ -28,7 +28,7 @@ function renderRssBlock(rssItems = []) {
 
 const BRAND_VOICE = buildZernioPersona();
 
-export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [], verifiedQuote = null, buildContext = "" }) {
+export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [], verifiedQuote = null, buildContext = "", performanceFeedback = "" }) {
   const laneGuidance = {
     monday: `Write a Monday post built around the verified quote supplied below.
 Use the exact quote and author once only. Do not alter, British-localise, paraphrase, repeat, retype, modernise, or "correct" any word, punctuation, dash, spelling, or \
@@ -107,6 +107,9 @@ Publish date: ${publishDate}
 Task:
 ${laneGuidance[lane.key]}
 
+Audience evidence for opening style only (never factual source material):
+${performanceFeedback || "No eligible recent audience evidence."}
+
 Recent lane history to avoid repeating:
 ${renderHistoryBlock(history)}
 
@@ -150,61 +153,9 @@ Output rules:
   };
 }
 
-// ------------------------------------------------------------
-// Account-specific post variants
-// ------------------------------------------------------------
-// Deterministic (no LLM call) light rewrite used when the same canonical
-// post is cross-posted to more than one account/category, so secondary
-// accounts do not publish byte-identical copy. Kept intentionally simple
-// and dependency-free: swap a small set of safe synonyms and vary the
-// opening/closing framing based on a stable per-account seed, rather than
-// generating wholly new copy (which would need a second LLM round trip and
-// risk drifting off the reviewed, gate-passed canonical content).
-const VARIANT_SYNONYMS = [
-  [/\bhelps\b/gi, "makes it easier to"],
-  [/\bshows\b/gi, "makes clear"],
-  [/\buses\b/gi, "relies on"],
-  [/\bbuild\b/gi, "put together"],
-  [/\bstart\b/gi, "begin"],
-  [/\bquickly\b/gi, "fast"],
-  [/\bimportant\b/gi, "worth knowing"],
-];
-
-const VARIANT_OPENERS = [
-  "",
-  "Worth repeating for a different crowd: ",
-  "Cross-posting this because it holds up here too: ",
-];
-
-function stableSeed(value = "") {
-  let hash = 0;
-  for (const char of String(value || "")) hash = ((hash * 31) + char.charCodeAt(0)) >>> 0;
-  return hash;
-}
-
-/**
- * Produce a light, deterministic rewrite of an already-approved post for a
- * secondary account, so cross-posted content is not byte-identical.
- *
- * @param {string} canonicalContent - The reviewed, gate-passed post content.
- * @param {object} [options]
- * @param {number} [options.variantIndex] - 1-based index among secondary accounts.
- * @param {string} [options.accountLabel] - Category/account name, used as part of the seed.
- */
-export function buildAccountVariant(canonicalContent = "", { variantIndex = 1, accountLabel = "" } = {}) {
-  let text = String(canonicalContent || "");
-  const seed = stableSeed(`${accountLabel}:${variantIndex}`);
-
-  VARIANT_SYNONYMS.forEach(([pattern, replacement], index) => {
-    // Only apply roughly half of the available swaps, chosen deterministically
-    // per account, so different accounts don't all get identical rewrites.
-    if ((seed + index) % 2 === 0) text = text.replace(pattern, replacement);
-  });
-
-  const opener = VARIANT_OPENERS[seed % VARIANT_OPENERS.length];
-  if (opener && !text.startsWith(opener)) text = `${opener}${text}`;
-
-  return text;
+// Unspecified account audiences share approved copy; do not invent superficial rewrites.
+export function buildAccountVariant(canonicalContent = "") {
+  return String(canonicalContent || "");
 }
 
 export function buildQuizPrompt({ questionDate, answerDate, history = [], format = "standard" }) {
