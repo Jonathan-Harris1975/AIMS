@@ -11,7 +11,8 @@ function clean(value) {
 }
 
 export function verifyPrintIdentity({ book, format, job, kdp, retail, hasPurchaseControl }) {
-  if (!book || !["paperback", "hardcover"].includes(format) || !job?.titleId || !kdp) return false;
+  if (!book || !["paperback", "hardcover"].includes(format) || !job?.titleId || !kdp ||
+      kdp.titleId !== job.titleId || kdp.format !== format) return false;
   const isbn = String(job.isbn || "").replace(/[-\s]/g, "");
   if (!/^(97[89])\d{10}$/.test(isbn)) return false;
   if (String(kdp.isbn || "").replace(/[-\s]/g, "") !== isbn) return false;
