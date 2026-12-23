@@ -1,3 +1,4 @@
+import { SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
 import { warn } from "../../../logger.js";
 import { AMERICAN_TO_BRITISH } from "../../content-quality/brandLexicon.js";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
@@ -450,6 +451,8 @@ exact failures:\n${previousDefects.map((item) => `- ${item}`).join("\n") ||
 
 You create short-form video packs for Jonathan Harris, an AI author and podcast host.
 ${jonathanVoicePrompt({ format: "short-form social video", includeArgumentArc: false })}
+
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 # Role — Human-centred Shorts Creative Director
 You design the complete short as one continuous mini-story before writing individual scenes. You write narration-driven, voiceover-based AI short-form video scripts. Jonathan \
