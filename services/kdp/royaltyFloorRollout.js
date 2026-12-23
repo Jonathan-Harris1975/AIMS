@@ -7,7 +7,7 @@ import { publishGuardedUkKindlePrice, KdpGuardedPricePreflightError } from './en
 import { isCompleteKdpMetadataSnapshot } from './engine/metadataStore.ts';
 import { auditPublicCatalogue } from './publicListingAudit.js';
 import { currentKdpPrice } from './metadataValues.js';
-import { isKdp70RoyaltyPlan, parseKdpUkPriceMinor, uk70RoyaltyFloorMinor, uk70RoyaltyPriceRange, validateKdpPriceChanges } from './engine/kdpPriceRules.ts';
+import { isKdp70RoyaltyPlan, parseKdpUkPriceMinor, parseKdpPriceMinorUnits, uk70RoyaltyFloorMinor, uk70RoyaltyPriceRange, validateKdpPriceChanges } from './engine/kdpPriceRules.ts';
 
 const LEDGER_KEY = 'pricing/royalty-floor/ledger.json';
 const REPORT_KEY = 'pricing/royalty-floor/latest.json';
@@ -177,7 +177,9 @@ export async function reconcileRoyaltyFloor({
       try {
         const current = await sync(row.titleId, 'kindle', row.asin);
         const price = confirmedPrice(current, row);
-        if (!price || price.price < price.floor || price.price !== entry.targetMinor) {
+        const linkedMatch = !entry.linkedConversions || entry.linkedConversions.every(row =>
+          Number.isSafeInteger(row.afterMinor) && parseKdpPriceMinorUnits(String(current?.prices?.[row.marketplace] || '')) === row.afterMinor);
+        if (!price || price.price < price.floor || price.price !== entry.targetMinor || !linkedMatch) {
           results.push({ titleId: row.titleId, status: 'awaiting_signed_in_price' }); continue;
         }
         const book = (await catalogue()).find((item) => item.asin.toUpperCase() === row.asin);
@@ -256,9 +258,14 @@ export async function reconcileRoyaltyFloor({
             await persist();
             try {
               const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title,
-                previousMinor: price.price, targetMinor: price.floor });
+                previousMinor: price.price, targetMinor: price.floor,
+                recordLinkedConversions: async conversions => {
+                  ledger.entries[row.titleId].linkedConversions = conversions;
+                  await persist();
+                } });
               applied = outcome.published === true && !outcome.errors?.length;
               attempted = true;
+              if (outcome.linkedConversions?.length) ledger.entries[row.titleId].linkedConversions = outcome.linkedConversions;
               ledger.entries[row.titleId].status = applied ? 'submitted' : 'submission_uncertain';
               if (!applied) ledger.entries[row.titleId].errorCode = 'submission_not_confirmed';
             } catch (error) {
