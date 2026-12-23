@@ -74,6 +74,27 @@ test("untrusted manuscript instructions are explicitly framed as evidence in the
   } });
 });
 
+test("context analysis makes one bounded schema repair without weakening validation", async () => {
+  let requests = 0;
+  let originalInput;
+  const result = await analyseCandidateContext(candidates, { request: async (_route, options) => {
+    requests++;
+    const input = JSON.parse(options.messages[1].content);
+    if (requests === 1) {
+      originalInput = input;
+      return { content: JSON.stringify({ entities: [{ id: input.entities[0].id, entityType: "organisation",
+        sentiment: "critical", mentionType: "historical", confidence: 91, rationale: "Supported classification." }] }) };
+    }
+    assert.deepEqual(input, originalInput);
+    assert.match(options.messages[0].content, /fixed validation reason "invalid_entity_type"/);
+    assert.match(options.messages[0].content, /entityType must be exactly one of: company, product/);
+    return { content: JSON.stringify({ entities: [{ id: input.entities[0].id, entityType: "company",
+      sentiment: "critical", mentionType: "historical", confidence: 91, rationale: "Supported classification." }] }) };
+  } });
+  assert.equal(requests, 2);
+  assert.equal(result.entities[0].entityType, "company");
+});
+
 test("entity analysis distinguishes evidence, provider and output failures", async () => {
   await assert.rejects(analyseCandidateContext([{ name: "Acme Group", occurrences: [] }], {
     request: async () => assert.fail("Invalid evidence must not reach the provider."),
@@ -128,8 +149,10 @@ test("malformed later entity batch keeps bounded attempts and reports the batch 
     calls++;
     assert.equal(options.maxRetries, 0);
     const { entities } = JSON.parse(options.messages[1].content);
-    return { content: calls === 2 ? null : { entities: entities.map(({ id }) => ({ id, entityType: "company",
-      sentiment: "neutral", mentionType: "mentioned", confidence: 75, rationale: "Supported classification." })) } };
+    return { content: calls === 2 || calls === 3 ? null : { entities: entities.map(({ id }) => ({
+      id, entityType: "company", sentiment: "neutral", mentionType: "mentioned", confidence: 75,
+      rationale: "Supported classification.",
+    })) } };
   } }), { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID", reason: "invalid_json", batchOrdinal: 2, rowOrdinal: null });
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });
