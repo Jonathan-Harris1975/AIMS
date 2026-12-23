@@ -19,7 +19,7 @@ const job = (changes = {}) => ({
   updatedAt: "2026-11-14 20:00:00", isbn: null, ...changes,
 });
 const remote = (changes = {}) => ({
-  title: book.title, isbn: "9781234567897", publishingStatus: "In Review", ...changes,
+  titleId: "AC0123456789", format: "paperback", title: book.title, isbn: "9781234567897", publishingStatus: "In Review", ...changes,
 });
 
 test("KDP reports Bookshelf snapshots need no HTML page scans", () => {
@@ -63,9 +63,9 @@ test("interrupted KDP submission is reconciled to submitted without a second Pub
   assert.equal(output.recovered, 1);
   assert.equal(output.pending, 0);
   assert.equal(output.results[0].status, "submission_reconciled");
-  assert.equal(writes[0][3].state, "submitted");
-  assert.equal(writes[0][3].titleId, "AC0123456789");
-  assert.deepEqual(writes[1], ["edition",7,"paperback","submitted","9781234567897"]);
+  assert.deepEqual(writes[0], ["edition",7,"paperback","submitted","9781234567897"]);
+  assert.equal(writes[1][3].state, "submitted");
+  assert.equal(writes[1][3].titleId, "AC0123456789");
 });
 
 test("KDP draft is resumed only after the 36-hour remote-grace period", async () => {
@@ -118,4 +118,17 @@ test("D1 SQLite timestamps are interpreted as UTC for retry/backoff safety", () 
   assert.equal(parsePrintDatabaseTime("2026-11-17T17:22:00Z"),
     Date.parse("2026-11-17T17:22:00Z"));
   assert.ok(Number.isNaN(parsePrintDatabaseTime(null)));
+});
+
+
+test("reconciliation remains uncertain when edition persistence fails or remote format conflicts", async () => {
+  let saved = 0;
+  const options = { list: async () => [job()], read: async () => remote(),
+    save: async () => { saved++; }, write: async () => { throw new Error("D1 unavailable"); } };
+  assert.equal((await reconcileInterruptedPrintJobs([book], shelf, options)).pending, 1);
+  assert.equal(saved, 0);
+  const wrong = await reconcileInterruptedPrintJobs([book], shelf, { ...options,
+    read: async () => remote({ format: "hardcover" }) });
+  assert.equal(wrong.results[0].status, "remote_identity_or_isbn_unverified");
+  assert.equal(saved, 0);
 });
