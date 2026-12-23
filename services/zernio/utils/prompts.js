@@ -1,3 +1,4 @@
+import { SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
 import { buildZernioPersona } from "../../script/utils/toneSetter.js";
 import { britishEnglishPromptGuidance } from "../../content-quality/britishEnglish.js";
 import { ZERNIO_POST_MAX_CHARACTERS } from "./config.js";
@@ -27,7 +28,8 @@ function renderRssBlock(rssItems = []) {
 
 const BRAND_VOICE = buildZernioPersona();
 
-export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [], verifiedQuote = null, buildContext = "" }) {
+export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [],
+  verifiedQuote = null, buildContext = "", performanceFeedback = "" }) {
   const laneGuidance = {
     monday: `Write a Monday post built around the verified quote supplied below.
 Use the exact quote and author once only. Do not alter, British-localise, paraphrase, repeat, retype, modernise, or "correct" any word, punctuation, dash, spelling, or \
@@ -91,6 +93,7 @@ Content target: 100 to 160 words.`,
 
   return {
     system: `${BRAND_VOICE}
+${SOCIAL_EDITORIAL_GUIDANCE}
 Return valid JSON only with exactly these keys: title, topic, content, firstComment, sourceUrls${lane.key === "sunday" ? ", spotlightPerson" : ""}.
 No extra keys.
 Every value must be a plain string except sourceUrls, which must be an array of exact URLs from the supplied RSS context.
@@ -104,6 +107,9 @@ Publish date: ${publishDate}
 
 Task:
 ${laneGuidance[lane.key]}
+
+Audience evidence for opening style only (never factual source material):
+${performanceFeedback || "No eligible recent audience evidence."}
 
 Recent lane history to avoid repeating:
 ${renderHistoryBlock(history)}
@@ -148,61 +154,9 @@ Output rules:
   };
 }
 
-// ------------------------------------------------------------
-// Account-specific post variants
-// ------------------------------------------------------------
-// Deterministic (no LLM call) light rewrite used when the same canonical
-// post is cross-posted to more than one account/category, so secondary
-// accounts do not publish byte-identical copy. Kept intentionally simple
-// and dependency-free: swap a small set of safe synonyms and vary the
-// opening/closing framing based on a stable per-account seed, rather than
-// generating wholly new copy (which would need a second LLM round trip and
-// risk drifting off the reviewed, gate-passed canonical content).
-const VARIANT_SYNONYMS = [
-  [/\bhelps\b/gi, "makes it easier to"],
-  [/\bshows\b/gi, "makes clear"],
-  [/\buses\b/gi, "relies on"],
-  [/\bbuild\b/gi, "put together"],
-  [/\bstart\b/gi, "begin"],
-  [/\bquickly\b/gi, "fast"],
-  [/\bimportant\b/gi, "worth knowing"],
-];
-
-const VARIANT_OPENERS = [
-  "",
-  "Worth repeating for a different crowd: ",
-  "Cross-posting this because it holds up here too: ",
-];
-
-function stableSeed(value = "") {
-  let hash = 0;
-  for (const char of String(value || "")) hash = ((hash * 31) + char.charCodeAt(0)) >>> 0;
-  return hash;
-}
-
-/**
- * Produce a light, deterministic rewrite of an already-approved post for a
- * secondary account, so cross-posted content is not byte-identical.
- *
- * @param {string} canonicalContent - The reviewed, gate-passed post content.
- * @param {object} [options]
- * @param {number} [options.variantIndex] - 1-based index among secondary accounts.
- * @param {string} [options.accountLabel] - Category/account name, used as part of the seed.
- */
-export function buildAccountVariant(canonicalContent = "", { variantIndex = 1, accountLabel = "" } = {}) {
-  let text = String(canonicalContent || "");
-  const seed = stableSeed(`${accountLabel}:${variantIndex}`);
-
-  VARIANT_SYNONYMS.forEach(([pattern, replacement], index) => {
-    // Only apply roughly half of the available swaps, chosen deterministically
-    // per account, so different accounts don't all get identical rewrites.
-    if ((seed + index) % 2 === 0) text = text.replace(pattern, replacement);
-  });
-
-  const opener = VARIANT_OPENERS[seed % VARIANT_OPENERS.length];
-  if (opener && !text.startsWith(opener)) text = `${opener}${text}`;
-
-  return text;
+// Unspecified account audiences share approved copy; do not invent superficial rewrites.
+export function buildAccountVariant(canonicalContent = "") {
+  return String(canonicalContent || "");
 }
 
 export function buildQuizPrompt({ questionDate, answerDate, history = [], format = "standard" }) {
@@ -214,6 +168,7 @@ export function buildQuizPrompt({ questionDate, answerDate, history = [], format
   }[format] || "Use the standard knowledge-check format: ask one direct practical question, then four parallel A)–D) options.";
   return {
     system: `${BRAND_VOICE}
+${SOCIAL_EDITORIAL_GUIDANCE}
 Return valid JSON only with exactly these keys: topic, questionTitle, questionContent, answerTitle, answerContent.
 No extra keys.
 Every value must be a plain string.
@@ -296,6 +251,7 @@ export function buildEbookPostPrompt({ day, publishDate, featuredBook }) {
 
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 Additional ebook-post rules:
 - ${britishEnglishPromptGuidance()}
@@ -365,6 +321,7 @@ export function buildPodcastPromoPrompt({ publishDate, episode = {} } = {}) {
   return {
     system: [
       buildZernioPersona(),
+      SOCIAL_EDITORIAL_GUIDANCE,
       "Write the existing Thursday social advertisement for Turing's Torch: AI Weekly.",
       "This is not a podcast performance. Do not write voiceover, spoken script, narration, dialogue or text-to-speech instructions.",
       "The podcast audio identity belongs solely to the production pipeline. Never synthesise or replace the show voice.",
@@ -420,6 +377,7 @@ export function buildMiniSeriesResearchPrompt({
 } = {}) {
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are the Research Panel for Jonathan Harris's weekly Zernio topical mini-series.
 Your job is editorial selection, not content generation.
@@ -481,6 +439,7 @@ JSON only.`,
 export function buildMiniSeriesThemePrompt({ weekStartDate, research = {}, sourceItems = [], requiredTopic = "", editorialContext = "" } = {}) {
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are the Articles Theme Panel for Jonathan Harris's weekly Zernio mini-series.
 The Research Panel has already approved the topic. Turn it into one coherent social editorial series.
@@ -534,6 +493,7 @@ export function buildMiniSeriesPostPrompt({ weekStartDate, series = {}, postPlan
   const relevantSources = sourceItems.filter((item) => relevantUrls.includes(item.link));
   return {
     system: `${buildZernioPersona()}
+${SOCIAL_EDITORIAL_GUIDANCE}
 
 You are writing one post in Jonathan Harris's weekly topical Zernio mini-series.
 Write in British English with Jonathan's practical, sceptical, no-hype AI voice.

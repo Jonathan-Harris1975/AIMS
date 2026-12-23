@@ -53,6 +53,8 @@ export const THRESHOLDS = Object.freeze({
     // to more than one account/category is treated as an accidental duplicate.
     // OB-001 / BSC-OB-002.
     dedupeWindowHours: num("ZERNIO_CROSSPOST_DEDUPE_HOURS", 48),
+    // Advisory only: substantial repeated phrasing in distinct queued posts.
+    socialPhraseOverlapAdvisory: 0.70,
     // Number of Zernio queue pages scanned when checking for duplicates.
     queueGuardLookbackPages: Math.max(1, num("ZERNIO_QUEUE_GUARD_LOOKBACK_PAGES", 2)),
   }),

@@ -93,7 +93,7 @@ letter-spacing:.08em;text-transform:uppercase;color:#94a3b8}
         ""}<footer class="footer"><span>${esc(footer)}</span><span class="brand">Jonathan Harris</span></footer></main></body></html>`;
 }
 
-export async function renderQuizCardPng(card = {}, { signal } = {}) {
+export async function renderSocialCardPng(html, { signal, verifyFit = false } = {}) {
   const executablePath = chromiumExecutable();
   if (!executablePath) throw new Error("Chromium executable not found for deterministic quiz artwork");
   if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error("Quiz rendering aborted");
@@ -107,13 +107,19 @@ export async function renderQuizCardPng(card = {}, { signal } = {}) {
   signal?.addEventListener?.("abort", onAbort, { once: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1080, height: 1080 }, deviceScaleFactor: 1 });
-    await page.setContent(buildQuizCardHtml(card), { waitUntil: "load", timeout: 30_000 });
+    await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
+    if (verifyFit && !(await page.evaluate(() => [...document.querySelectorAll("main, blockquote, cite, footer")]
+      .every(el => el.scrollHeight <= el.clientHeight + 1 && el.getBoundingClientRect().bottom <= 1080)))) {
+      throw new Error("Editorial card does not fit");
+    }
     return await page.screenshot({ type: "png", fullPage: false, animations: "disabled" });
   } finally {
     signal?.removeEventListener?.("abort", onAbort);
     await browser.close().catch(() => {});
   }
 }
+
+export function renderQuizCardPng(card = {}, options = {}) { return renderSocialCardPng(buildQuizCardHtml(card), options); }
 
 export const __quizCardRendererTestHooks = { chromiumExecutable, normaliseOptions };
 export default { buildQuizCardHtml, renderQuizCardPng };

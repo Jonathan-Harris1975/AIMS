@@ -1,3 +1,5 @@
+import { renderSocialCardPng } from "./utils/quizCardRenderer.js";
+import { buildVerifiedQuoteCard } from "./utils/quoteCard.js";
 // services/artwork/createSocialArtwork.js
 
 import { info, warn, error, debug } from "../../logger.js";
@@ -70,12 +72,24 @@ export async function createSocialArtwork({
   lane = "social",
   fallbackUrl = "",
   allowFallback = false,
+  editorialCard = null,
 } = {}) {
   const safeSession = cleanPart(sessionId || `${lane}-${Date.now()}`);
   const safeLane = cleanPart(lane || "social").toLowerCase();
 
   try {
     debug("artwork.social.start", { sessionId: safeSession, lane: safeLane });
+    if (safeLane === "monday" && editorialCard) {
+      try {
+        const html = buildVerifiedQuoteCard(editorialCard);
+        const buffer = await runArtworkTask(signal => renderSocialCardPng(html, { signal, verifyFit: true }), 60_000, "Verified quote card render");
+        const key = `zernio/${safeLane}/${safeSession}-quote.png`;
+        const publicUrl = await uploadApprovedSocialArtwork(key, { buffer, mimeType: "image/png" }, safeSession, safeLane);
+        return { ok: true, key, publicUrl, fallback: false, imageStatus: "deterministic-renderer", source: "verified-quote-card" };
+      } catch (cardError) {
+        warn("artwork.social.quote_card_unavailable", { sessionId: safeSession, reason: cardError?.message });
+      }
+    }
 
     const base64Data = await runArtworkTask(
       (signal) => generateSocialArtwork(prompt || `Editorial AI social artwork for ${safeLane}`, { date, signal, generationKey: safeSession }),

@@ -1,3 +1,7 @@
+import { loadSocialEditorialFeedback } from "../../content-quality/socialEditorialFeedback.js";
+import { THRESHOLDS } from "../../../config/thresholds.js";
+import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE,
+  zernioImageDisclosure, adaptSocialCopy, quizMediaStatus } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { readFileSync } from "node:fs";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
@@ -468,6 +472,7 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
   return {
     system: [
       "You are repairing one Zernio social post that failed a deterministic production gate.",
+      SOCIAL_EDITORIAL_GUIDANCE,
       "Repair only the failed editorial components while preserving accurate facts, source meaning, British English and Jonathan Harris's direct, sceptical voice.",
       "Return valid JSON only with string keys title, topic, content, firstComment, spotlightPerson and an array of exact sourceUrls from the supplied evidence.",
       "No markdown fences, notes, hashtags or extra keys.",
@@ -1046,6 +1051,10 @@ export async function scheduleToZernio({
   laneKey = "", dedupeWindowHours, idempotencySeed = "", slotClaim = null,
 }) {
   const warnings = [];
+  // Disclose only verified generated artwork; never infer provenance from a URL.
+  if (post?.imageUrl && post.imageStatus === "generated") {
+    post.content = appendSocialDisclosure(post.content, GENERATED_IMAGE_DISCLOSURE, ZERNIO_POST_MAX_CHARACTERS);
+  }
   const scheduleResolution = resolveZernioScheduledDateTime(scheduledDateTime, new Date(), { laneKey });
   const effectiveScheduledDateTime = scheduleResolution.scheduledDateTime;
   if (scheduleResolution.recovered) {
@@ -1172,6 +1181,24 @@ export async function scheduleToZernio({
     };
   }
 
+  // Keep editorial similarity separate from exact provider receipt reconciliation.
+  const repeatedPhrasing = queuedPosts.some(item => {
+    const accountIds = queuedItemAccountIds(item);
+    return targetAccountIds.some(id => accountIds.has(String(id))) &&
+      isWithinDuplicateWindow(item.scheduledFor || item.publishedAt || "", effectiveScheduledDateTime, dedupeWindowHours || ZERNIO_CROSSPOST_DEDUPE_HOURS) &&
+      socialPhraseOverlap(post.content, item.content) >= THRESHOLDS.scheduler.socialPhraseOverlapAdvisory;
+  });
+  if (repeatedPhrasing) {
+    warnings.push("Editorial originality advisory: substantial phrasing overlaps another recent post on a target account.");
+    emitQaEvent({
+      source: `scheduler.dedupe.${laneKey || "unknown"}`,
+      type: "editorial_phrase_overlap",
+      severity: "medium",
+      message: warnings.at(-1),
+      detail: { laneKey, scheduledDateTime: effectiveScheduledDateTime }
+    });
+  }
+
   if (preflightOnly) {
     return {
       scheduled: false,
@@ -1205,7 +1232,13 @@ export async function scheduleToZernio({
     content: post.content,
     scheduledFor: effectiveScheduledDateTime.replace(" ", "T"),
     timezone: DEFAULT_TIMEZONE,
-    platforms: targetedAccounts.map((account) => ({ platform: account.platform, accountId: account.accountId })),
+    platforms: targetedAccounts.map((account) => {
+      const disclosure = post.imageUrl ? zernioImageDisclosure(account.platform, post.imageStatus) : {};
+      const customContent = adaptSocialCopy(post.content, { platform: account.platform, laneKey });
+      return { platform: account.platform, accountId: account.accountId,
+        ...(customContent !== post.content ? { customContent } : {}),
+        ...(Object.keys(disclosure).length ? { platformSpecificData: disclosure } : {}) };
+    }),
     // Our lane images are served from clean, extensionless URLs (e.g.
     // https://images.jonathan-harris.online/Monday). Zernio's `mediaUrls`
     // shorthand appears to infer media type from the URL itself, which
@@ -1820,6 +1853,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       rssItems: rssContext.items,
       verifiedQuote,
       buildContext,
+      performanceFeedback: await loadSocialEditorialFeedback("image"),
     });
 
     const sessionId = `ZERNIO-${lane.key.toUpperCase()}-${publishDate}`;
@@ -1961,11 +1995,13 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
         lane: laneKey,
         date: publishDate,
         prompt: imagePrompt,
+        ...(laneKey === "monday" && verifiedQuote ? { editorialCard: { quote: verifiedQuote.quote, author: verifiedQuote.author } } : {}),
         fallbackUrl: lane.imageUrl,
         allowFallback: false,
       });
 
-      if (!artwork?.ok || !artwork.publicUrl || artwork.fallback || artwork.imageStatus !== "generated") {
+      const approvedOriginalCard = laneKey === "monday" && artwork?.imageStatus === "deterministic-renderer" && artwork?.source === "verified-quote-card";
+      if (!artwork?.ok || !artwork.publicUrl || artwork.fallback || (artwork.imageStatus !== "generated" && !approvedOriginalCard)) {
         const err = new Error(artwork?.error || `The ${lane.label} lane did not produce a usable image.`);
         err.statusCode = 502;
         err.code = "zernio-daily-artwork-unavailable";
@@ -2344,11 +2380,8 @@ export async function buildAndScheduleDailyLaneAccountVariants(laneKey, options 
       content: variantContent,
       allowDuplicate: true,
     };
-    const gate = runZernioSocialGate({
-      contentType: `zernio-daily-${laneKey}-variant`,
-      laneKey,
-      post: variantPost,
-    });
+    const gate = primaryResult.zernioSocialGate;
+    if (!variantContent || !gate?.ok) throw new Error("Account cross-post requires a reviewed canonical post");
 
     const scheduling = await scheduleToZernio({
       post: variantPost,
@@ -2932,6 +2965,7 @@ infrastructure grounded in this part's evidence.",
       }
       item.post.imageUrl = artwork.publicUrl;
       item.artworkStatus = artwork.imageStatus || (artwork.fallback ? "fallback" : "generated");
+      item.post.imageStatus = item.artworkStatus;
       item.artworkWarning = artwork.fallback
         ? (artwork.warning || `Generated artwork for mini-series part ${item.index + 1} was unavailable; a safe fallback image was used.`)
         : "";
@@ -3994,7 +4028,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
           }
           questionImageUrl = questionArtwork.publicUrl;
           questionPost.imageUrl = questionArtwork.publicUrl;
-          questionPost.imageStatus = questionArtwork.imageStatus || (questionArtwork.fallback ? "curated-static-fallback" : "generated");
+          questionPost.imageStatus = quizMediaStatus(questionArtwork);
           if (questionArtwork.fallback && questionArtwork.warning) artworkWarnings.push(questionArtwork.warning);
         }
 
@@ -4028,7 +4062,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
           }
           answerImageUrl = answerArtwork.publicUrl;
           answerPost.imageUrl = answerArtwork.publicUrl;
-          answerPost.imageStatus = answerArtwork.imageStatus || (answerArtwork.fallback ? "curated-static-fallback" : "generated");
+          answerPost.imageStatus = quizMediaStatus(answerArtwork);
           if (answerArtwork.fallback && answerArtwork.warning) artworkWarnings.push(answerArtwork.warning);
         }
       }
