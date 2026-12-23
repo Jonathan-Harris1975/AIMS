@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef, selectAllBookshelfTitles } from '../services/kdp/engine/kdpMetadata.ts';
+import { scanCompleteBookshelf, verifiedRefAsin, assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef, selectAllBookshelfTitles } from '../services/kdp/engine/kdpMetadata.ts';
 
 const source = fs.readFileSync(new URL('../services/kdp/engine/browser/scanBookshelf.js', import.meta.url), 'utf8');
 const edit = (id, format = 'kindle') => `/action/dualbookshelf.editkindledetails/en_US/title-setup/${format}/${id}/details`;
@@ -442,4 +442,27 @@ test('account-wide Bookshelf rejects a view selection that fails to apply', asyn
     locator: () => ({ waitFor: async () => {}, inputValue: async () => 'UNARCHIVED', selectOption: async () => {} }),
   };
   await assert.rejects(selectAllBookshelfTitles(page), { code: 'bookshelf_view_incomplete' });
+});
+
+
+test('incomplete All titles count gets one fresh independent scan, never a partial union', async () => {
+  let scans = 0;
+  const scanShelf = async (_, opts) => {
+    assert.equal(opts.allTitles, true);
+    return { uniqueTitleIds: ++scans === 1 ? 39 : 40, refs: [] };
+  };
+  const count = async () => 40;
+  assert.equal((await scanCompleteBookshelf({}, { scanShelf, readCount: count })).uniqueTitleIds, 40);
+  assert.equal(scans, 2);
+  scans = 0;
+  await assert.rejects(scanCompleteBookshelf({}, { scanShelf: async () => { scans++; return { uniqueTitleIds: 39 }; }, readCount: count }),
+    error => error.code === 'bookshelf_coverage_incomplete');
+  assert.equal(scans, 2);
+});
+
+test('format-specific retail ASINs retain valid numeric print identifiers without weakening Kindle validation', () => {
+  assert.equal(verifiedRefAsin('', '123456789X', 'paperback'), '123456789X');
+  assert.equal(verifiedRefAsin('', '123456789X', 'hardcover'), '123456789X');
+  assert.equal(verifiedRefAsin('', '123456789X', 'kindle'), '');
+  assert.equal(verifiedRefAsin('123456789X', '1234567890', 'hardcover'), '');
 });
