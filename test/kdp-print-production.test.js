@@ -94,7 +94,7 @@ test("AI declaration cannot be guessed: it must match signed-in Kindle fields", 
 test("retail verification demands matching title, print ISBN, separate ASIN and purchase button", () => {
   const book={title:"One Good Book",asin:"B012345678"};
   const job={titleId:"AC1234567890",isbn:"9781234567897"};
-  const kdp={isbn:job.isbn,asin:"123456789X",title:book.title,publishingStatus:"Live"};
+  const kdp={titleId:job.titleId,format:"paperback",isbn:job.isbn,asin:"123456789X",title:book.title,publishingStatus:"Live"};
   const retail={title:book.title,asin:kdp.asin,isbn13:job.isbn,price:"£16.99"};
   const data={book,format:"paperback",job,kdp,retail,hasPurchaseControl:true};
   assert.equal(verifyPrintIdentity(data),true);
