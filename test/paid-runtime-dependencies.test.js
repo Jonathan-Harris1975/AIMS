@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import test from "node:test";
+import { preflightConfig } from "./fixtures/inference-key-fixture.js";
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { makePaidAuthorityVerifier, makePaidR2Transport, makeVerifiedPaidRuntimeOrigin } from "../services/redacted-analysis/paidRuntimeDependencies.js";
 
@@ -98,13 +99,14 @@ test("the data-plane adapter rejects other buckets, paths, commands, mutable wri
 
 test("composed production runtime cannot start without all of its independent boundaries", () => {
   const config = { enabled: true, grant, runtime, expectedWorkspaceId: workspace,
-    dedicatedOpenRouterKey: "demo-not-a-production-token", paidScopedToken: "operator-scope-test-fixture-only-fake",
+    dedicatedOpenRouterKey: "demo-not-a-production-token",
+    keyPreflight: preflightConfig("demo-not-a-production-token", "paid", workspace), paidScopedToken: "operator-scope-test-fixture-only-fake",
     accessKeyId: "1".repeat(32), secretAccessKey: "2".repeat(64),
     authorityPublicKey: trusted.publicKey.export({ format: "pem", type: "spki" }),
     readSigned: async () => assert.fail("startup cannot read attestation or dispatch"),
     verifyPrivateIngress: async () => assert.fail("unmounted startup cannot verify ingress"),
   };
-  for (const overrides of [{ enabled: false }, { readSigned: undefined }, { verifyPrivateIngress: undefined },
+  for (const overrides of [{ enabled: false }, { keyPreflight: undefined }, { readSigned: undefined }, { verifyPrivateIngress: undefined },
     { secretAccessKey: config.paidScopedToken }, { paidScopedToken: config.secretAccessKey }]) {
     assert.equal(makeVerifiedPaidRuntimeOrigin({ ...config, ...overrides }), null);
   }

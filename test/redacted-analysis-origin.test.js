@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { keyInfo, modelRows, preflightConfig } from "./fixtures/inference-key-fixture.js";
 import test from "node:test";
 import { makeRedactedAnalysisOrigin } from "../services/redacted-analysis/privateOrigin.js";
 import { ANALYSE, ENDPOINT_MODEL, ENDPOINT_TAG, MAX_TEXT_BYTES, MODEL, READINESS, SCHEMA } from "../services/redacted-analysis/policy.js";
@@ -42,8 +43,11 @@ function completion(overrides = {}) {
 
 async function fixture(t, options = {}) {
   const calls = [];
+  const config = preflightConfig(DUMMY_KEY, "free");
   const fake = async (url, optionsForFetch) => {
     calls.push({ url, ...optionsForFetch });
+    if (url.endsWith("/api/v1/key")) return Response.json({ data: options.keyInfo ?? keyInfo(config, (options.now ?? (() => NOW))()) });
+    if (url.endsWith("/models/user")) return Response.json({ data: options.models ?? modelRows("free") });
     if (url.endsWith("/endpoints/zdr")) return Response.json({ data: options.zdr ?? [endpoint()] }, { status: options.zdrStatus ?? 200 });
     if (url.includes("/models/")) return Response.json({ data: { id: options.modelId ?? MODEL, endpoints: options.endpoints ?? [endpoint()] } });
     if (url.endsWith("/chat/completions")) {
@@ -56,6 +60,7 @@ async function fixture(t, options = {}) {
     enabled: true,
     scopedToken: SCOPED_TOKEN,
     openRouterKey: DUMMY_KEY,
+    keyPreflight: config,
     verifyPrivateIngress: async ({ peerAddress }) => peerAddress === "127.0.0.1",
     readReleaseAuthority: async () => authority(options.authority),
     transport: fake,
@@ -124,6 +129,7 @@ test("disabled, unavailable or unproven release settings prevent every provider 
     { config: { readReleaseAuthority: undefined }, expected: "unverified" },
     { config: { openRouterKey: SCOPED_TOKEN }, expected: "unverified" },
     { config: { openRouterKey: undefined }, expected: "unverified" },
+    { config: { keyPreflight: undefined }, expected: "unverified" },
     { authority: { privateIngress: false }, expected: "unverified" },
     { authority: { zdrOnly: false }, expected: "unverified" },
     { authority: { broadcastsOff: false }, expected: "unverified" },
@@ -158,22 +164,24 @@ test("oversized, malformed, unacknowledged, extra, nontext, URL and secret input
   assert.equal(service.calls.length, 0);
 });
 
-test("readiness checks public endpoint evidence without transmitting input or auth", async (t) => {
+test("readiness reads public metadata anonymously and key preflight with dedicated key only", async (t) => {
   const service = await fixture(t);
   await expect(service.check(), 200, ready("ready"));
-  assert.equal(service.calls.length, 2);
+  assert.equal(service.calls.length, 4);
   for (const call of service.calls) {
     assert.equal(call.method, "GET");
     assert.equal(call.redirect, "error");
     assert.equal(call.cache, "no-store");
-    assert.deepEqual(call.headers, { Accept: "application/json", "Cache-Control": "no-cache" });
+    const privateRead = call.url.endsWith("/api/v1/key") || call.url.endsWith("/models/user");
+    assert.deepEqual(call.headers, { Accept: "application/json", "Cache-Control": "no-cache",
+      ...(privateRead ? { Authorization: "Bearer " + DUMMY_KEY } : {}) });
     assert.equal(call.body, undefined);
   }
 });
 
 test("provider absence, changed model, paid pricing, non-ZDR, implicit caching and routing ambiguity all fail closed", async (t) => {
   for (const options of [
-    { zdr: [] }, { zdr: [endpoint({ safety_retention: true })] }, { zdr: [endpoint({ safety_retention: undefined })] },
+    { keyInfo: {} }, { models: [] }, { zdr: [] }, { zdr: [endpoint({ safety_retention: true })] }, { zdr: [endpoint({ safety_retention: undefined })] },
     { zdr: [endpoint({ pricing: { prompt: "0", completion: "0", request: "0.01" } })] },
     { zdr: [endpoint({ pricing: { prompt: "0", completion: "0", audio: "0.001" } })] },
     { zdr: [endpoint({ pricing: { prompt: "0", completion: "1" } })] },

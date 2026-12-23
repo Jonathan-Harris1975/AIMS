@@ -81,3 +81,39 @@ behaviour or data-retention guarantees. Any activation change needs the exact pr
 proof, independently verified account settings, authenticated dummy-only end-to-end check,
 fresh before/after zero-cost and retention evidence, and a verified public-origin rejection.
 If any prerequisite cannot be proven, the lane stays off. Do not upload real sensitive data.
+
+### Dedicated inference-key preflight (read only)
+
+OpenRouter support confirmed that a Personal inference key can read its own
+effective policy via the documented [current key endpoint](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)
+and [filtered model list](https://openrouter.ai/docs/api/api-reference/models/list-models-filtered-by-user-provider-preferences-privacy-settings-and-guardrails).
+Run `node scripts/redactedInferencePreflight.js free` or
+`node scripts/redactedInferencePreflight.js paid` **only inside the corresponding
+secured AIMS environment**. The script reads the mode's dedicated
+`AIMS_REDACTED_FREE_PROVIDER_KEY` or `AIMS_REDACTED_PAID_PROVIDER_KEY`, corresponding
+`_WORKSPACE_ID`, `_BUDGET_GUARDRAIL_ID`, and `_PROVIDER_KEY_SHA256` (the SHA-256 of
+the exact independently identified key). Set these from the owner's verified
+inventory, not from a response used to validate itself. Never put the raw key on
+a command line, in a screenshot, terminal output, or a shared environment.
+
+The checks require the exact workspace, non-management inference key, unexpired
+access, both training controls disabled, ZDR required in every documented model
+group, monthly dedicated key cap and named budget within the existing $1 approval,
+correct monthly reset, adequate remaining budget and exact eligible model. The
+effective budget is checked separately, because the currently limiting policy can
+differ from the named monthly assignment. The output contains a fixed status and
+reason only; no IDs, cap values, provider response, secret or prompt is printed.
+No policy-assignment GET (which can create an assignment), management key, model
+request, or configuration write is performed.
+
+The private free origin requires the same readback for readiness and each
+request, in addition to the original independently verified release authority and
+exact public endpoint checks. The paid supervisor and runtime likewise require
+the dedicated inference-key preflight; their signed authority, immutable custody,
+exact endpoint and per-attempt gates are unchanged. A green preflight explicitly
+does **not** authorize release. Filtered models do not establish provider-level
+routing; the key endpoint does not independently prove no Safety Retention,
+I/O logging, discount logging, broadcasts, no BYOK or no tool/plugin data sharing.
+Verify those separately through the existing independent authority and exact
+private ingress tests. Leave both live feature flags disabled until all gates
+pass; no route is opened by the CLI.

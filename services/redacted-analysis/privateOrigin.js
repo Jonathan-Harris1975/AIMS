@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { Readable } from "node:stream";
+import { validPreflightConfig, verifyInferenceKeyPreflight } from "./inferenceKeyPreflight.js";
 import {
   ANALYSE, before, containsCredential, exactKeys, MAX_BODY_BYTES, READINESS, readBoundedJson, REQUEST_DEADLINE_MS,
   runAnalysis, SCHEMA, validAuthority, validText, verifyPublicEndpoint,
@@ -72,6 +73,7 @@ export function makeRedactedAnalysisOrigin({
   enabled = false,
   scopedToken,
   openRouterKey,
+  keyPreflight,
   verifyPrivateIngress,
   readReleaseAuthority,
   transport = globalThis.fetch,
@@ -79,6 +81,7 @@ export function makeRedactedAnalysisOrigin({
 } = {}) {
   const quota = createLocalQuota();
   const configured = () => typeof openRouterKey === "string" && openRouterKey.length >= 20 && openRouterKey !== scopedToken
+    && keyPreflight?.mode === "free" && validPreflightConfig(keyPreflight, openRouterKey)
     && !openRouterKey.startsWith("{{") && typeof readReleaseAuthority === "function" && typeof transport === "function";
   const server = createServer({ maxHeaderSize: 8192, requestTimeout: 16000, headersTimeout: 5000 }, (req, res) => {
     const client = new AbortController();
@@ -133,7 +136,11 @@ export function makeRedactedAnalysisOrigin({
       const proofDeadline = Math.min(deadline, now() + 3500);
       proof = await before(proofDeadline, now, signal, (scope) => readReleaseAuthority({ signal: scope }));
       if (!validAuthority(proof, now())) return off("unverified");
-      if (!await before(proofDeadline, now, signal, (scope) => verifyPublicEndpoint(transport, scope))) return off("unverified");
+      const [publicEndpoint, keyCheck] = await before(proofDeadline, now, signal, (scope) => Promise.all([
+        verifyPublicEndpoint(transport, scope),
+        verifyInferenceKeyPreflight({ config: keyPreflight, key: openRouterKey, transport, signal: scope, now }),
+      ]));
+      if (!publicEndpoint || !keyCheck.passed) return off("unverified");
       if (!validAuthority(proof, now())) return off("unverified");
     } catch {
       return off("unverified");
