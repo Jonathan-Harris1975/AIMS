@@ -155,7 +155,7 @@ test("finished-video QA requires the real decision, not a prohibited likeness or
   const prompt = buildRenderedVideoQaPrompt({ article: { title: "Families check a chatbot link" } });
   assert.match(prompt, /relevant adult viewpoint with concrete, matching action/);
   assert.match(prompt, /Do not require a child or likeness in-frame/);
-  assert.match(prompt, /Generic proxies and\\s+off-topic scenes\\s+(?:are still|remain) defects/);
+  assert.match(prompt, /Generic proxies and\s+off-topic scenes\s+(?:are still|remain) defects/);
   assert.match(prompt, /Hard defects include seriously off-topic visuals/);
 });
 
@@ -172,6 +172,6 @@ test("science stories can earn a payoff from evidence and significance without a
   assert.match(prompt, /For foundational science, physics or theoretical research/);
   assert.match(prompt, /Require a named affected person and practical consequence only when the source establishes one/);
   assert.match(prompt, /do not invent a user, application or downstream impact/);
-  assert.match(prompt, /Generic proxies and off-topic scenes\s+remain defects/);
+  assert.match(prompt, /Generic proxies and\s+off-topic scenes\s+remain defects/);
   assert.match(prompt, /Hard defects include seriously off-topic visuals/);
 });
