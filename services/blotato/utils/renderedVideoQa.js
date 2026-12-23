@@ -280,7 +280,7 @@ fail gibberish, cropped/unreadable captions, accidental logos or image-generated
     "Do not claim those audio qualities were audited by this visual-only review; a separate evidence-based audio review follows.",
     "The first three cells are deliberately sampled from the opening three seconds. Assess the hook as one part of publication readiness: movement, specificity, \
 visual tension, immediate source relevance and whether it stops a rapid scroll.",
-    "0–3 seconds: score visible source-specific action, context-appropriate viewer relevance in the first readable captions, and framing that still works on mute. A generic worker at a desk and an \
+    "0–3 seconds: score source-specific action, evidence or setting, and context-appropriate viewer relevance in the first readable captions, and framing that still works on mute. A generic worker at a desk and an \
     abstract command are weak even if the captions are technically legible. Do not infer actual motion between stills.",
     "3–15 seconds: look for the next meaningful story beat in observed captions and visuals. For operational stories, this may be a distinct consequence, check, comparison or \
     decision. For foundational science, physics or theoretical research, it may be the research question, evidence or result and why it matters. Do not require an immediate \
