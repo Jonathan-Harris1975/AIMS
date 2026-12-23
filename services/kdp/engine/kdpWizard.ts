@@ -68,8 +68,8 @@ export async function clickSaveAndContinue(page: Page): Promise<string> {
 /** Existing Kindle metadata path: acknowledge no overlays and never force the click. */
 export async function clickExactKindleMetadataAction(page: Page, kind: 'save' | 'publish'): Promise<string> {
   const labels = kind === 'save'
-    ? [/^Save as Draft$/i, /^Save Changes$/i, /^Save$/i, /^Save and Continue$/i]
-    : [/^(?:Publish|Save and Publish|Publish Your Kindle eBook)$/i]
+    ? [/^Save and Continue$/i]
+    : [/^Publish Your Kindle eBook$/i]
   for (const label of labels) {
     const options = page.getByRole('button', { name: label })
     const eligible: number[] = []
