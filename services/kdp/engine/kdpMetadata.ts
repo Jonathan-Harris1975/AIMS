@@ -734,7 +734,6 @@ export async function scanCompleteBookshelf(action: Page, {
     assertBookshelfCoverage(scan.uniqueTitleIds, count)
     return scan
   }
-  throw new KdpClientError('KDP Bookshelf inventory could not be verified.', 'bookshelf_coverage_incomplete')
 }
 
 export function assertBookshelfCoverage(uniqueTitleIds: number, accountCount: number | null) {
