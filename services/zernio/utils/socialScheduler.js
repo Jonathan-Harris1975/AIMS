@@ -1,3 +1,5 @@
+import { THRESHOLDS } from "../../../config/thresholds.js";
+import { appendSocialDisclosure, GENERATED_IMAGE_DISCLOSURE, socialPhraseOverlap, SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
 import { withTaskRepairBudget } from "../../shared/utils/taskRepairBudget.js";
 import { readFileSync } from "node:fs";
 import { resilientRequest } from "../../shared/utils/ai-service.js";
@@ -468,6 +470,7 @@ export function buildZernioSemanticRepairPrompt({ laneKey = "", post = {}, gate 
   return {
     system: [
       "You are repairing one Zernio social post that failed a deterministic production gate.",
+      SOCIAL_EDITORIAL_GUIDANCE,
       "Repair only the failed editorial components while preserving accurate facts, source meaning, British English and Jonathan Harris's direct, sceptical voice.",
       "Return valid JSON only with string keys title, topic, content, firstComment, spotlightPerson and an array of exact sourceUrls from the supplied evidence.",
       "No markdown fences, notes, hashtags or extra keys.",
@@ -1046,6 +1049,10 @@ export async function scheduleToZernio({
   laneKey = "", dedupeWindowHours, idempotencySeed = "", slotClaim = null,
 }) {
   const warnings = [];
+  // Disclose only verified generated artwork; never infer provenance from a URL.
+  if (post?.imageUrl && post.imageStatus === "generated") {
+    post.content = appendSocialDisclosure(post.content, GENERATED_IMAGE_DISCLOSURE, ZERNIO_POST_MAX_CHARACTERS);
+  }
   const scheduleResolution = resolveZernioScheduledDateTime(scheduledDateTime, new Date(), { laneKey });
   const effectiveScheduledDateTime = scheduleResolution.scheduledDateTime;
   if (scheduleResolution.recovered) {
@@ -1170,6 +1177,18 @@ export async function scheduleToZernio({
       scheduledDateTime: effectiveScheduledDateTime,
       scheduleResolution,
     };
+  }
+
+  // Keep editorial similarity separate from exact provider receipt reconciliation.
+  const repeatedPhrasing = queuedPosts.some(item => {
+    const accountIds = queuedItemAccountIds(item);
+    return targetAccountIds.some(id => accountIds.has(String(id))) &&
+      isWithinDuplicateWindow(item.scheduledFor || item.publishedAt || "", effectiveScheduledDateTime, dedupeWindowHours || ZERNIO_CROSSPOST_DEDUPE_HOURS) &&
+      socialPhraseOverlap(post.content, item.content) >= THRESHOLDS.scheduler.socialPhraseOverlapAdvisory;
+  });
+  if (repeatedPhrasing) {
+    warnings.push("Editorial originality advisory: substantial phrasing overlaps another recent post on a target account.");
+    emitQaEvent({ source: `scheduler.dedupe.${laneKey || "unknown"}`, type: "editorial_phrase_overlap", severity: "medium", message: warnings.at(-1), detail: { laneKey, scheduledDateTime: effectiveScheduledDateTime } });
   }
 
   if (preflightOnly) {
@@ -2932,6 +2951,7 @@ infrastructure grounded in this part's evidence.",
       }
       item.post.imageUrl = artwork.publicUrl;
       item.artworkStatus = artwork.imageStatus || (artwork.fallback ? "fallback" : "generated");
+      item.post.imageStatus = item.artworkStatus;
       item.artworkWarning = artwork.fallback
         ? (artwork.warning || `Generated artwork for mini-series part ${item.index + 1} was unavailable; a safe fallback image was used.`)
         : "";
