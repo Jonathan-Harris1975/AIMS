@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { scanCompleteBookshelf, verifiedRefAsin, assertBookshelfCoverage, normalizeRefs, collectBookshelfRefsViaBrowser, requireExactBookshelfRef, selectAllBookshelfTitles } from '../services/kdp/engine/kdpMetadata.ts';
+import {
+  scanCompleteBookshelf, verifiedRefAsin, assertBookshelfCoverage, normalizeRefs,
+  collectBookshelfRefsViaBrowser, requireExactBookshelfRef, selectAllBookshelfTitles
+} from '../services/kdp/engine/kdpMetadata.ts';
 
 const source = fs.readFileSync(new URL('../services/kdp/engine/browser/scanBookshelf.js', import.meta.url), 'utf8');
 const edit = (id, format = 'kindle') => `/action/dualbookshelf.editkindledetails/en_US/title-setup/${format}/${id}/details`;
