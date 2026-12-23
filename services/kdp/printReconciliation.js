@@ -69,7 +69,8 @@ export async function reconcileInterruptedPrintJobs(books, shelf, {
       const outcome = classifyKdpPrintOutcome(remote?.publishingStatus);
       // Drafts created before the ISBN step can be recovered and finished.
       // Submitted books must have the real KDP-assigned print ISBN.
-      if (normaliseTitle(remote?.title) !== normaliseTitle(book.title) ||
+      if (remote?.titleId !== matched.titleId || remote?.format !== job.format ||
+          normaliseTitle(remote?.title) !== normaliseTitle(book.title) ||
           (priorIsbn && priorIsbn !== isbn) ||
           (isbn && !/^(?:97[89])\d{10}$/.test(isbn)) ||
           (outcome === "submitted" && !isbn)) {
@@ -77,8 +78,10 @@ export async function reconcileInterruptedPrintJobs(books, shelf, {
         continue;
       }
       if (outcome === "submitted") {
-        await save(job.ebookId, job.format, { state: "submitted", titleId: matched.titleId, isbn });
+        // Preserve the recoverable uncertain job until its companion edition
+        // state is durable. A failed edition write must not strand a submitted job.
         await write(job.ebookId, job.format, "submitted", isbn);
+        await save(job.ebookId, job.format, { state: "submitted", titleId: matched.titleId, isbn });
         results.push({ ...result, status: "submission_reconciled", titleId: matched.titleId });
       } else if (outcome === "draft") {
         const ageMs = +now() - parsePrintDatabaseTime(job.updatedAt);
@@ -88,8 +91,8 @@ export async function reconcileInterruptedPrintJobs(books, shelf, {
         }
         // No blind re-create. A uniquely verified title remains a reusable KDP
         // draft; submission can be reserved again only after quota resets.
-        await save(job.ebookId, job.format, { state: "draft", titleId: matched.titleId, isbn: isbn || null });
         await write(job.ebookId, job.format, "draft", isbn || null);
+        await save(job.ebookId, job.format, { state: "draft", titleId: matched.titleId, isbn: isbn || null });
         results.push({ ...result, status: "saved_draft_recovered", titleId: matched.titleId });
       } else {
         results.push({ ...result, status: "remote_status_unverified" });
