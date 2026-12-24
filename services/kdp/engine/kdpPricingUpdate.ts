@@ -66,7 +66,7 @@ type ExactUkPriceIntent = {
 type PricingFieldDrift = { marketFields: string[]; nonPriceFields: string[] }
 type StorefrontPriceControl = {
   marketplace: string; count: number; visible: boolean; editable: boolean; disabled: boolean
-  providerPricingMode?: 'primary' | 'linked_uk' | 'unverified'
+  providerPricingMode?: 'primary' | 'linked_uk' | 'linked_other' | 'unverified'
 }
 type StorefrontPriceProbe = StorefrontPriceControl & {
   beforeMinor: number | null; afterMinor: number | null
@@ -96,6 +96,13 @@ type GuardedPricingPage = {
 }
 
 const UK_PRICE_KEYS = new Set(['UK', 'GB', 'GBP'])
+// The live Kindle account exposes all thirteen storefronts. A partial
+// hydration or a recalculation in flight must not be used as the before/after
+// comparison baseline, even when the UK field and royalty plan have loaded.
+const GUARDED_KINDLE_MARKETS = ['AU', 'BR', 'CA', 'DE', 'ES', 'FR', 'IN', 'IT', 'JP', 'MX', 'NL', 'UK', 'US']
+const PRICE_STABILITY_SAMPLES = 7
+const PRICE_STABILITY_REQUIRED = 3
+const PRICE_STABILITY_INTERVAL_MS = 750
 const GUARDED_UK_PRICE_FIELD = 'input[name="data[digital][channels][amazon][UK][price_vat_inclusive]"]'
 
 function readComparablePriceMinor(value: string | undefined): number | null {
@@ -130,13 +137,28 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       row.editable ||= visible && !disabled && !el.readOnly
       // Publicly documented KDP conversion label, scoped to one exact price
       // row. Missing, hidden, duplicate or ambiguous labels remain unverified.
-      const container = el.closest?.('tr')
-      const labels = container?.innerText?.split(/\r?\n/).map(line => line.trim().replace(/\s+/g, ' ')) || []
-      const linked = labels.filter(line => /^Based on Amazon\.co\.uk$/i.test(line)).length
-      const primary = labels.filter(line => /^All marketplaces are based on this price\.?$/i.test(line)).length
+      const container = el.closest?.('tr,[role="row"]')
       const rowFields = container?.querySelectorAll('input[name^="data[digital][channels][amazon]"][name$="[price_vat_inclusive]"]')?.length || 0
-      if (visible && rowFields === 1 && linked === 1 && !primary && marketplace !== 'UK') row.providerPricingMode = 'linked_uk'
-      if (visible && rowFields === 1 && primary === 1 && !linked && marketplace === 'UK') row.providerPricingMode = 'primary'
+      if (!visible || rowFields !== 1) continue
+      const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
+      const isPrimary = (label: string) => /^All marketplaces are based on this price\.?$/i.test(label)
+      const isLinkedUk = (label: string) => /^Based on Amazon\.co\.uk$/i.test(label)
+      const isLinkedOther = (label: string) => /^Based on Amazon\.(?:com(?:\.au|\.br|\.mx)?|ca|de|es|fr|in|it|co\.jp|nl)$/i.test(label)
+      const knownLabel = (label: string) => isPrimary(label) || isLinkedUk(label) || isLinkedOther(label)
+      // Read an exact visible label even when an adjacent inline element
+      // joins its rendered line to the price text. Only the smallest matching
+      // visible node counts; multiple sibling labels remain ambiguous.
+      const elements = Array.from(container?.querySelectorAll<HTMLElement>('*') || [])
+        .filter(node => Boolean(node.getClientRects().length) && getComputedStyle(node).visibility === 'visible' &&
+          typeof node.innerText === 'string' && knownLabel(normalize(node.innerText)))
+      const leaves = elements.filter(node => !elements.some(other => other !== node && node.contains(other)))
+      const lineLabels = container?.innerText?.split(/\r?\n/).map(normalize).filter(knownLabel) || []
+      const labels = leaves.length ? leaves.map(node => normalize(node.innerText)) : lineLabels
+      // If the two readings disagree on multiplicity or label, fail closed.
+      if (labels.length !== 1 || lineLabels.length > 1 || (lineLabels.length === 1 && lineLabels[0].toLowerCase() !== labels[0].toLowerCase())) continue
+      if (isPrimary(labels[0])) row.providerPricingMode = 'primary'
+      else if (isLinkedUk(labels[0]) && marketplace !== 'UK') row.providerPricingMode = 'linked_uk'
+      else if (isLinkedOther(labels[0])) row.providerPricingMode = 'linked_other'
     }
     return Object.values(found)
   })
@@ -145,7 +167,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
     .sort((a, b) => a.marketplace.localeCompare(b.marketplace)).slice(0, 32)
     .map(row => ({ marketplace: row.marketplace, count: row.count, visible: row.visible === true,
       editable: row.count === 1 && row.editable === true, disabled: row.disabled === true,
-      providerPricingMode: row.count === 1 && row.visible && (row.providerPricingMode === 'primary' || row.providerPricingMode === 'linked_uk') ? row.providerPricingMode : 'unverified' }))
+      providerPricingMode: row.count === 1 && row.visible && (row.providerPricingMode === 'primary' || row.providerPricingMode === 'linked_uk' || row.providerPricingMode === 'linked_other') ? row.providerPricingMode : 'unverified' }))
 }
 
 function changedGuardedPricingFields(before: GuardedPricingPage, after: GuardedPricingPage): PricingFieldDrift {
@@ -193,12 +215,46 @@ function exactPricingUrl(url: string, titleId: string): boolean {
   } catch { return false }
 }
 
+function guardedPricingFingerprint(pricing: GuardedPricingPage): string | null {
+  const prices = pricing?.prices || {}
+  if (!GUARDED_KINDLE_MARKETS.every(key => Object.hasOwn(prices, key))) return null
+  const amounts = Object.entries(prices).map(([key, value]) => [key, readComparablePriceMinor(value)] as const)
+  if (amounts.some(([key, minor]) => minor === null || (key === 'JP' && minor % 100 !== 0))) return null
+  if (Object.hasOwn(prices, 'USD') && !priceFieldEqual(prices.USD, prices.US)) return null
+  // Include the complete parsed price map and non-price fields in stability.
+  // In particular, do not allow a changing territory or royalty plan to
+  // masquerade as an ordinary price-table refresh.
+  return JSON.stringify([
+    pricing.asin, pricing.royaltyPlan, pricing.fileSizeKb, pricing.territory, pricing.kdpSelect,
+    amounts.sort(([a], [b]) => a.localeCompare(b)),
+  ])
+}
+
+async function readStableGuardedPricingPage(page: Page, titleId: string): Promise<GuardedPricingPage> {
+  let last: string | null = null
+  let consecutive = 0
+  let observedComplete = false
+  for (let sample = 0; sample < PRICE_STABILITY_SAMPLES; sample++) {
+    if (!exactPricingUrl(page.url(), titleId)) {
+      throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.', 'pricing_route_mismatch')
+    }
+    const pricing = await page.evaluate(`(${PARSE_PRICING_FN})()`) as GuardedPricingPage
+    const key = guardedPricingFingerprint(pricing)
+    if (key !== null) observedComplete = true
+    consecutive = key !== null ? (key === last ? consecutive + 1 : 1) : 0
+    if (consecutive >= PRICE_STABILITY_REQUIRED) return pricing
+    last = key
+    if (sample + 1 < PRICE_STABILITY_SAMPLES) await page.waitForTimeout(PRICE_STABILITY_INTERVAL_MS)
+  }
+  throw new KdpGuardedPricePreflightError(
+    observedComplete ? 'The signed-in Kindle storefront prices did not settle.' : 'A complete signed-in Kindle storefront price table was unavailable.',
+    observedComplete ? 'pricing_storefront_snapshot_unstable' : 'pricing_storefront_snapshot_incomplete',
+  )
+}
+
 async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number,
   allowVerifiedBookshelf: () => Promise<void>) {
-  if (!exactPricingUrl(page.url(), intent.titleId)) {
-    throw new KdpGuardedPricePreflightError('KDP did not open the exact Kindle pricing page.', 'pricing_route_mismatch')
-  }
-  const pricing = await page.evaluate(`(${PARSE_PRICING_FN})()`) as GuardedPricingPage
+  const pricing = await readStableGuardedPricingPage(page, intent.titleId)
   if (pricing.asin) requireFreshPricingAsin(pricing.asin, intent.asin)
   else await allowVerifiedBookshelf()
   const amounts = Object.entries(pricing.prices ?? {})
@@ -279,6 +335,8 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
           rows.find(row => row.marketplace === market && row.count === 1 && row.visible)?.providerPricingMode
         const linked = !drift.nonPriceFields.length &&
           mode(beforeControls, 'UK') === 'primary' && mode(controls, 'UK') === 'primary' &&
+          beforeControls.filter(row => row.providerPricingMode === 'primary').length === 1 &&
+          controls.filter(row => row.providerPricingMode === 'primary').length === 1 &&
           drift.marketFields.every(key => {
             const market = key === 'USD' ? 'US' : key
             if (key === 'USD' && (!priceFieldEqual(signedIn.prices.USD, signedIn.prices.US) ||
