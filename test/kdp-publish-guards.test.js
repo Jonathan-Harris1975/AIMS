@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { publishBook, publishBlockers, publishGuardedKindleOptimisation } from "../services/kdp/engine/kdpPublish.ts";
+import { saveGuardedKindleOptimisation } from "../services/kdp/engine/kdpMetadataUpdate.ts";
 import { clickPublish } from "../services/kdp/engine/kdpWizard.ts";
 
 test("publishing is blocked on failed steps even when their error list is empty", () => {
@@ -78,4 +79,49 @@ test('a wrong pricing route or out-of-scope change can never click Publish', asy
   assert.equal(calls.includes('publish'), false);
   await assert.rejects(publishGuardedKindleOptimisation({ ...request, details: { title: 'Other' } }, options));
   assert.equal(calls.includes('publish'), false);
+});
+
+test('guarded keyword Save waits for exact content continuation before any readback', async () => {
+  const start = `https://kdp.amazon.com/en_US/title-setup/kindle/${titleId}/details`;
+  for (const wrong of [start, start.replace(titleId, 'A12345678902').replace('/details','/content')]) {
+    let where = start, saves = 0, reads = 0;
+    const page = {
+      url: () => where,
+      evaluate: async fn => typeof fn === 'string'
+        ? { filled: ['keywords'], skipped: [] } : ['cloud computing', '', '', '', '', '', ''],
+      getByRole: () => ({ count: async () => 1, nth: () => ({
+        isVisible: async () => true, isEnabled: async () => true,
+        click: async () => { saves++; where = wrong; },
+      }) }),
+      waitForURL: async predicate => { if (!predicate(new URL(where))) throw Error('wrong continuation'); },
+      context: () => { reads++; throw Error('must not read or advance'); },
+    };
+    await assert.rejects(saveGuardedKindleOptimisation(page, titleId, { keywords: ['cloud computing'] }),
+      { code: 'metadata_save_continuation_unverified' });
+    assert.equal(saves, 1);
+    assert.equal(reads, 0);
+  }
+});
+
+test('guarded Kindle post-Publish read occurs inside original page context with action already returned to optimiser', async () => {
+  const { options, calls } = metadataFixture();
+  const asin = 'B012345678';
+  const result = await publishGuardedKindleOptimisation(request, {
+    ...options,
+    afterGuardedPublish: async (clicked, read) => {
+      assert.equal(clicked.published, true);
+      assert.deepEqual(calls, ['details', 'save:' + titleId, 'save', 'publish']);
+      calls.push('durable-click');
+      const observed = await read(asin);
+      assert.equal(observed.asin, asin);
+    },
+    readPostPublish: async (_page, id, expectedAsin) => {
+      assert.equal(id, titleId); assert.equal(expectedAsin, asin);
+      assert.equal(calls.at(-1), 'durable-click');
+      calls.push('read');
+      return { titleId, asin, format: 'kindle' };
+    },
+  });
+  assert.equal(result.published, true);
+  assert.deepEqual(calls.slice(-3), ['publish', 'durable-click', 'read']);
 });
