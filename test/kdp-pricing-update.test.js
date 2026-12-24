@@ -89,9 +89,10 @@ test('KDP pricing verification prefers exact storefront values and matches legac
 function guardedPage({ liveAsin = 'B012345678', ukPrice = '4.99', changeOtherPrice = false } = {}) {
   const intent = { titleId: 'A123456789012', asin: 'B012345678', previousMinor: 499, targetMinor: 647 }
   const signedIn = { asin: liveAsin, royaltyPlan: '70_PERCENT', fileSizeKb: '400',
-    prices: { UK: ukPrice, US: '7.99', DE: '6.49' } }
+    prices: { UK: ukPrice, US: '7.99', DE: '6.49', AU: '9.99', BR: '29.99', CA: '9.99', ES: '6.49',
+      FR: '6.49', IN: '499', IT: '6.49', JP: '1000', MX: '129.00', NL: '6.49' } }
   let url, clicks = 0, fills = 0
-  const page = { url: () => url, waitForFunction: async () => {}, evaluate: async () => structuredClone(signedIn),
+  const page = { url: () => url, waitForFunction: async () => {}, waitForTimeout: async () => {}, evaluate: async () => structuredClone(signedIn),
     context: () => ({ newPage: async () => ({ close: async () => {} }) }) }
   const deps = {
     usePage: fn => fn(page),
@@ -201,8 +202,49 @@ test('the only submission click is never retried after an ambiguous result', asy
   const p = guardedPage()
   let clicks = 0
   p.deps.prepareSubmit = async () => async () => { clicks++; throw new Error('response lost during submit') }
-  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_submission_uncertain' && !error.message.includes('response lost'))
   assert.equal(clicks, 1)
+})
+
+
+test('auth retry wrapper cannot replay a price submission after an error from Publish or acknowledgement', async () => {
+  for (const stage of ['click', 'ack', 'signin', 'teardown', 'retry-any']) {
+    const p = guardedPage()
+    const use = p.deps.usePage
+    let submits = 0
+    let replays = 0
+    const authError = () => Object.assign(new Error('private provider auth context'), { name: 'KdpAuthError' })
+    p.deps.prepareSubmit = async page => async () => {
+      submits++
+      if (stage === 'click' || stage === 'retry-any') throw authError()
+      if (stage === 'signin') page.url = () => 'https://www.amazon.com/ap/signin'
+    }
+    if (stage === 'ack') p.deps.pageErrors = async () => { throw authError() }
+    p.deps.usePage = fn => use(async page => {
+      try {
+        const result = await fn(page)
+        if (stage === 'teardown') throw new KdpGuardedPricePreflightError('context cleanup', 'preflight')
+        return result
+      } catch (error) {
+        // Same retry criterion as withKdpBrowserContextOnce. Even a broader
+        // caller retry must not be able to enter the callback after Publish.
+        if (error.name !== 'KdpAuthError' && stage !== 'retry-any') throw error
+        replays++
+        return fn(page)
+      }
+    })
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+      assert.equal(error.code, 'pricing_submission_uncertain')
+      assert.notEqual(error.name, 'KdpAuthError')
+      assert.equal(error instanceof KdpGuardedPricePreflightError, false)
+      assert.doesNotMatch(error.message, /private|cleanup/)
+      return true
+    })
+    assert.equal(replays, stage === 'retry-any' ? 1 : 0)
+    assert.equal(submits, 1)
+    assert.equal(p.fills(), 1)
+  }
 })
 
 test('guarded primary pricing fills and blurs exactly one editable UK Kindle input', async () => {
@@ -269,19 +311,71 @@ test('price formatting change alone is not a foreign marketplace price change', 
   assert.equal(p.clicks(), 1)
 })
 
-test('price guard reports redacted drift, including changed rights or missing foreign fields', async () => {
+test('price guard reports redacted drift, including changed rights', async () => {
   const p = guardedPage({ changeOtherPrice: true })
   priceReadback(p, (pricing, changed) => {
-    if (changed) delete pricing.prices.US
     pricing.territory = changed ? 'individual' : 'worldwide'
     return pricing
   })
   await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
     assert.equal(error.code, 'pricing_other_marketplace_changed')
-    assert.deepEqual(error.fieldDrift, { marketFields: ['DE', 'US'], nonPriceFields: ['territory'] })
+    assert.deepEqual(error.fieldDrift, { marketFields: ['DE'], nonPriceFields: ['territory'] })
     return true
   })
   assert.equal(p.clicks(), 0)
+})
+
+
+test('price guard waits for a complete settled baseline before entering the target', async () => {
+  const p = guardedPage()
+  let beforeReads = 0, afterReads = 0
+  priceReadback(p, (pricing, changed) => {
+    if (!changed) {
+      beforeReads++
+      if (beforeReads === 1) delete pricing.prices.DE
+      if (beforeReads === 2) pricing.prices.DE = '6.00'
+    } else {
+      afterReads++
+      if (afterReads === 1) pricing.prices.DE = '6.00'
+    }
+    return pricing
+  })
+  assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+  assert.ok(beforeReads >= 5)
+  assert.ok(afterReads >= 4)
+  assert.equal(p.fills(), 1)
+  assert.equal(p.clicks(), 1)
+})
+
+test('incomplete or repeatedly recalculated storefront prices never reach Publish', async () => {
+  for (const stage of ['before', 'after']) {
+    for (const issue of ['incomplete', 'unstable']) {
+      const p = guardedPage()
+      let reads = 0
+      priceReadback(p, (pricing, changed) => {
+        if ((stage === 'after') === Boolean(changed)) {
+          if (issue === 'incomplete') delete pricing.prices.US
+          else pricing.prices.DE = ++reads % 2 ? '6.00' : '6.49'
+        }
+        return pricing
+      })
+      await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+        error => error.code === 'pricing_storefront_snapshot_' + issue)
+      assert.equal(p.fills(), stage === 'after' ? 1 : 0)
+      assert.equal(p.clicks(), 0)
+    }
+  }
+})
+
+test('the stable baseline requires the USD alias and whole-yen amount to agree with canonical prices', async () => {
+  for (const prices of [{ USD: '7.98' }, { JP: '1000.25' }]) {
+    const p = guardedPage()
+    priceReadback(p, pricing => { Object.assign(pricing.prices, prices); return pricing })
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+      error => error.code === 'pricing_storefront_snapshot_incomplete')
+    assert.equal(p.fills(), 0)
+    assert.equal(p.clicks(), 0)
+  }
 })
 
 test('price guard rejects a conflicting UK alias before any edit', async () => {
@@ -399,7 +493,7 @@ test('unavailable drift probe cannot mask the guarded price failure', async () =
 
 
 test('only explicit UK-primary conversion linkage in both price inspections permits foreign drift', async () => {
-  for (const scenario of ['linked', 'unknown-before', 'unknown-after', 'out-of-band', 'non-price-drift']) {
+  for (const scenario of ['linked', 'unknown-before', 'unknown-after', 'out-of-band', 'non-price-drift', 'conflicting-primary']) {
     const p = guardedPage({ changeOtherPrice: true })
     const use = p.deps.usePage
     p.deps.usePage = fn => use(page => {
@@ -417,6 +511,9 @@ test('only explicit UK-primary conversion linkage in both price inspections perm
           { marketplace: 'DE', count: 1, visible: true, editable: true, disabled: false,
             providerPricingMode: scenario === 'unknown-before' && !filled || scenario === 'unknown-after' && filled ? 'unverified' : 'linked_uk' },
         ]
+        if (scenario === 'conflicting-primary') controls.push({
+          marketplace: 'US', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: 'primary',
+        })
         return controls
       }
       return fn(page)
@@ -432,6 +529,64 @@ test('only explicit UK-primary conversion linkage in both price inspections perm
       assert.equal(p.clicks(), 1)
     } else {
       await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => error.code === 'pricing_other_marketplace_changed')
+      assert.equal(p.clicks(), 0)
+    }
+  }
+})
+
+test('visible exact mode labels in a unique semantic row permit only documented UK conversion', async () => {
+  for (const mode of ['confirmed', 'hidden', 'duplicate', 'cross-row', 'other-primary']) {
+    const p = guardedPage({ changeOtherPrice: true })
+    const control = (market, label) => {
+      const hidden = market === 'DE' && mode === 'hidden'
+      const exactLabel = { innerText: label, getClientRects: () => hidden ? [] : [{}], contains: () => false }
+      const nodes = market === 'DE' && mode === 'duplicate' ? [exactLabel, { ...exactLabel }] : [exactLabel]
+      const field = {
+        name: `data[digital][channels][amazon][${market}][price_vat_inclusive]`,
+        type: 'text', getClientRects: () => [{}], matches: () => false, readOnly: false,
+        closest: selector => {
+          assert.equal(selector, 'tr,[role="row"]')
+          return {
+            // Inline label text is joined to surrounding currency text, not on a separate line.
+            innerText: hidden ? 'EUR' : 'Currency ' + label,
+            querySelectorAll: selector => selector === '*' ? nodes
+              : market === 'DE' && mode === 'cross-row' ? [field, {}] : [field],
+          }
+        },
+      }
+      return field
+    }
+    const use = p.deps.usePage
+    p.deps.usePage = fn => use(page => {
+      const evaluate = page.evaluate
+      page.evaluate = async script => {
+        if (typeof script !== 'function') return evaluate(script)
+        const controls = [
+          control('UK', 'All marketplaces are based on this price.'),
+          control('DE', mode === 'other-primary' ? 'Based on Amazon.com' : 'Based on Amazon.co.uk'),
+        ]
+        return vm.runInNewContext(`(${script})()`, {
+          document: { querySelectorAll: () => controls },
+          getComputedStyle: () => ({ visibility: 'visible' }),
+        })
+      }
+      return fn(page)
+    })
+    let durable = false
+    p.intent.recordLinkedConversions = async rows => {
+      assert.equal(rows[0].marketplace, 'DE')
+      assert.equal(rows[0].providerPricingMode, 'linked_uk')
+      assert.equal(p.clicks(), 0)
+      durable = true
+    }
+    if (mode === 'confirmed') {
+      assert.equal((await publishGuardedUkKindlePrice(p.intent, p.deps)).published, true)
+      assert.equal(durable, true)
+      assert.equal(p.clicks(), 1)
+    } else {
+      await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+        error => error.code === 'pricing_other_marketplace_changed')
+      assert.equal(durable, false)
       assert.equal(p.clicks(), 0)
     }
   }
