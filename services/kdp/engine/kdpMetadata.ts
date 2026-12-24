@@ -113,6 +113,8 @@ export type KdpBrowserOptions = {
   /** Default true. Set false for content uploads (KDP often rejects headless file uploads). */
   headless?: boolean
   viewport?: { width: number; height: number }
+  /** Set false for guarded writes: a session failure must not replay a mutation callback. */
+  retryExpired?: boolean
 }
 
 export async function withKdpPage<T>(
@@ -131,7 +133,8 @@ export async function withKdpPages<T>(
     const action = await context.newPage()
     const parse = await context.newPage()
     return await fn({ action, parse })
-  }, { headless: options.headless ?? true, viewport: options.viewport ?? { width: 1920, height: 1080 } })
+  }, { headless: options.headless ?? true, viewport: options.viewport ?? { width: 1920, height: 1080 },
+    retryExpired: options.retryExpired ?? true })
 }
 
 async function scanCurrentBookshelfPage(page: Page): Promise<BookshelfPageScan> {

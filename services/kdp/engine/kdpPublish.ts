@@ -12,7 +12,7 @@ import {
   setReleaseNow,
 } from './kdpCreateTitle.ts'
 import { kdpGoto } from './kdpHttp.ts'
-import { exactSetupStep, setupPageUrl, withKdpPage } from './kdpMetadata.ts'
+import { exactSetupStep, setupPageUrl, syncKindleOptimisationMetadata, withKdpPage } from './kdpMetadata.ts'
 import {
   type KdpMetadataChanges,
   saveDetailsOnPage,
@@ -34,7 +34,8 @@ import {
   collectPageErrors,
   titleIdFromUrl,
 } from './kdpWizard.ts'
-import type { KdpBookFormat } from './metadataStore.ts'
+import type { KdpBookFormat, KdpBookMetadata } from './metadataStore.ts'
+import type { Page } from 'playwright-core'
 
 export type PublishContentSpec = {
   interiorPath?: string
@@ -87,8 +88,31 @@ export function publishBlockers(steps: PublishStepResult[], errors: string[]): s
   return [...new Set([...errors.filter(Boolean), ...failed.map((step) => `Step failed: ${step}`)])]
 }
 
+type AfterGuardedPublish = (result: PublishBookResult,
+  read: (expectedAsin: string) => Promise<KdpBookMetadata>) => Promise<void>
+
+/** Fresh exact Bookshelf/details read using separate pages in the same authenticated
+ * context, without interrupting a still-settling Publish navigation. */
+async function readSameSessionKindleMetadata(page: Page, titleId: string, expectedAsin: string) {
+  return syncKindleOptimisationMetadata(titleId, 'kindle', expectedAsin, {
+    usePages: async fn => {
+      const action = await page.context().newPage()
+      try {
+        const parse = await page.context().newPage()
+        try { return await fn({ action, parse }) }
+        finally { await parse.close().catch(() => {}) }
+      } finally { await action.close().catch(() => {}) }
+    },
+  })
+}
+
 export async function publishGuardedKindleOptimisation(request: PublishBookRequest, {
   usePage = withKdpPage, navigate = kdpGoto, save = saveGuardedKindleOptimisation, click = clickExactKindleMetadataAction,
+  afterGuardedPublish, readPostPublish = readSameSessionKindleMetadata,
+}: {
+  usePage?: typeof withKdpPage, navigate?: typeof kdpGoto, save?: typeof saveGuardedKindleOptimisation,
+  click?: typeof clickExactKindleMetadataAction, afterGuardedPublish?: AfterGuardedPublish,
+  readPostPublish?: typeof readSameSessionKindleMetadata,
 } = {}): Promise<PublishBookResult> {
   const titleId = request.titleId?.trim() || ''
   const changes = request.details
@@ -109,7 +133,8 @@ export async function publishGuardedKindleOptimisation(request: PublishBookReque
     }
     await openExact('details')
     const saved = await save(page, titleId, changes)
-    const steps: PublishStepResult[] = [{ step: 'save-details', success: saved.saved, errors: saved.errors }]
+    const steps: PublishStepResult[] = [{ step: 'save-details', success: saved.saved, errors: saved.errors,
+      ...(saved.fieldEvidence ? { detail: { fieldEvidence: saved.fieldEvidence } } : {}) }]
     if (!saved.saved || saved.errors.length) {
       return { titleId, format: 'kindle', dryRun: false, published: false, steps, errors: saved.errors }
     }
@@ -134,14 +159,23 @@ export async function publishGuardedKindleOptimisation(request: PublishBookReque
     // This records only the button action. Reconciliation must observe a
     // separate signed-in provider transition before accepting changed keywords.
     steps.push({ step: 'publish', success: true, detail: { action: 'clicked' }, errors: [] })
-    return { titleId, format: 'kindle', dryRun: false, published: true, steps, errors: [] }
-  }, { headless: true })
+    const result: PublishBookResult = { titleId, format: 'kindle', dryRun: false, published: true, steps, errors: [] }
+    // Let the durable optimiser record the click before observing transient
+    // provider review state, while the same authenticated context is open.
+    if (afterGuardedPublish && changes.keywords) {
+      await afterGuardedPublish(result, expectedAsin => readPostPublish(page, titleId, expectedAsin))
+    }
+    return result
+  // Session expiry may be recovered on the next independent operation, never
+  // by re-running this callback after a Save or Publish click.
+  }, { headless: true, retryExpired: false })
 }
 
 export async function publishBook(
   request: PublishBookRequest,
+  { afterGuardedPublish }: { afterGuardedPublish?: AfterGuardedPublish } = {},
 ): Promise<PublishBookResult> {
-  if (request.guardedKindleMetadata) return publishGuardedKindleOptimisation(request)
+  if (request.guardedKindleMetadata) return publishGuardedKindleOptimisation(request, { afterGuardedPublish })
   const format = request.format
   const dryRun = request.dryRun ?? false
   const shouldCreate = request.create === true || (!request.titleId && request.create !== false)

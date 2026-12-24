@@ -77,6 +77,28 @@ function observeKeywordAcknowledgement(intent, current, at) {
     observedAt: at.toISOString(), titleId: intent.titleId, asin: intent.asin, format: 'kindle', changeId: intent.changeId };
 }
 
+// Keep only content-free, field-specific evidence. Provider messages, private
+// metadata and unknown labels must not leak into operation receipts.
+function metadataObservation(intent, current, at, error) {
+  const identity = Boolean(current && current.titleId === intent.titleId &&
+    current.asin === intent.asin && current.format === 'kindle');
+  const expected = keywordSlots(intent.details?.keywords);
+  const observed = identity ? keywordSlots(current.kindleKeywordSlots, true) : null;
+  const transition = identity && KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus);
+  return {
+    observedAt: at.toISOString(),
+    identity: identity ? 'matched' : 'unverified',
+    state: !identity ? 'unavailable' : transition ? 'update_in_review_or_publishing' :
+      /^live$/i.test(current.publishingStatus || '') ? 'live' : current.publishingStatus ? 'other' : 'unavailable',
+    ...(intent.details?.description ? { description: !identity ? 'unavailable' :
+      norm(current.description) === norm(intent.details.description) ? 'matched' : 'mismatch' } : {}),
+    ...(intent.details?.keywords ? { keywords: !expected || !observed ? 'unavailable' :
+      sameSlots(observed, expected) ? 'matched' : 'mismatch' } : {}),
+    ...(error ? { errorCode: String(error?.code || error?.name || 'unknown')
+      .replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) } : {}),
+  };
+}
+
 const missing = (error) => error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404;
 const read = async (key) => { try { return JSON.parse(await getObjectAsText('kdp', key)); } catch (e) { if (missing(e)) return null; throw e; } };
 const write = (key, value) => putPrivateJson('kdp', key, value);
@@ -231,15 +253,46 @@ export async function processOptimisation(key, intent, {
     intent.previousKdp = { description: current.description, keywords: current.keywords, prices: current.prices, listPriceUsd: current.listPriceUsd };
     if (metadataOnly && intent.details.keywords) intent.previousKdp.verifiedKeywordSlots = observedKeywords;
     intent.status = 'submitting'; intent.submissionStartedAt = now().toISOString(); await persist();
-    try {
-      const result = await publish({ titleId: intent.titleId, format: 'kindle', create: false, dryRun: false, publish: true,
-        ...(metadataOnly ? { guardedKindleMetadata: true } : {}),
-        ...(Object.keys(intent.details).length ? { details: intent.details } : {}) });
+    let actionRecorded = false;
+    let acknowledgementObserved = false;
+    const recordAction = async result => {
       intent.submission = { published: result.published, errors: result.errors, steps: result.steps };
       const observationDelay = metadataOnly && intent.details.keywords ? 5 * 60000 : 4 * 3600000;
       intent.nextVerificationAt = new Date(+now() + observationDelay).toISOString();
       intent.status = result.published && !result.errors?.length ? 'submitted' : 'submission_uncertain';
+      await persist();
+      actionRecorded = true;
+    };
+    const observeAfterAction = async readCurrent => {
+      // An attempted click is durable before this read. Never repeat a provider
+      // write on an observation failure; subsequent normal slots can reconcile.
+      acknowledgementObserved = true;
+      let observed = null, readError;
+      try { observed = await readCurrent(); }
+      catch (error) { readError = error; }
+      const at = now();
+      intent.postPublishObservation = metadataObservation(intent, observed, at, readError);
+      const acknowledgement = observeKeywordAcknowledgement(intent, observed, at);
+      if (acknowledgement) intent.submissionAcknowledgement = acknowledgement;
+      await persist();
+    };
+    try {
+      const result = await publish({ titleId: intent.titleId, format: 'kindle', create: false, dryRun: false, publish: true,
+        ...(metadataOnly ? { guardedKindleMetadata: true } : {}),
+        ...(Object.keys(intent.details).length ? { details: intent.details } : {}) },
+        metadataOnly && intent.details.keywords ? {
+          afterGuardedPublish: async (clicked, readSameSession) => {
+            await recordAction(clicked);
+            if (intent.status === 'submitted' && !sameSlots(observedKeywords, expectedKeywords)) {
+              await observeAfterAction(() => readSameSession(intent.asin));
+            }
+          },
+        } : {});
+      if (!actionRecorded) await recordAction(result);
     } catch (error) {
+      // A persisted click must never regress to a pre-action state if the
+      // evidence write or browser teardown fails afterwards.
+      if (actionRecorded) throw error;
       if (metadataOnly && error instanceof KdpGuardedMetadataPreflightError) {
         // This typed error is emitted only before Save. A subsequent
         // independent scheduled slot may safely retry after a bounded delay.
@@ -252,21 +305,15 @@ export async function processOptimisation(key, intent, {
         return { status: 'preflight_failed', errorCode: error.code };
       }
       intent.status = 'submission_uncertain';
+      intent.submissionFailure = { at: now().toISOString(), errorCode: String(error?.code || error?.name || 'unknown')
+        .replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) };
+      await persist();
     }
-    // Persist the attempted submission before any additional read. The
-    // provider's in-review label can disappear between scheduled polls; use
-    // one fresh, exact signed-in observation now without replaying Publish.
-    await persist();
-    if (intent.status === 'submitted' && metadataOnly && intent.details.keywords &&
+    // An injected/older publisher can still return its action result without
+    // the same-session hook. Preserve the existing exact observation fallback.
+    if (!acknowledgementObserved && intent.status === 'submitted' && metadataOnly && intent.details.keywords &&
         !sameSlots(observedKeywords, expectedKeywords)) {
-      let observed = null;
-      try { observed = await refresh(intent.titleId, 'kindle', intent.asin); }
-      catch { /* next existing verification slot will reconcile; no replay */ }
-      const acknowledgement = observeKeywordAcknowledgement(intent, observed, now());
-      if (acknowledgement) {
-        intent.submissionAcknowledgement = acknowledgement;
-        await persist();
-      }
+      await observeAfterAction(() => refresh(intent.titleId, 'kindle', intent.asin));
     }
     return { status: intent.status };
   }
@@ -291,8 +338,16 @@ export async function processOptimisation(key, intent, {
     const early = metadataOnly && eligibleForEarlyKeywordRead(intent, at);
     intent.nextVerificationAt = new Date(+at + (early ? EARLY_ACK_READ_DELAY_MS : SLOW_VERIFICATION_MS)).toISOString();
     await persist();
-    const current = await refresh(intent.titleId, 'kindle', intent.asin);
-    if (current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
+    let current;
+    try { current = await refresh(intent.titleId, 'kindle', intent.asin); }
+    catch (error) {
+      intent.lastVerificationObservation = metadataObservation(intent, null, now(), error);
+      await persist();
+      return { status: 'retry_pending' };
+    }
+    intent.lastVerificationObservation = metadataObservation(intent, current, now());
+    await persist();
+    if (!current || current.asin !== intent.asin || current.titleId !== intent.titleId || current.format !== 'kindle') return { status: 'identity_unverified' };
     const observed = keywordSlots(current.kindleKeywordSlots, true);
     const expected = keywordSlots(intent.details.keywords);
     const transition = KDP_SUBMITTED_UPDATE_STATES.has(current.bookshelfUpdateStatus);

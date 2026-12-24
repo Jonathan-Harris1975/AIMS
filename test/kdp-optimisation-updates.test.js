@@ -631,3 +631,75 @@ test('retained in-window price-only intents never fall back to the generic publi
     assert.deepEqual(value.prices, prices);
   }
 });
+
+test('same-session exact acknowledgement follows durable clicked action, with no duplicate read or publish', async () => {
+  const value = intent();
+  let refreshes = 0, publishes = 0, reads = 0;
+  const saved = [];
+  const outcome = await processOptimisation('key', value, deps({
+    sync: async () => {
+      refreshes++;
+      return { ...meta, kindleKeywordSlots: slots('old'), keywords: ['old'], description: 'Old description' };
+    },
+    publish: async (_request, { afterGuardedPublish }) => {
+      publishes++;
+      const result = { published: true, errors: [], steps: [{ step: 'publish', success: true, errors: [] }] };
+      await afterGuardedPublish(result, async expectedAsin => {
+        assert.equal(expectedAsin, book.asin);
+        assert.equal(saved.at(-1).status, 'submitted');
+        assert.equal(saved.at(-1).submission.published, true);
+        reads++;
+        return { ...meta, bookshelfUpdateStatus: 'live - updates in review' };
+      });
+      return result;
+    },
+    save: async (_key, data) => { saved.push(structuredClone(data)); },
+    updateCatalogue: async () => assert.fail('review is not publication'),
+  }));
+  assert.equal(outcome.status, 'submitted');
+  assert.equal(refreshes, 1);
+  assert.equal(publishes, 1);
+  assert.equal(reads, 1);
+  assert.equal(saved.at(-1).submissionAcknowledgement.status, 'live - updates in review');
+  assert.deepEqual(saved.at(-1).postPublishObservation, {
+    observedAt: date.toISOString(), identity: 'matched', state: 'update_in_review_or_publishing',
+    description: 'matched', keywords: 'matched',
+  });
+});
+
+test('same-session read failure cannot replay Publish and persists only a content-free error code', async () => {
+  const value = intent();
+  let publishes = 0, refreshes = 0;
+  const saved = [];
+  const result = { published: true, errors: [], steps: [] };
+  const options = deps({
+    sync: async () => { refreshes++; return { ...meta, kindleKeywordSlots: slots('old'), description: 'Old description' }; },
+    publish: async (_request, { afterGuardedPublish }) => {
+      publishes++;
+      await afterGuardedPublish(result, async () => { throw Object.assign(Error('PRIVATE CONTENT'), { code: 'bookshelf_coverage_incomplete' }); });
+      return result;
+    },
+    save: async (_key, data) => { saved.push(structuredClone(data)); },
+    updateCatalogue: async () => assert.fail('unverified'),
+  });
+  assert.equal((await processOptimisation('key', value, options)).status, 'submitted');
+  assert.equal(saved.at(-1).postPublishObservation.errorCode, 'bookshelf_coverage_incomplete');
+  assert.equal(saved.at(-1).submissionAcknowledgement, undefined);
+  assert.doesNotMatch(JSON.stringify(saved.at(-1).postPublishObservation), /PRIVATE CONTENT/);
+  assert.equal((await processOptimisation('key', value, options)).status, 'verification_delayed');
+  assert.equal(publishes, 1);
+  assert.equal(refreshes, 1);
+});
+
+test('verification retains distinct field outcomes without certifying an unacknowledged keyword change', async () => {
+  const value = { ...intent(), status: 'submission_uncertain', submissionStartedAt: date.toISOString() };
+  const outcome = await processOptimisation('key', value, deps({
+    sync: async () => ({ ...meta, kindleKeywordSlots: slots('wrong') }),
+    publish: async () => assert.fail('no repeat action'),
+    updateCatalogue: async () => assert.fail('no catalogue mutation'),
+  }));
+  assert.equal(outcome.status, 'awaiting_submission_acknowledgement');
+  assert.deepEqual(value.lastVerificationObservation, {
+    observedAt: date.toISOString(), identity: 'matched', state: 'live', description: 'matched', keywords: 'mismatch',
+  });
+});
