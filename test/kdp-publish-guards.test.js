@@ -41,7 +41,10 @@ function metadataFixture({ redirectPricing = false, saved = true } = {}) {
     if (!predicate(new URL(url))) throw new Error('wrong continuation');
   } };
   const options = {
-    usePage: async (fn) => fn(page),
+    usePage: async (fn, browserOptions) => {
+      assert.equal(browserOptions.retryExpired, false, 'guarded mutation must never retry the full browser callback');
+      return fn(page);
+    },
     navigate: async (_page, target) => {
       calls.push(target.split('/').at(-1));
       url = redirectPricing && target.endsWith('/pricing') ? target.replace(titleId, 'A12345678902') : target;
