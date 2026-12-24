@@ -166,7 +166,9 @@ export async function publishGuardedKindleOptimisation(request: PublishBookReque
       await afterGuardedPublish(result, expectedAsin => readPostPublish(page, titleId, expectedAsin))
     }
     return result
-  }, { headless: true })
+  // Session expiry may be recovered on the next independent operation, never
+  // by re-running this callback after a Save or Publish click.
+  }, { headless: true, retryExpired: false })
 }
 
 export async function publishBook(
