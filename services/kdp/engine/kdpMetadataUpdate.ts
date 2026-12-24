@@ -58,6 +58,8 @@ export type KdpMetadataUpdateResult = {
   errors: string[]
   book: KdpBookMetadata | null
   recoveryLog?: RecoveryAttempt[]
+  /** Content-free signed-in draft readback evidence for guarded Kindle fields. */
+  fieldEvidence?: { description?: string; keywords?: string }
 }
 
 export type KdpMetadataBatchUpdateResult = {
@@ -710,6 +712,19 @@ export async function saveGuardedKindleOptimisation(
     }
   }
   await clickExactKindleMetadataAction(page, 'save')
+  // Save and Continue can return before its provider request/redirect has
+  // completed. Reading the details GET too early can observe the old values.
+  // Wait for the exact continuation, never click Save again or navigate to
+  // force progress. A missing continuation remains an uncertain action.
+  try {
+    await page.waitForURL(url => exactSetupStep(url.href, titleId, 'content'), { timeout: 20_000 })
+  } catch {
+    if (page.url().toLowerCase().includes('signin')) throw new KdpAuthError()
+    throw new KdpClientError('The Kindle details Save did not reach the exact content step.', 'metadata_save_continuation_unverified')
+  }
+  if (!exactSetupStep(page.url(), titleId, 'content')) {
+    throw new KdpClientError('The Kindle details Save reached an unexpected route.', 'metadata_save_continuation_unverified')
+  }
   const parse = await page.context().newPage()
   let book: KdpBookMetadata | null
   let verified: boolean
@@ -721,7 +736,14 @@ export async function saveGuardedKindleOptimisation(
   } finally {
     await parse.close().catch(() => {})
   }
-  return { titleId, format: 'kindle', dryRun: false, ...fill, saved: Boolean(verified),
+  const exactBook = book && book.titleId === titleId && book.format === 'kindle' ? book : null
+  const fieldEvidence = {
+    ...(changes.description !== undefined ? { description: !exactBook ? 'unavailable' :
+      metadataChangesApplied(exactBook, { description: changes.description }) ? 'matched' : 'mismatch' } : {}),
+    ...(changes.keywords !== undefined ? { keywords: exactBook?.kindleKeywordSlots?.length !== 7 ? 'unavailable' :
+      metadataChangesApplied({ ...exactBook, keywords: exactBook.kindleKeywordSlots }, { keywords: changes.keywords }) ? 'matched' : 'mismatch' } : {}),
+  }
+  return { titleId, format: 'kindle', dryRun: false, ...fill, saved: Boolean(verified), fieldEvidence,
     errors: verified ? [] : ['Signed-in Kindle metadata readback did not match the approved fields.'], book }
 }
 
