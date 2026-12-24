@@ -202,8 +202,49 @@ test('the only submission click is never retried after an ambiguous result', asy
   const p = guardedPage()
   let clicks = 0
   p.deps.prepareSubmit = async () => async () => { clicks++; throw new Error('response lost during submit') }
-  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), /response lost/)
+  await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps),
+    error => error.code === 'pricing_submission_uncertain' && !error.message.includes('response lost'))
   assert.equal(clicks, 1)
+})
+
+
+test('auth retry wrapper cannot replay a price submission after an error from Publish or acknowledgement', async () => {
+  for (const stage of ['click', 'ack', 'signin', 'teardown', 'retry-any']) {
+    const p = guardedPage()
+    const use = p.deps.usePage
+    let submits = 0
+    let replays = 0
+    const authError = () => Object.assign(new Error('private provider auth context'), { name: 'KdpAuthError' })
+    p.deps.prepareSubmit = async page => async () => {
+      submits++
+      if (stage === 'click' || stage === 'retry-any') throw authError()
+      if (stage === 'signin') page.url = () => 'https://www.amazon.com/ap/signin'
+    }
+    if (stage === 'ack') p.deps.pageErrors = async () => { throw authError() }
+    p.deps.usePage = fn => use(async page => {
+      try {
+        const result = await fn(page)
+        if (stage === 'teardown') throw new KdpGuardedPricePreflightError('context cleanup', 'preflight')
+        return result
+      } catch (error) {
+        // Same retry criterion as withKdpBrowserContextOnce. Even a broader
+        // caller retry must not be able to enter the callback after Publish.
+        if (error.name !== 'KdpAuthError' && stage !== 'retry-any') throw error
+        replays++
+        return fn(page)
+      }
+    })
+    await assert.rejects(publishGuardedUkKindlePrice(p.intent, p.deps), error => {
+      assert.equal(error.code, 'pricing_submission_uncertain')
+      assert.notEqual(error.name, 'KdpAuthError')
+      assert.equal(error instanceof KdpGuardedPricePreflightError, false)
+      assert.doesNotMatch(error.message, /private|cleanup/)
+      return true
+    })
+    assert.equal(replays, stage === 'retry-any' ? 1 : 0)
+    assert.equal(submits, 1)
+    assert.equal(p.fills(), 1)
+  }
 })
 
 test('guarded primary pricing fills and blurs exactly one editable UK Kindle input', async () => {

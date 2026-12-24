@@ -265,6 +265,11 @@ async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, ex
   return pricing
 }
 
+function guardedSubmissionUncertain(): KdpClientError {
+  return new KdpClientError('KDP price publication could not be confirmed; reconciliation is required.',
+    'pricing_submission_uncertain')
+}
+
 /**
  * A guarded UK price update uses Amazon's Publish Your Kindle eBook action
  * once, without changing metadata, release settings or other marketplace fields.
@@ -283,6 +288,10 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
   let submissionStarted = false
   try {
     return await usePage(async (page) => {
+      // The shared context can reuse the callback after authentication
+      // recovery. Never navigate or fill again once a publication action
+      // has been attempted, even if a caller retries the whole callback.
+      if (submissionStarted) throw guardedSubmissionUncertain()
       const response = await navigate(page, setupPageUrl('kindle', intent.titleId, 'pricing'), {
         waitUntil: 'domcontentloaded', timeout: 45_000,
       })
@@ -360,12 +369,24 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         await intent.recordLinkedConversions(linkedConversions)
       }
       submissionStarted = true
-      await submit() // Any failure here is uncertain: never replay the click.
-      const submissionErrors = await pageErrors(page)
-      return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [], linkedConversions }
+      try {
+        await submit() // Any failure here is uncertain: never replay the click.
+        if (page.url().toLowerCase().includes('signin')) throw guardedSubmissionUncertain()
+        const submissionErrors = await pageErrors(page)
+        if (page.url().toLowerCase().includes('signin')) throw guardedSubmissionUncertain()
+        return { published: submissionErrors.length === 0, errors: submissionErrors, submissionAttempted: true, steps: [], linkedConversions }
+      } catch {
+        // KdpAuthError would make the surrounding browser context remove the
+        // session and retry this whole callback. After an action attempt that
+        // retry is unsafe. Translate *inside* the callback before the context
+        // receives the error. The ledger must reconcile, not retry submission.
+        throw guardedSubmissionUncertain()
+      }
     })
   } catch (error) {
-    if (submissionStarted) throw error
+    // Context cleanup can also fail after the action. Never classify any
+    // post-action exception as a proven preflight (safe-to-retry) error.
+    if (submissionStarted) throw guardedSubmissionUncertain()
     if (error instanceof KdpGuardedPricePreflightError) throw error
     // Preserve only an existing stable internal reason code; never persist provider text.
     if (error instanceof KdpClientError && error.code) {
