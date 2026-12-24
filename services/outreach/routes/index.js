@@ -188,8 +188,8 @@ const assessScheduledBookFeature = asyncRoute(async (req, res) => {
     runner: async () => {
       if (controlledTest) {
         const admission = await controlledAssessmentAdmission(repository, "book_feature");
-        if (!admission.allowed) return { ok: true, skipped: true, reason: admission.reason, dispatched: 0 };
-        return runBookFeatureAssessment({ now, repository, singleInboxVersion: admission.version });
+        if (!admission.allowed) return { ok: true, skipped: true, reason: admission.reason, queued: 0, dispatched: 0 };
+        return runBookFeatureAssessment({ now, repository, singleInboxVersion: admission.version, allowControlledTestQueue: true });
       }
       return runBookFeatureAssessment({ now, repository });
     } });

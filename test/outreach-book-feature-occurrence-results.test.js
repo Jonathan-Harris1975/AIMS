@@ -40,9 +40,20 @@ function fixture({ unavailable = false, capped = false, mode = "controlled_test"
   } };
 }
 
-test("Book Feature saves complete evidence without queueing above the authorised run cap", async () => {
+test("a scheduled Book Feature assessment in controlled-test mode skips without queueing", async () => {
   const { recorded, options } = fixture();
   const result = await runBookFeatureAssessment(options);
+  assert.equal(result.ok, true);
+  assert.equal(result.skipped, true);
+  assert.equal(result.queued, 0);
+  assert.equal(result.dispatched, 0);
+  assert.equal(recorded.queue.length, 0);
+  assert.equal(recorded.reports.length, 0);
+});
+
+test("Book Feature saves complete evidence without queueing above the authorised run cap", async () => {
+  const { recorded, options } = fixture();
+  const result = await runBookFeatureAssessment({ ...options, allowControlledTestQueue: true });
   assert.equal(result.ok, true);
   assert.equal(result.qaPassed, 2);
   assert.equal(result.queued, 1);
@@ -59,7 +70,7 @@ test("Book Feature saves complete evidence without queueing above the authorised
 
 test("Book Feature records a changed daily cap as a deferral, not a failed assessment or delivered email", async () => {
   const { recorded, options } = fixture({ capped: true });
-  const result = await runBookFeatureAssessment(options);
+  const result = await runBookFeatureAssessment({ ...options, allowControlledTestQueue: true });
   assert.equal(result.ok, true);
   assert.equal(result.queued, 0);
   assert.equal(result.dispatched, 0);
@@ -69,7 +80,7 @@ test("Book Feature records a changed daily cap as a deferral, not a failed asses
 
 test("Book Feature stores an incomplete discovery report and does not queue a controlled send", async () => {
   const { recorded, options } = fixture({ unavailable: true });
-  const result = await runBookFeatureAssessment(options);
+  const result = await runBookFeatureAssessment({ ...options, allowControlledTestQueue: true });
   assert.equal(result.ok, false);
   assert.equal(result.status, "failed");
   assert.equal(result.discoveryFailures, 1);
@@ -85,7 +96,7 @@ test("a regular Book Feature assessment cannot bypass a prior controlled item or
     [{ recipients: ["first@example.org", "second@example.org"] }, "controlled_test_not_authorised"],
   ]) {
     const { recorded, options } = fixture(fixtureOptions);
-    const result = await runBookFeatureAssessment(options);
+    const result = await runBookFeatureAssessment({ ...options, allowControlledTestQueue: true });
     assert.equal(result.skipped, true);
     assert.equal(result.reason, reason);
     assert.equal(recorded.queue.length + recorded.reports.length, 0);

@@ -83,18 +83,25 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
   qualifyOrganizations = qualifyVerifiedOrganisations,
   discoverContacts = discoverEligibleContacts,
   draftAndReview = createAndReviewPitch,
-  heartbeatIntervalMs = 5 * 60_000, singleInboxVersion = null } = {}) {
+  heartbeatIntervalMs = 5 * 60_000, singleInboxVersion = null, allowControlledTestQueue = false } = {}) {
   const occurrence = scheduledLondonOccurrence(now);
-  if (!occurrence) return { ok: false, status: "blocked", reason: "Outside Tuesday/Thursday 09:00–11:00 Europe/London assessment window." };
+  if (!occurrence) return { ok: false, status: "blocked", reason: "Outside Tuesday/Thursday 09:00–11:00 Europe/London assessment window.", queued: 0, dispatched: 0 };
   if (!repository) throw new Error("Durable Book Feature repository is required.");
   const mode = await repository.mode();
-  if (mode.effective === "controlled_test" || singleInboxVersion !== null) {
+  if (mode.effective === "controlled_test") {
+    if (!allowControlledTestQueue) {
+      return { ok: true, skipped: true, status: "assessment_only",
+        reason: "controlled_test_requires_controlled_acceptance_route", queued: 0, dispatched: 0 };
+    }
     const approval = await controlledAssessmentAdmission(repository, "book_feature", { expectedVersion: singleInboxVersion, mode });
-    if (!approval.allowed) return { ok: true, skipped: true, reason: approval.reason, dispatched: 0 };
+    if (!approval.allowed) return { ok: true, skipped: true, reason: approval.reason, queued: 0, dispatched: 0 };
     singleInboxVersion = approval.version;
   }
+  if (singleInboxVersion !== null && mode.effective !== "controlled_test") {
+    return { ok: false, status: "suspended", mode: mode.effective, reason: "Controlled-test admission requires controlled_test mode.", queued: 0, dispatched: 0 };
+  }
   if (!["assessment", "controlled_test"].includes(mode.effective)) {
-    return { ok: false, status: "suspended", mode: mode.effective, reason: "Configured mode forbids scheduled assessment." };
+    return { ok: false, status: "suspended", mode: mode.effective, reason: "Configured mode forbids scheduled assessment.", queued: 0, dispatched: 0 };
   }
   const { book, selection } = await resolveBook(occurrence.week);
   const campaign = await repository.campaign(occurrence.week, book, selection);
@@ -103,7 +110,7 @@ export async function runBookFeatureAssessment({ now = new Date(), d1, repositor
     const previous = await repository.getOccurrence(occurrence.id);
     const completed = ["completed", "completed_zero"].includes(previous?.status) && Boolean(previous.report_key);
     return { ok: completed, partialFailure: !completed, status: completed ? "already_completed" : "already_running_or_blocked",
-      campaignId: campaign.id, occurrenceId: occurrence.id, dispatched: 0 };
+      campaignId: campaign.id, occurrenceId: occurrence.id, queued: 0, dispatched: 0 };
   }
   let leaseError = null;
   let renewalInFlight = null;
