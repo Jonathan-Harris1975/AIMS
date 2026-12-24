@@ -125,3 +125,35 @@ test('guarded Kindle post-Publish read occurs inside original page context with 
   assert.equal(result.published, true);
   assert.deepEqual(calls.slice(-3), ['publish', 'durable-click', 'read']);
 });
+
+test('guarded Kindle Save reads persisted fields only after the exact content transition', async () => {
+  const detailsUrl = `https://kdp.amazon.com/en_US/title-setup/kindle/${titleId}/details`;
+  const contentUrl = detailsUrl.replace('/details','/content');
+  const keywords = ['cloud computing', 'data analysis', '', '', '', '', ''];
+  let where = detailsUrl, saves = 0, reads = 0, continued = false;
+  const parse = {
+    setContent: async () => {},
+    evaluate: async () => ({ title: 'Synthetic title', subtitle: '', description: 'Old descriptive text',
+      keywords: keywords.filter(Boolean), kindleKeywordSlots: keywords, publishingStatus: 'Live', categories: [] }),
+    close: async () => {},
+  };
+  const page = {
+    url: () => where,
+    evaluate: async fn => typeof fn === 'string' ? { filled: ['keywords'], skipped: [] } : keywords,
+    getByRole: () => ({ count: async () => 1, nth: () => ({
+      isVisible: async () => true, isEnabled: async () => true,
+      click: async () => { saves++; },
+    }) }),
+    waitForURL: async predicate => { where = contentUrl; assert.equal(predicate(new URL(where)), true); continued = true; },
+    context: () => ({ newPage: async () => parse }),
+    request: { get: async url => {
+      assert.equal(url, detailsUrl); assert.equal(continued, true); reads++;
+      return { url: () => url, ok: () => true, text: async () => 'synthetic exact authenticated details '.repeat(4) };
+    } },
+  };
+  const result = await saveGuardedKindleOptimisation(page, titleId, { keywords: keywords.filter(Boolean) });
+  assert.equal(result.saved, true);
+  assert.equal(result.fieldEvidence.keywords, 'matched');
+  assert.equal(saves, 1);
+  assert.equal(reads, 1);
+});
