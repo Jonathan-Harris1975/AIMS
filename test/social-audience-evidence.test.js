@@ -135,3 +135,14 @@ test("recent native Business metrics are conditional and missing/unsupported zer
   assert.deepEqual(metrics.watchTimeMs, { knownPosts: 1, mean: 5600 });
   assert.match(renderSocialAudienceEvidence(report), /Recent native Business metrics/);
 });
+
+test("only explicit timezone dates form native evidence; repeated conflicting receipts count once", () => {
+  const offset = make(1, { observedPublishedAt: "2026-12-30T11:00:00+01:00", analyticsUpdatedAt: "2027-01-04T12:00:00+01:00" });
+  const ambiguous = make(2, { observedPublishedAt: "2026-12-30T10:00:00" });
+  const distinct = make(3);
+  const conflicting = { ...distinct, analyticsContent: "different" };
+  const result = build([offset, ambiguous, distinct, conflicting, conflicting]);
+  assert.equal(result.coverage.nativePublications, 1);
+  assert.equal(result.coverage.conflictingDuplicates, 1);
+  assert.equal(build(Array(5001).fill(offset)).coverage, undefined);
+});

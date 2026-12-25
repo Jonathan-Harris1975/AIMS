@@ -69,7 +69,7 @@ export function dailyCaptionBody(value) {
 
 export function selectDailyHashtags({ lane, post, candidates, selectedSources = [] }) {
   const audience = AUDIENCE_BY_LANE[lane?.key];
-  const prior = Array.isArray(lane.hashtags) ? lane.hashtags : [];
+  const prior = Array.isArray(lane?.hashtags) ? lane.hashtags : [];
   const body = post.content || "";
   const titleTopic = [post.title, post.topic].filter(Boolean).join("\n");
   const sources = selectedSources.map((source) =>

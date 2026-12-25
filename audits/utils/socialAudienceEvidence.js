@@ -16,9 +16,8 @@ export function observedNumber(value) {
 }
 
 function timestamp(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/u.test(value)) return null;
-  const normalized = /(?:Z|[+-]\\d{2}:?\\d{2})$/u.test(value.trim()) ? value : value + "Z";
-  const parsed = Date.parse(normalized);
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/u.test(value) || !/(?:Z|[+-]\d{2}:?\d{2})$/u.test(value)) return null;
+  const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 const round = n => Number(n.toFixed(2));
@@ -33,7 +32,7 @@ const median = values => {
 
 export function captionHashtags(text) {
   if (typeof text !== "string" || !text.trim() || text.length > 12000) return null;
-  const tags = [...text.replace(/(?:https?:\/\/|www\.|\S+\/)\S+/giu, " ")
+  const tags = [...text.replace(/(?:https?:\/\/|www\.)\S+/giu, " ")
     .matchAll(/(?:^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)(?![\p{L}\p{N}_])/gu)]
     .map(match => match[1].normalize("NFKC").toLowerCase()).filter(tag => tag.length <= 64 && /^[\p{L}\p{N}_]+$/u.test(tag));
   const distinct = [...new Set(tags)].sort();
@@ -83,7 +82,7 @@ function nativeSample(row, period, now) {
   const businessEvidence = businessWindow && (retention3s !== null || forYou !== null || search !== null ||
     watchTimeMs !== null || fraction(m.completionRate) > 0 || positiveInteger(m.profileViews) !== null);
   return {
-    group, tags, timely, published, updated, captionMissing: typeof row.analyticsContent !== "string" || !row.analyticsContent.trim(),
+    group, tags, timely, published, updated,
     platform: row.platform, account, lane, format, denominatorPositive: Boolean(denominator && Number.isSafeInteger(m[denominator]) && m[denominator] > 0),
     views: Number.isSafeInteger(m.views) && m.views >= 0 ? m.views : null,
     likes: Number.isSafeInteger(m.likes) && m.likes >= 0 ? m.likes : null,
@@ -179,7 +178,7 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
       source: "https://github.com/zernio-dev/zernio-php/blob/main/docs/Model/PostAnalytics.md",
     },
   };
-  if (!Array.isArray(rows) || rows.length > MAX_ROWS) return { ...base, status: "unavailable", reason: "row_limit", coverage: { nativePublications: Array.isArray(rows) ? rows.length : 0 }, platforms: [], comparisons: [], tiktok: [] };
+  if (!Array.isArray(rows) || rows.length > MAX_ROWS) return { ...base, status: "unavailable", reason: "row_limit", inputRows: Array.isArray(rows) ? rows.length : null, platforms: [], comparisons: [], tiktok: [] };
   const native = new Map();
   let conflicts = 0;
   for (const row of rows) {
@@ -187,7 +186,7 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
     if (!sample) continue;
     const id = JSON.stringify([row.platform, row.platformPostId]);
     if (!native.has(id)) native.set(id, sample);
-    else if (JSON.stringify(native.get(id)) !== JSON.stringify(sample)) {
+    else if (native.get(id) !== null && JSON.stringify(native.get(id)) !== JSON.stringify(sample)) {
       native.set(id, null);
       conflicts++;
     }
@@ -222,7 +221,7 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
   return { ...base, status: !samples.length ? "unavailable" : sourceComplete && (comparisons.length || tiktok.some(row => row.posts >= MIN)) ? "measured" : "partial",
     coverage: { nativePublications: samples.length, conflictingDuplicates: conflicts,
       missingFreshAnalytics: samples.filter(row => !row.timely).length,
-      missingCaption: samples.filter(row => row.captionMissing).length,
+      missingCaption: samples.filter(row => row.tags === null).length,
       missingLane: samples.filter(row => !SAFE_DIMENSION.test(row.lane) || row.lane.includes("unclassified")).length,
       comparablePosts: [...groups.values()].reduce((sum, group) => sum + group.rows.length, 0),
       tiktokNativePublications: coveredTikTok.length, tiktokKnownViews: coveredTikTok.filter(row => row.views !== null).length,
