@@ -307,7 +307,7 @@ function preserveReplacementCase(original = "", replacement = "") {
 function toBritishEnglishText(value = "") {
   let output = String(value || "");
   for (const [american, british] of AMERICAN_TO_BRITISH) {
-    const pattern = new RegExp(`\\b${american}\\b`, "gi");
+    const pattern = new RegExp(`\\b${escapeRegExp(american)}\\b`, "gi");
     output = output.replace(pattern, (match) => preserveReplacementCase(match, british));
   }
   return output;
