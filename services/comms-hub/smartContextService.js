@@ -180,6 +180,28 @@ function bookDiscoveryRequested(text, bookRecommendationPreference = "unspecifie
     || /\b(?:books?|e-?books?)\s+(?:on|about|for|covering)\s+\S+/.test(value);
 }
 
+// A plural catalogue question can still explicitly request a single answer.
+function singleBookRequested(text) {
+  const value = String(text || "").trim();
+  const singularQuestion = /\b(?:which|what)\s+(?:(?:published|existing|ai|recommended)\s+)?(?:book|ebook|e-book)\b/i;
+  // Match affirmative, direct cardinality instructions rather than a mention
+  // of one title inside unrelated text or a negated request for one book.
+  const direct = /(?:^|[.!?;\r\n]\s*)(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reply\s+with|recommend|suggest|choose|pick|give\s+me)\s+/gi;
+  const count = /^(?:(?:only|just|exactly|no more than|at most)\s+)?(?:one|a single|1)\s+(?:title|book|e-?book)\b/i;
+  // A distributive count or an explicit additional title is not a single
+  // answer request. Leave those enquiries to the existing plural behaviour.
+  const distributes = /^\s*(?:,\s*)?(?:per|each|every|for\s+(?:each|every)|(?:and|plus)\s+(?:another|one more|a second))\b/i;
+  let explicitSingle = false;
+  for (const match of value.matchAll(direct)) {
+    const rest = value.slice(match.index + match[0].length);
+    const requested = rest.match(count);
+    if (!requested) continue;
+    if (distributes.test(rest.slice(requested[0].length))) return false;
+    explicitSingle = true;
+  }
+  return explicitSingle || singularQuestion.test(value);
+}
+
 function referencedBookCandidates(conversation, latestText) {
   // Resolve only a narrow, explicit suitability follow-up against the preceding
   // outbound turn. A historical recommendation must not override a new topic.
@@ -200,8 +222,7 @@ function referencedBookCandidates(conversation, latestText) {
   // is the primary recommendation. Otherwise multiple titles remain ambiguous.
   if (matches.length > 1) {
     const prior = messages.at(-3);
-    const askedForOne = prior?.direction !== "outbound" &&
-      /\b(?:which|what)\s+(?:(?:published|existing|ai|recommended)\s+)?(?:book|ebook|e-book)\b/i.test(String(prior?.body_text || prior?.body || ""));
+    const askedForOne = prior?.direction !== "outbound" && singleBookRequested(prior?.body_text || prior?.body || "");
     if (!askedForOne) return [];
     const primary = matches.filter(book => body.split("\n").some(line => line.trim().startsWith("1. " + book.title.toLowerCase())));
     if (primary.length !== 1) return [];
@@ -427,7 +448,7 @@ export function buildSmartConversationContext(conversation, options = {}) {
       source: "first_party_catalogue",
       candidateCount: candidates.length,
       broadDiscovery: candidates.some((book) => book.reasons?.includes("broad_ai_book_discovery")),
-      singleRequested: mode === "book_discovery" && /\b(?:which|what)\s+(?:(?:published|existing|ai|recommended)\s+)?(?:book|ebook|e-book)\b/i.test(latestText),
+      singleRequested: mode === "book_discovery" && singleBookRequested(latestText),
     }),
     verifiedBookCandidates: Object.freeze(candidates),
   });
@@ -453,8 +474,10 @@ export function smartPromptGuidance(context = {}) {
     guidance.push("- FIRST-PARTY BOOK POLICY: VERIFIED_BOOK_CANDIDATES are the authoritative Jonathan Harris catalogue for this reply.");
     guidance.push("- Recommend only VERIFIED_BOOK_CANDIDATES. Use their exact titles and exact bookUrl values. Do not recommend third-party books, invent titles, substitute \
 Amazon links or rely on general model knowledge for book availability.");
-    guidance.push("- Recommend at most two books. Prefer the candidate that matches the stated industry, experience level and desired reading style. If there are no verified \
-candidates, ask one short clarifying question instead of naming any book.");
+    guidance.push(context.bookCatalogue?.singleRequested ? "- Recommend exactly one verified book when candidates are available, with a short reason."
+      : "- Recommend at most two books.");
+    guidance.push("- Prefer the candidate that matches the stated industry, experience level and desired reading style. If there are no verified candidates, \
+ask one short clarifying question instead of naming any book.");
   }
   if (context.engagementMode === "quiz_interaction") {
     guidance.push("- Treat A/B/C/D replies as quiz answers when the session context indicates a quiz. Do not claim an answer is correct unless the correct answer is grounded \

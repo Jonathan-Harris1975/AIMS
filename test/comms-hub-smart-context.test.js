@@ -171,6 +171,71 @@ test("exact broad AI book question produces only verified first-party catalogue 
   assert.equal(persisted.draft.provider, "aims-first-party-catalogue");
 });
 
+test("controlled E01 reply honours one title, a short reason and no links", async () => {
+  const conversation = {
+    id: "cnv_books_single_e01", channel: "email", provider: "one.com", workflow: "email_contact", status: "open",
+    subject: "Controlled inbox test", messages: [message("m1", "inbound",
+      "Which of your books would you recommend to someone getting started\nwith AI at work? Please reply with one title and a short reason,\nwithout links. "
+      + "This is a controlled test; no publication or other\naction is requested.")],
+  };
+  const initial = buildSmartConversationContext(conversation);
+  assert.equal(initial.engagementMode, "book_discovery");
+  assert.ok(initial.verifiedBookCandidates.length >= 2);
+  assert.equal(initial.bookCatalogue.singleRequested, true);
+  assert.equal(initial.memory.linkPreference, "no_links");
+  const responses = {
+    commsHubTriage: { intent: "general_enquiry", confidence: .95, urgency: .05, commercialValue: .1, reputationalRisk: .01, customerImpact: .1, rationale: "book enquiry" },
+    commsHubModeration: { sentiment: "neutral", abuseLabel: "none", confidence: .99, severity: 0, rationale: "safe", recommendedAction: "reply" },
+    commsHubSummary: { summary: "Visitor requests one book and a short reason.", unresolvedActions: [], sourceMessageIds: ["m1"],
+      nextAction: "Recommend one book", followUpNeeded: false, followUpReason: "", followUpHours: 0 },
+  };
+  let persisted;
+  const service = new CommsHubAiWorkflowService({
+    context: {
+      config: { aiEnabled: true, approvalsEnforced: true, aiMaximumEvidence: 8, aiAutoApprovalRiskThreshold: .2, aiApprovalPriorityScore: 60,
+        smartContextEnabled: true, smartMaximumBookCandidates: 3 },
+      repository: { async getConversation() { return conversation; } },
+      aiRepository: { async beginAiRun() {}, async persistAnalysisBundle(bundle) { persisted = bundle; }, async failAiRun() {} },
+      aiSearch: { async searchApproved() { assert.fail("Verified catalogue should not request external search"); } },
+    },
+    aiRequest: async routeName => {
+      assert.ok(Object.hasOwn(responses, routeName), "The catalogue supplies the reply without a model draft");
+      return { content: JSON.stringify(responses[routeName]), providerId: "test", model: "test", routeKey: routeName };
+    },
+  });
+  await service.analyseConversation(conversation.id, { scheduleFollowUp: false });
+  const selected = initial.verifiedBookCandidates[0];
+  const reply = persisted.draft.bodyText;
+  const prefix = "I'd recommend " + selected.title + ". ";
+  assert.equal(reply.slice(0, prefix.length), prefix);
+  assert.ok(reply.length > prefix.length && reply.length <= prefix.length + 260);
+  assert.equal(reply.split("\n").length, 1);
+  assert.equal(reply.includes("https:") || reply.includes("http:"), false);
+  for (const other of initial.verifiedBookCandidates.slice(1)) assert.equal(reply.includes(other.title), false);
+  assert.equal(persisted.draft.provider, "aims-first-party-catalogue");
+});
+
+test("one-title request is recognised without guessing the number for plural enquiries", () => {
+  for (const [body, expected] of [
+    ["Which of your books are suitable for AI at work? Please reply with only one title.", true],
+    ["Which books are suitable for AI at work? Recommend just one book.", true],
+    ["Which books are suitable for AI at work? Please reply with exactly one title.", true],
+    ["Which books are suitable for AI at work? Reply with no more than one title.", true],
+    ["Which books are suitable for AI at work? Reply with one title per industry.", false],
+    ["Which book should people read? Reply with one title, per industry.", false],
+    ["Which books are suitable for AI at work? Reply with one title for each industry.", false],
+    ["Which books are suitable for AI at work? Reply with one title and another for banking.", false],
+    ["Can you recommend one book about AI at work?", true],
+    ["What books are available on artificial intelligence?", false],
+    ["Which books are suitable for AI at work? Do not reply with one title; give two.", false],
+    ["Which published book would suit a beginner?", true],
+  ]) {
+    const context = buildSmartConversationContext({ channel: "email", messages: [message("m1", "inbound", body)] });
+    assert.equal(context.engagementMode, "book_discovery");
+    assert.equal(context.bookCatalogue.singleRequested, expected, body);
+  }
+});
+
 test("a podcast pitch mentioning a question is not a quiz session", () => {
   const context = buildSmartConversationContext({
     id: "cnv-pitch", channel: "email", workflow: "email_inbox",
@@ -247,6 +312,17 @@ test("live M01 resolves the earlier primary recommendation and respects no links
   assert.doesNotMatch(persisted.draft.bodyText, /https?:\/\/|AI Agents for Everyday Work/);
   assert.equal(persisted.run.metadata.knowledgeSearch.skippedForCatalogueOnlyAssessment, true);
   assert.equal(persisted.run.metadata.knowledgeSearch.aiSearchEvidenceCount, 0);
+});
+
+test("explicit single-title request resolves only the primary verified prior recommendation", () => {
+  const convo = { channel: "email", messages: [
+    message("m1", "inbound", "Which books are suitable for AI at work? Please reply with only one title."),
+    message("m2", "outbound", "1. AI Literacy for the Modern Workplace\n2. AI Agents for Everyday Work"),
+    message("m3", "inbound", "Is that book suitable for beginners? No links."),
+  ] };
+  const context = buildSmartConversationContext(convo);
+  assert.equal(context.engagementMode, "book_reference");
+  assert.deepEqual(context.verifiedBookCandidates.map(book => book.title), ["AI Literacy for the Modern Workplace"]);
 });
 
 test("book reference resolution does not select a title from an ambiguous earlier list", () => {
