@@ -154,6 +154,10 @@ dashboard/infographic layout as hard failures.",
         "or consequence named in the post must score below the topical-relevance acceptance floor, not merely receive a token " +
         "composition note. A small unreadable or naturally defocused screen graphic is a soft defect unless it dominates the " +
         "composition or contains readable text.",
+      "For invisible software or abstract AI topics, a recognisable source-specific setting, human stake or plausible point of use counts as relevance; do not " +
+      "require a literal device, visible software logic, opposing gestures or every causal step. The caption explains the mechanism.",
+      "When topical relevance is supported, the scene is credible and text and anatomy are safe, ordinary lighting, composition or originality are advisory findings, " +
+      "not hard defects. Report composition and brand-fit scores honestly for monthly review; do not lower topical relevance for subjective polish.",
       "Do not require or reward a fabricated likeness of a named person when the brief contains no verified reference image. A source-specific scene, rear-view human, \
 silhouette or other deliberately non-identifiable treatment can satisfy a named-person story. Only flag identity as a hard defect when the pixels falsely present an \
 identifiable person as the named individual or identity itself is an explicit verified-reference requirement.",

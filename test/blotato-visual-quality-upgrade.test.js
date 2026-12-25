@@ -168,6 +168,7 @@ test("rendered narration and sampled captions require real complete evidence", a
   const sampleTimes = [1, 2, 3, 4, 5, 6];
   const observations = sampleTimes.slice(0, 4).map((time, i) => ({
     frameIndex: i + 1, caption: "the model", spokenText: "the model", aligned: true,
+    captionSpokenStartSeconds: time - 0.1, captionSpokenEndSeconds: time + 0.2,
   }));
   const good = { transcript: expectedNarration, pronunciationScore: 90, voiceQualityScore: 90, captionObservations: observations, hardDefects: [] };
   const context = { expectedNarration, sampleTimes };
@@ -203,4 +204,86 @@ test("paid manual scene inputs preserve the actual source and scene-level narrat
   assert.match(request.inputs.scenes[4].mediaSource, /practical outcome/i);
   assert.equal(new Set(request.inputs.scenes.map(scene => scene.mediaSource)).size, 5);
   assert.equal(request.inputs.scenes[0].script, scenes[0].script);
+});
+
+test("caption QA reconciles contradictory labels only with ordered local and transcript words", async () => {
+  const { normaliseRenderedAudioQa, AUDIO_QA_VERSION } = await import("../services/blotato/utils/renderedAudioQa.js");
+  const phrases = [
+    "Check the answer", "Keep the original", "Compare the source", "Review the receipt",
+    "Report the change", "Trace the evidence", "Confirm the outcome", "Record the decision",
+  ];
+  const expectedNarration = phrases.join(". ");
+  const sampleTimes = [0.25, 1.15, 2.65, 7.5, 13.5, 23.5, 33.5, 43.5];
+  const observations = phrases.map((caption, i) => ({
+    frameIndex: i + 1, caption,
+    spokenText: [1, 2].includes(i) ? phrases[i + 1] : caption,
+    aligned: ![1, 2, 3, 4].includes(i),
+    captionSpokenStartSeconds: Math.max(0, sampleTimes[i] - 0.1),
+    captionSpokenEndSeconds: sampleTimes[i] + 0.3,
+  }));
+  const evidence = {
+    transcript: expectedNarration, pronunciationScore: 95, voiceQualityScore: 96,
+    captionObservations: observations, hardDefects: [],
+  };
+  const context = { expectedNarration, sampleTimes };
+  const result = normaliseRenderedAudioQa(evidence, context);
+  assert.equal(result.version, AUDIO_QA_VERSION);
+  assert.equal(result.captionSyncScore, 75);
+  assert.equal(result.pass, true);
+  assert.equal(result.captionObservations[3].reviewerAligned, false);
+  assert.equal(result.captionObservations[3].evidence, "contradictory-reviewer-label-ordered-words");
+  // Words from another time or an unordered bag of the same words never clear QA.
+  const mismatched = observations.map((o, i) => ({
+    ...o, spokenText: i < 5 ? o.caption.split(" ").reverse().join(" ") : o.spokenText,
+  }));
+  assert.equal(normaliseRenderedAudioQa({ ...evidence, captionObservations: mismatched }, context).pass, false);
+  const drifted = observations.map((o, i) => ({
+    ...o, captionSpokenStartSeconds: sampleTimes[i] + 2, captionSpokenEndSeconds: sampleTimes[i] + 3,
+  }));
+  assert.equal(normaliseRenderedAudioQa({ ...evidence, captionObservations: drifted }, context).pass, false);
+  const missingTiming = observations.map(o => ({ ...o, captionSpokenStartSeconds: null, captionSpokenEndSeconds: null }));
+  const unverifiedResult = normaliseRenderedAudioQa({ ...evidence, captionObservations: missingTiming }, context);
+  assert.equal(unverifiedResult.pass, false);
+  assert.equal(unverifiedResult.available, false);
+  const generic = "Sampled captions materially disagree with the spoken words.";
+  const reconciled = normaliseRenderedAudioQa({ ...evidence, hardDefects: [generic] }, context);
+  assert.equal(reconciled.pass, true);
+  assert.deepEqual(reconciled.reconciledDefects, [generic]);
+  assert.equal(normaliseRenderedAudioQa({ ...evidence, hardDefects: [generic], captionObservations: drifted }, context).pass, false);
+  assert.equal(normaliseRenderedAudioQa({ ...evidence, hardDefects: ["Caption is consistently two seconds late."] }, context).pass, false);
+  for (const [caption, spokenText] of [["Do not submit", "Do submit"], ["Model four", "Model five"], ["Check Alice", "Check Bob"]]) {
+    const wrong = observations.map(o => ({ ...o, caption, spokenText }));
+    assert.equal(normaliseRenderedAudioQa({ ...evidence, captionObservations: wrong }, context).pass, false);
+  }
+  assert.equal(normaliseRenderedAudioQa({ ...evidence, captionObservations: observations.slice(0, 2) }, context).available, false);
+  assert.equal(normaliseRenderedAudioQa({
+    ...evidence, hardDefects: ["Actual audio intermittently drops out."],
+  }, context).pass, false);
+});
+
+test("Blotato provider and planning prompts preserve relevant software consequences and actual caption track", async () => {
+  const { buildNewsShortPrompt, buildBlotatoVisualPrompt, buildBlotatoVideoInputs } = await import("../services/blotato/utils/newsShortsService.js");
+  const article = { title: "Speech recognition dialect bias", summary: "Different accents receive different recognition results." };
+  const planning = buildNewsShortPrompt({ article, lane: "ai-playbook" });
+  assert.match(planning.system, /plausible illustrative human decision or consequence/);
+  assert.match(planning.system, /Do not invent\s+equipment, cables, printers/);
+  assert.match(planning.system, /Contemporary Gen X perspective/);
+  const visual = buildBlotatoVisualPrompt({
+    lane: "ai-playbook", hook: "Accent should not decide access.",
+    scenes: [{ mediaSource: "A customer speaks into a headset at a support desk", script: "Accent should not decide access." }],
+  });
+  assert.match(visual, /A customer speaks into a headset/);
+  assert.match(visual, /Generate timed captions from the actual\s+voiceover/);
+  assert.match(visual, /no separate promotional subtitle or rewritten caption track/);
+  const scenes = [
+    { mediaSource: "Call centre customer wearing a headset during speech recognition review", script: "Accent should not decide access." },
+    { mediaSource: "Support worker comparing two recorded customer interviews", script: "Compare equivalent questions and review different results." },
+  ];
+  const supplied = buildBlotatoVideoInputs({ lane: "ai-playbook", scenes,
+    creativeDirection: { topic: "Speech recognition dialect bias", colourGuidance: "Natural muted blue" } });
+  assert.match(supplied.scenes[0].mediaSource, /headset/);
+  assert.match(supplied.scenes[0].mediaSource, /Gen X editorial photo/);
+  assert.match(supplied.scenes[0].mediaSource, /source-specific context or consequence/);
+  assert.match(supplied.scenes[1].mediaSource, /interviews/);
+  assert.equal(supplied.scenes[0].script, scenes[0].script);
 });

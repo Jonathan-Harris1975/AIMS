@@ -1646,10 +1646,10 @@ function buildMondayArtworkPrompt({ verifiedQuote, post } = {}) {
 // Each existing Friday recovery gets a different composition; no extra image
 // calls, no unreviewed fallback, and no change to the normal artwork key.
 const FRIDAY_RECOVERY_COMPOSITIONS = [
-  "Show the exact human decision at an ordinary workstation as a close, over-shoulder moment. The hands do not touch equipment.",
-  "Show the concrete downstream consequence in its real setting; leave all computing equipment out of frame.",
+  "Show the exact human decision at an ordinary workstation as a close, over-shoulder moment. Show the ordinary point of use rather than an invented result.",
+  "Show the concrete downstream consequence in its real setting; keep equipment secondary and only when relevant.",
   "Use a side-on documentary view of the person acting on the software outcome, with only a defocused textless state cue if essential.",
-  "Show the affected person carrying out the real next action, with the observed result as the sole focal point.",
+  "Show the affected person carrying out the real next action, with the relevant context as the sole focal point; no invented outcome.",
 ];
 
 // Thursday recovery changes the rejected treatment, not the approved subject.
@@ -1699,7 +1699,7 @@ governance or human-oversight cues supported by the post.",
       "let a small unbranded, defocused device show a simple state change without lettering or numbering.",
     "Do not create title areas, callout boxes, annotation lines, legends, labels, cards, charts, dashboards, holographic panels, split screens, diptychs or infographic layouts.",
     "Do not literalise abstract terms such as evaluation, monitoring, oversight, risk, workflow, comparison or autonomy as labelled charts, gauges, dashboards or UI. Translate \
-them into one real physical action, decision or consequence.",
+them into a plausible source-specific setting, decision or human consequence. The caption explains invisible software states; never invent physical props.",
   ];
 
   const directions = {
@@ -1727,23 +1727,23 @@ them into one real physical action, decision or consequence.",
     friday: [
       "FRIDAY — SOURCE-SPECIFIC SYSTEMS DECISION.",
       "Show the precise constraint in the post. For a software workflow, put the operator at the actual software decision or its downstream consequence; " +
-        "use a blurred textless state cue for the retained or disabled stage when it helps. No blank prop proxies and never a made-up server repair.",
+        "a blurred textless state cue is optional; do not invent a visible retained or disabled stage. No blank prop proxies and never a made-up server repair.",
       "Include actual hardware only if the source genuinely concerns hardware.",
-      "Use one clean photographic scene showing a human-scale choice, physical consequence and clear focal subject.",
-      "Keep screens facing away, surfaces blank, no pseudo-text, signs, labels, charts or speculative circuitry.",
+      "Use one clear illustrative photographic scene showing the human-scale stakes or workflow context; leave invisible software states to the caption.",
+      "Keep any essential screen naturally defocused or out of frame, surfaces blank, no pseudo-text, signs, labels, charts or speculative circuitry.",
     ],
     saturday: [
       "SATURDAY — EDITORIAL DEBATE.",
       "Show one continuous real-world scene containing the actual trade-off, never split panels.",
-      "One adult visibly enables a source-supported AI-assisted decision while a second pauses the SAME decision.",
-      "Their opposing actions must be unambiguous; do not show both cooperating at one keyboard.",
+      "If the post directly supports it, one adult visibly enables a source-supported AI-assisted decision while a second pauses the SAME decision.",
+      "Otherwise show one affected person, credible setting or moment of reflection; do not force opposing gestures or manufacture an event.",
       "Place the decision in the actual affected setting and show who or what is affected. If a device is essential, show only a defocused unlabelled state cue.",
     ],
     sunday: [
       "SUNDAY — REAL CONTRIBUTION SPOTLIGHT.",
       "Never render, approximate or imply their face or recognisable likeness; do not invent identity or biographical appearance.",
       "Show the concrete source-supported technical result or research contribution, not a generic black box.",
-      "Show the actual experiment or observable result in a believable context; use anonymous operators only when needed. Avoid a physical proxy for a software contribution.",
+      "Choose a source-supported research context or plausible present-day use of the contribution. Do not reconstruct an unverifiable experiment or force a physical proxy for software.",
       "No books, papers, notebooks, theses, whiteboards, chalkboards, pseudo-writing, names, equations or labels. " +
         "An essential software cue may be out of focus and must be textless.",
     ],
@@ -1763,7 +1763,10 @@ them into one real physical action, decision or consequence.",
       ...(thursdayComposition ? [`Alternate Thursday composition: ${thursdayComposition} Adapt it only to actions and outcomes supported by this post.`] : []),
       ...directions.thursday, ...common.slice(1)].join(" ");
   }
-  return [...common.slice(0, 2),
+  // Keep the source evidence and central decision guidance before provider truncation.
+  return [common[0],
+    "Illustrate a source-specific context or consequence; the caption explains invisible software. Do not invent hardware or physical proof.",
+    common[1],
     ...(fridayComposition ? [
       `Alternate Friday composition: ${fridayComposition}`,
       "For software, never depict servicing electronics, swapping parts, cables, printed paperwork, or physical controls as a substitute for the decision.",

@@ -236,11 +236,13 @@ export function buildQaRepairPrompt(prompt, qa = {}, mode = "podcast") {
   if (mode === "social") {
     return [
       "PIXEL QA REPAIR: change the entire scene, not only colours or framing.",
+      `Topic and post anchor: ${String(prompt || "").slice(0, 420)}.`,
       `Mandatory repairs: ${defects.join(" | ") || String(qa.summary || "Fix scene relevance").slice(0, 250)}.`,
-      "Choose one source-specific human decision, physical consequence or clearly documented technical result. People are optional; never invent a stock-photo presenter.",
+      "Choose one source-specific human decision, credible setting, human stake or point of use. " +
+        "Invisible software mechanisms belong in the post caption; never invent a stock-photo presenter or physical proxies.",
       "No visible text, pseudo-text, labels, signs, dashboards, whiteboards or watermarks.",
       "Reject generic server racks, decorative PC towers, dashboards, stock-photo portraits and abstract puzzle imagery; the visual must explain the particular post.",
-      `Source-specific subject: ${String(prompt || "").slice(0, 1050)}.`,
+      `Source-specific subject: ${String(prompt || "").slice(0, 750)}.`,
     ].join(" ");
   }
   return [
@@ -343,12 +345,13 @@ export function buildFinalSocialArtworkRescuePrompt(prompt, qa = {}) {
   const defects = [...(qa.hardDefects || []), ...(qa.defects || [])]
     .filter(Boolean).slice(0, 4).map((item) => String(item).slice(0, 190));
   return [
-    "FINAL TOPICAL ARTWORK RESCUE. Make a completely new, source-specific physical editorial scene.",
+    "FINAL TOPICAL ARTWORK RESCUE. Make a materially different source-specific illustrative editorial scene.",
+    `Topic and post anchor: ${String(prompt || "").slice(0, 420)}.`,
     `The prior image missed the actual story: ${defects.join(" | ") || String(qa.summary || "Insufficient topical relevance").slice(0, 250)}.`,
-    "Depict the precise technical action, comparison or consequence described in the brief. Make the relationship visible without labels.",
+    "Depict a credible point of use, relevant setting or human consequence from the brief; leave invisible mechanisms to the caption. Never invent hardware or results.",
     "No unrelated stock-photo people, decorative PC towers, puzzles, mosaics, generic server racks, abstract AI symbols or generic model-at-desk scenes.",
     "No text, pseudo-text, readable screens, labels, watermarks, diagrams or logos.",
-    `Original post evidence and creative direction: ${String(prompt || "").slice(0, 1200)}.`,
+    `Original post evidence and creative direction: ${String(prompt || "").slice(0, 750)}.`,
   ].join(" ");
 }
 

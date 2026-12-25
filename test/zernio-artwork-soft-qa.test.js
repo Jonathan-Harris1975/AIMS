@@ -189,3 +189,18 @@ test("social recovery changes the failed IT scene instead of repeating screens a
   assert.match(prompt, /Agent supervision is about when a reviewer intervenes/i);
   assert.doesNotMatch(buildQaRepairPrompt("test artwork", {}, "podcast"), /Overrule any earlier staging/);
 });
+
+test("abstract software editorial context is admissible without a physical analogue while safety stays blocking", () => {
+  const prompt = buildArtworkVisualQaPrompt({ mode: "social", creativePrompt: "AI support request routing and human escalation" });
+  assert.match(prompt, /source-specific setting, human stake or plausible point of use counts as relevance/);
+  assert.match(prompt, /caption explains the mechanism/);
+  assert.match(prompt, /ordinary lighting, composition or originality are advisory findings/);
+  assert.match(prompt, /composition and brand-fit scores honestly/);
+  assert.match(prompt, /unmistakably unrelated subject matter/);
+  assert.match(prompt, /prominent readable text/);
+  const ordinary = { ...observedPrimary,
+    qa: { ...observedPrimary.qa, score: 62, relevance: 85, textSafety: 94, defects: ["Ordinary lighting and composition"] } };
+  assert.equal(selectPublishableSocialArtworkCandidate([ordinary], { enabled: true }), ordinary);
+  const unrelated = { ...ordinary, qa: { ...ordinary.qa, score: 38, relevance: 25, hardDefects: ["Unrelated physical button box"] } };
+  assert.equal(selectPublishableSocialArtworkCandidate([unrelated], { enabled: true }), null);
+});
