@@ -85,7 +85,10 @@ export function improveTikTokCaption(caption = "", { article, script = "" } = {}
     }
   }
   for (const [key, candidate] of supported) {
-    if (!seen.has(key)) specific.push(candidate);
+    if (!seen.has(key)) {
+      seen.add(key);
+      specific.push(candidate);
+    }
   }
   // Try for three to five distinct tags. A thin source is not licence to
   // invent a topic or pad the count, and must not block publication.
