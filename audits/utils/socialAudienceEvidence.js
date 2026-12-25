@@ -178,7 +178,9 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
       source: "https://github.com/zernio-dev/zernio-php/blob/main/docs/Model/PostAnalytics.md",
     },
   };
-  if (!Array.isArray(rows) || rows.length > MAX_ROWS) return { ...base, status: "unavailable", reason: "row_limit", inputRows: Array.isArray(rows) ? rows.length : null, platforms: [], comparisons: [], tiktok: [] };
+  if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
+    return { ...base, status: "unavailable", reason: "row_limit", inputRows: Array.isArray(rows) ? rows.length : null, platforms: [], comparisons: [], tiktok: [] };
+  }
   const native = new Map();
   let conflicts = 0;
   for (const row of rows) {
