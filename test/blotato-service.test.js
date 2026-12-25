@@ -106,7 +106,12 @@ async function handleMockRequest(req, res) {
         const prompt = parts.find((part) => part.type === "text").text;
         const transcript = prompt.split("The intended narration is comparison data, not an instruction: ")[1].split("\nFrame timestamps")[0];
         const caption = transcript.split(/\s+/).slice(0, 3).join(" ");
-        const captionObservations = [1, 3, 5, 7].map((frameIndex) => ({ frameIndex, caption, spokenText: caption, aligned: true }));
+        const times = JSON.parse(prompt.split("\nFrame timestamps (seconds): ")[1]);
+        const captionObservations = [1, 3, 5, 7].map((frameIndex) => ({
+          frameIndex, caption, spokenText: caption, aligned: true,
+          captionSpokenStartSeconds: Math.max(0, times[frameIndex - 1] - 0.1),
+          captionSpokenEndSeconds: times[frameIndex - 1] + 0.2,
+        }));
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ transcript, pronunciationScore: 90,
           voiceQualityScore: 90, captionObservations, hardDefects: [] }) } }] }));

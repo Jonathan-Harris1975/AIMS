@@ -203,7 +203,7 @@ export function applyArtworkPromptPolicy(prompt = "", { date, mode = "editorial"
         "The subject must visibly belong to AI, software, robotics, security, governance, infrastructure or the lead story's real-world domain.",
         "Prefer a concrete technical object, consequential workplace moment or human-scale news scene with clear editorial tension.",
         "Anchor the main subject to an explicitly supplied fact, named technology or physical consequence from the lead story. If the " +
-        "brief is abstract, show a plausible source-supported technical process instead of inventing an event.",
+        "brief is abstract, show a plausible source-supported context, technical process or human consequence instead of inventing a physical analogue or event.",
         "Compose one coherent focal scene with a specific foreground object and relevant supporting environment; avoid multiple unrelated subjects, collage panels and ornamental AI motifs.",
         "For visual recovery after a rejected candidate, replace the failed composition with a materially different source-grounded " +
         "scene; never solve a hard visual-QA defect by adding title lettering, interface text or unrelated imagery.",
@@ -222,6 +222,8 @@ supported AI-enabled moment over decorative abstract symbolism.",
         "Treat a quote-author name as attribution context only unless the supplied brief explicitly requests a person spotlight; never infer a portrait from attribution alone.",
         "Do not fabricate the likeness of a named public figure from text alone. Unless verified reference imagery is supplied, represent a named-person story through their \
 source-supported work, field, objects or environment; if a human is useful, keep them anonymous and non-identifiable through rear-view, silhouette or cropped editorial framing.",
+        "For software and abstract AI ideas, a plausible source-specific point of use, setting or human consequence is sufficient; the caption explains the " +
+        "invisible mechanism. Never force physical proxies, invented equipment or a literal software state.",
         "Avoid anime, fantasy illustration, anonymous corporate people, handshake imagery, generic office teams, unrelated industrial hardware, glowing brains, floating \
 polygons, circuit mandalas, digital snowflakes, abstract neural flowers and stock-photo staging.",
         "Use natural light and credible colour with a clear phone-feed focal subject; avoid poster posing and thumbnail theatrics.",

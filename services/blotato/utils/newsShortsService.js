@@ -74,7 +74,7 @@ export const BLOTATO_STRICT_NO_TEXT_RULE = [
 ].join(" ");
 
 const BLOTATO_TEXT_FREE_POSITIVE_DETAIL = "Blank unmarked screens, plain equipment surfaces, clean walls and uncluttered environments with no designed signage, logos or readable lettering.";
-const FLUX_SCHNELL_SCENE_STYLE = "Contemporary editorial photograph, available light, natural colour and tactile surfaces, one source-specific action.";
+const FLUX_SCHNELL_SCENE_STYLE = "Gen X editorial photo, available light, natural colour, credible source-specific context or consequence.";
 
 function cleanPromptProfile(value = "") {
   return String(value || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "flux-schnell";
@@ -128,7 +128,7 @@ function fluxSceneShotDirection(index = 0) {
   const directions = [
     "high-contrast opening frame mid-action, source problem in foreground",
     "medium operational shot showing the process or workflow change",
-    "tight consequence shot showing the equipment, condition or impact",
+    "tight consequence shot of the affected task, person or impact",
     "over-shoulder verification shot showing the human decision point",
     "wider closing shot showing the outcome or unresolved risk",
   ];
@@ -479,8 +479,10 @@ Theme choice is content-led, not a mechanical alternation. Preserve the source-s
 7. CONTINUITY. Reuse one coherent visual world: the same type of protagonist, setting, lighting language, palette and camera grammar unless the story itself requires a \
 deliberate change. Do not randomly switch between unrelated people, abstract graphics, offices and devices.
 8. FLOW. Use this arc unless the lane demands a tighter variant: Hook → context/problem → consequence → practical meaning/action → takeaway. Each scene must hand the viewer naturally into the next.
-9. SOURCE-GROUNDED VISUALS. Every scene must visibly contain concrete source-specific anchors such as the named place, industry, equipment, job role, product \
-or affected environment. A generic office person is not source grounding.
+9. SOURCE-GROUNDED VISUALS. Every scene must visibly contain a concrete source-specific action or consequence, grounded in the named role, task, affected setting or product. \
+For abstract software, model behaviour, governance or funding stories, depict a plausible illustrative human decision or consequence in the relevant context. Do not invent \
+equipment, cables, printers, repair benches or physical machines to stand in for software. Do not invent a specific incident, person, product UI or measured result. \
+A generic office person is not source grounding; a contextualised person affected by the actual decision is.
 10. VISUAL PROGRESSION. Each scene must show a different stage, action, scale or consequence. Open on the actual source-specific environment or object before a human reaction; \
 never repeat the same seated person, portrait or desk composition.
 11. NO GENERIC METAPHOR PROPS. Never substitute board games, playing cards, chess pieces, dominoes, toy people, miniature buildings, puzzles or abstract blocks for the real source context.
@@ -511,7 +513,7 @@ generator. A comparison can be two recognisable physical states; no generated ch
 - Active voice.
 - Practical and specific.
 - Sceptical, not cynical.
-- Human editorial judgement, not hype.
+- Human editorial judgement, not hype. Contemporary Gen X perspective: practical, understated, independent-minded; no forced nostalgia or slang.
 - Use "you" and "your" when useful.
 - No emojis.
 - No semicolons.
@@ -591,7 +593,7 @@ Return exactly one JSON object with these keys:
     {
       "mediaSource": "AI image/video generation prompt for this scene. No text, labels, captions, or typography. Name the source-specific place, industry, equipment, role or \
 consequence visible in the frame. Describe a distinct action and shot progression. Avoid generic offices, decorative metaphors and robot clichés.",
-      "script": "voiceover text for this scene — one or two short sentences"
+      "script": "exact voiceover text for this scene — one or two short sentences, in the same order and wording as the continuous script"
     }
   ],
   "visualDirection": "specific visual plan for a faceless AI/news short using the lane visual signature",
@@ -974,6 +976,9 @@ export function buildBlotatoVisualPrompt(pack = {}) {
     `Lane: ${laneConfig.label}.`,
     `Use the supplied scenes as the source of truth. The scene plan below is mandatory, not optional inspiration.`,
     `Do not replace a source-specific scene with a generic office, warehouse, portrait, US map, abstract AI image or unrelated lifestyle footage.`,
+    "For a software or policy story, show the actual work context, affected person's decision or plausible human consequence rather than invented hardware, cables, " +
+      "printers, server racks or repair benches. Use illustrative editorial scenes without suggesting an unreported event or exact product interface.",
+    "Keep the visual storytelling in a restrained contemporary Gen X editorial style: practical, candid, calm, credible, with natural colour and no aspirational stock posing.",
     `SCENE PLAN:\n${scenePlan}`,
     `Opening hook: ${pack.hook}`,
     "Open on the source-specific event already in progress. Make the first spoken caption fragment independently meaningful on mute; avoid a generic portrait or title card.",
@@ -999,6 +1004,8 @@ consequence, verification and outcome. Do not repeat the same person-at-a-desk c
     `Thumbnail copy is supplied separately in the template inputs. Treat it as metadata only and never render that wording inside generated images.`,
     `Thumbnail text is handled separately by Blotato and must never be rendered into generated visuals.`,
     `Narration and captions are also handled separately. Never bake them into generated images or video frames.`,
+    "Render the supplied scene scripts as the sole spoken voiceover, in sequence and without paraphrasing or adding words. Generate timed captions from the actual " +
+      "voiceover, including the opening phrase; no separate promotional subtitle or rewritten caption track.",
     `Final visual compliance check: remove any accidental letter-like, number-like, logo-like or watermark-like marks before rendering.`,
   ].join("\n");
 }
@@ -1012,7 +1019,7 @@ export function buildBlotatoVideoInputs(pack = {}) {
     const topic = cleanText(brief.topic, 80);
     const phase = index === 0 ? "Keep the focal action clear of subtitles" :
       index === normalised.length - 1 ? "Show the practical outcome or unresolved consequence" :
-      ["Show the concrete process in action", "Show the affected object or consequence", "Show the real verification or decision point"][(index - 1) % 3];
+      ["Show the source-specific process or point of use", "Show the affected person, task or consequence", "Show the real verification or decision point"][(index - 1) % 3];
     // Put the source and scene action ahead of style; the provider uses the
     // manual mediaSource, not the AIMS-only storyboard fields.
     const sourceConcept = concept.split(/Opening reaction:|Context reaction:|Closing reaction:/i)[0];

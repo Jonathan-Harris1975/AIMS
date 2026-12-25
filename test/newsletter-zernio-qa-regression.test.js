@@ -17,7 +17,11 @@ test("image QA repair puts defects before truncated model prompts and keeps actu
   assert.match(repair.slice(0, 900), /Tiny pseudo-text on the display/);
   assert.match(repair.slice(0, 900), /relationship to prompt context trimming/);
   assert.match(repair, /reduce prompt context-token budgets/);
+  assert.ok(repair.indexOf("Topic and post anchor") < repair.indexOf("Mandatory repairs"));
   assert.ok(repair.indexOf("Mandatory repairs") < repair.indexOf("Source-specific subject"));
+  const finalPrompt = buildModelAwareArtworkPrompt({ model: "black-forest-labs/flux-3-image-klein", mode: "social", creativeDirection: repair });
+  assert.match(finalPrompt.slice(0, 1800), /reduce prompt context-token budgets/);
+  assert.match(finalPrompt.slice(0, 1800), /Unrelated generic rack of servers/);
   assert.ok(repair.length < 2000, "the correction must survive limited image-model prompt windows");
 });
 
@@ -98,4 +102,28 @@ test("RSS terminal successful rewrite with verified phase-3 statistics is reusab
   assert.equal(operationTaskSucceeded({ ...base, asyncJob: { job: { result: {
     rewrittenItems: 0, phase3Quality: { status: "ALL_PASSED_AUTO_PUBLISH", passed: 0, failed: 0 },
   } } } }), false);
+});
+
+test("abstract daily artwork is grounded in context rather than impossible physical mechanisms", () => {
+  const friday = buildDailyLaneArtworkPrompt({
+    laneKey: "friday", post: { topic: "Retry ownership", content: "An operator decides whether an uncertain AI service request should be escalated." },
+  });
+  const saturday = buildDailyLaneArtworkPrompt({
+    laneKey: "saturday", post: { topic: "Research disclosure", content: "AI funding transparency raises a governance trade-off." },
+  });
+  assert.match(friday, /leave invisible software states to the caption/);
+  assert.match(friday, /do not invent a visible retained or disabled stage/);
+  assert.match(saturday, /do not force opposing gestures or manufacture an event/);
+  for (const model of ["meta/muse-image", "black-forest-labs/flux-3-image-klein"]) {
+    for (const mode of ["social", "newsletter", "blog", "social-blog", "podcast"]) {
+      const prompt = buildModelAwareArtworkPrompt({ model, mode,
+        creativeDirection: buildInstruction(friday, mode, "2026-12-25") });
+      assert.match(prompt, /Retry ownership/);
+      assert.match(prompt, /plausible contextual scene/);
+      assert.match(prompt, /understated Gen X character/);
+      assert.match(prompt, /ABSOLUTE ZERO.TYPOGRAPHY/);
+      assert.match(prompt, /No invented claims, technical results/);
+      if (mode === "newsletter") assert.match(prompt, /plausible context or human consequences, not invented hardware/);
+    }
+  }
 });

@@ -18,8 +18,8 @@ const MODE_SPECS = {
   },
   newsletter: {
     format: "wide 16:9 AI-news newsletter hero",
-    surfaceRule: "Stage one physical action in a source-supported environment. Keep equipment surfaces plain and unmarked, screens facing away or out of frame, " +
-      "and the background quiet. Communicate software and security through physical access, equipment and human action rather than diagrams or interface panels.",
+    surfaceRule: "Stage one relevant action, point of use or human consequence in a source-supported environment. Keep equipment surfaces plain and unmarked, screens facing away or out of frame, " +
+      "and the background quiet. Communicate software and security through plausible context or human consequences, not invented hardware, diagrams or interface panels.",
     composition: "one concrete lead-story scene with a decisive focal subject and no banner, cover or template layout",
     style: "serious technology journalism with believable physical detail and natural colour",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
@@ -35,7 +35,8 @@ const MODE_SPECS = {
     composition: "one uninterrupted photographic scene with one unmistakable focal idea, readable at thumbnail size, and no split-panel, poster, card or infographic layout",
     style: "intelligent modern editorial photography and natural human or physical context",
     surfaceRule: "Use text-resistant staging. For software-led stories only, a small, naturally defocused unbranded monitor or device may show the relevant state " +
-      "change as simple, unlabelled light/colour. Keep the physical consequence and human action central. No signs, dashboards, labelled diagrams or readable screens.",
+      "change as simple, unlabelled light/colour. Make the actual topic clear through its supported setting, point of use or human consequence. " +
+      "An invisible software state need not be depicted. No signs, dashboards, labelled diagrams or readable screens.",
     textRule: "Render only the visual scene. Every surface is clean and unmarked; there is no typography, lettering, numbering, logo, interface copy or watermark.",
   },
   quiz: {
@@ -49,9 +50,9 @@ const MODE_SPECS = {
 // Hard production constraints shared by every editorial image family. Quiz artwork
 // deliberately uses exact supplied text, so it has a separate contract.
 const EDITORIAL_SCENE_GUARD = [
-  "FIRST-RENDER ACCEPTANCE: depict one unmistakable source-supported subject and one coherent, physically possible action.",
+  "FIRST-RENDER ACCEPTANCE: depict one unmistakable source-supported subject and one coherent, physically possible action or plausible contextual scene.",
   "No decorative laptops, USB sticks, cables, server racks, badges, ID cards, papers or monitor screens unless essential to the stated story.",
-  "When collaboration is the subject, show both participants visibly working on the same artefact; merely sharing a desk does not count.",
+  "When collaboration is the subject, show a credible shared task or consequence; merely sharing a desk does not establish the topic.",
   "Every visible hand has natural finger count, joints, grip, scale and contact with the object; remove hands if not necessary.",
   "Objects must be supported, correctly oriented, connected and resting on believable surfaces; no floating cards, misplaced plugs or impossible hardware.",
   "Use a clean photographic scene, not a cover mock-up, thumbnail template, banner, infographic, caption panel or stock office tableau.",
@@ -107,7 +108,7 @@ export function buildModelAwareArtworkPrompt({ model, mode = "podcast", creative
     const positiveDirection = compact(removeNegativePromptSentences(direction), 1800);
     return [
       `Subject: ${positiveDirection || "a concrete, source-specific artificial-intelligence editorial scene"}`,
-      `Action: show the central real-world consequence or decision as a visible physical moment rather than decorative symbolism.`,
+      `Action: show a source-specific consequence, decision or credible setting rather than decorative symbolism.`,
       spec.surfaceRule ? `Scene discipline: ${spec.surfaceRule}` : "",
       `Style: ${spec.style}.`,
       `Context: ${spec.format}; ${spec.composition}.`,
