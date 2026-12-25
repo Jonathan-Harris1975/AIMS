@@ -1,3 +1,4 @@
+import { improveTikTokCaption } from "./tiktokEditorial.js";
 import { SOCIAL_EDITORIAL_GUIDANCE } from "../../content-quality/socialEditorial.js";
 import { warn } from "../../../logger.js";
 import { AMERICAN_TO_BRITISH } from "../../content-quality/brandLexicon.js";
@@ -503,6 +504,9 @@ such as a closed ticket while a refund is still missing, only where supported or
 numbers, examples presented as fact, or guaranteed outcomes from the quality brief.
 - For muted viewing, pair each short spoken phrase with a visible cause or consequence. Reserve a clean caption area; real captions come from the voiceover, never from the image \
 generator. A comparison can be two recognisable physical states; no generated charts with numbers, copy, or fake UI.
+- Retention across all destinations, especially TikTok: lead with the actual job, problem or useful decision as the first spoken words, not a news-style introduction.
+In the first 3 seconds establish what viewers will learn; before 6 seconds begin explaining it rather than asking viewers to wait. Give a fresh, source-supported
+detail or visual consequence at every cut. Keep one practical takeaway, not several unrelated lessons or a padded recap. Hold readable spoken pacing and real captions.
 - Close by paying off the opening with one achievable next step. Let human stakes come from the real trade-off, not corporate language, scare tactics, shouty cues or engagement bait.
 
 # Writing style
@@ -602,7 +606,7 @@ consequence visible in the frame. Describe a distinct action and shot progressio
   "thumbnailText": "3 to 5 punchy words, concrete and curiosity-led, no clickbait",
   "youtubeTitle": "YouTube Shorts title, max 70 chars",
   "youtubeDescription": "short description with a light CTA and 3 to 5 hashtags, no emoji",
-  "tiktokCaption": "caption with 3 to 5 relevant hashtags, no emoji",
+  "tiktokCaption": "one or two concise search-natural sentences: exact topic and a practical check or genuine topic-specific question, then 3 to 5 relevant hashtags if supported, no emoji",
   "instagramCaption": "caption with 3 to 5 relevant hashtags, no emoji",
   "facebookCaption": "caption suitable for Facebook Reels, no emoji",
   "qualityNotes": "one short note explaining why this angle should work for the ${laneConfig.label} lane"
@@ -650,7 +654,12 @@ Output rules:
 - For TikTok, Instagram and YouTube, mix one broad category hashtag with two or more source-specific tags where supported. Choose searchable tags for the affected job, \
 process, topic, verified company or tool. No filler hashtags, trend claims, duplicates, or unrelated reach tags. Do not lift suggested tags from an audit as topical evidence.
 - Instagram must have no more than 5 hashtags.
-- TikTok must have no more than 5 hashtags.
+- TikTok must have no more than 5 hashtags. Use one broad AI tag and up to four distinct, precise topic tags whose terms are actually in both the verified article and narration.
+Aim for 3–5; use fewer rather than inventing relevance. No #FYP, #ForYou, #Viral, generic trending tags or unsupported keyword stuffing.
+- Write the TikTok caption as the words a person would naturally search for, with the exact named problem, task, method or tool early and the practical check that the video delivers.
+Use British English, a specific human benefit or limitation, and, when natural, one honest discussion question about the decision in the video.
+Do not ask for likes, follows, comments, shares or tagging; never use keyword triggers, manufactured outrage or promises of a part two. A useful next step is enough.
+Avoid copied YouTube titles, boilerplate AI news intros or generic promotional CTAs. No invented search/trending evidence.
 - YouTube describes the searchable topic and takeaway; TikTok gives the immediate practical check; Instagram leads with a visual takeaway worth revisiting; Facebook explains the broader consequence.
 - Keep post captions platform-specific rather than copy-pasted. Lead each with the concrete viewer stake and the useful check, not a generic headline. Keep source qualifications intact \
 and do not promise a result the video does not deliver.
@@ -982,6 +991,8 @@ export function buildBlotatoVisualPrompt(pack = {}) {
     `SCENE PLAN:\n${scenePlan}`,
     `Opening hook: ${pack.hook}`,
     "Open on the source-specific event already in progress. Make the first spoken caption fragment independently meaningful on mute; avoid a generic portrait or title card.",
+    "Establish the useful topic in the first three seconds and begin the payoff before six seconds. " +
+      "Make each scene transition introduce new evidence or an actionable consequence, not decorative motion or filler.",
     "By 15 seconds show a new visual consequence and deliver a concrete check, comparison or decision. Use clean caption space and keep critical visual evidence clear of captions and app chrome.",
     `Editorial angle: ${pack.angle}`,
     `Narrative arc: ${pack.narrativeArc || "Hook to consequence to practical takeaway"}`,
@@ -1178,6 +1189,13 @@ function enhancePackForBlotatoDuration(pack = {}, options = {}, laneConfig = {})
   );
 
   const finalPack = applyBritishEnglishPack(reinforceSourceGrounding(output, options.article));
+  // Fresh generation/repair only; retained publish recoveries keep their exact
+  // approved caption and video. Derive from the actual final narration, not
+  // editorial performance suggestions or generated artwork descriptions.
+  finalPack.tiktokCaption = improveTikTokCaption(finalPack.tiktokCaption, {
+    article: options.article,
+    script: (finalPack.scenes || []).map(scene => scene.script).join(" ") || finalPack.script,
+  });
   const creativeBrief = buildCreativeBrief({
     topic: options.article?.title || finalPack.internalTitle, angle: options.article?.angle || options.article?.summary || options.article?.description || finalPack.angle,
     audience: options.audience, lane: laneConfig.slug, coreMessage: finalPack.script,
@@ -1420,7 +1438,7 @@ faces, hands on devices, subtle motion, no robot cliché.`;
     thumbnailText: cleanText(sourceTitle.split(/\s+/).slice(0, 5).join(" "), 55) || "AI Reality Check",
     youtubeTitle: cleanText(sourceTitle, 70),
     youtubeDescription: `A practical artificial intelligence brief from Jonathan Harris. #ArtificialIntelligence #AINews #AIWeekly`,
-    tiktokCaption: `A practical artificial intelligence brief. #ArtificialIntelligence #AINews #AIWeekly`,
+    tiktokCaption: `${ensureSentence(sourceTitle)} ${usefulPoint === sourceTitle ? "" : ensureSentence(usefulPoint)} #ArtificialIntelligence`,
     instagramCaption: `A practical artificial intelligence brief, without the hype. #ArtificialIntelligence #AINews #AIWeekly`,
     facebookCaption: `A practical artificial intelligence brief from Jonathan Harris, without the hype.`,
     qualityNotes: "Deterministic fallback pack used after model JSON repair failed.",

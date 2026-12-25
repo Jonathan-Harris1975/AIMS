@@ -1,3 +1,4 @@
+import { buildSocialAudienceEvidence, observedNumber } from "./socialAudienceEvidence.js";
 import { editorialQuality, compareEditorialMonths, editorialComparisonBaseline, renderEditorialQuality } from "./editorialQuality.js";
 import crypto from "node:crypto";
 import { buildAuditPrefix, buildLatestKey } from "./auditPaths.js";
@@ -284,10 +285,20 @@ function flattenRecord(record, context) {
     const metrics = metricsFromRecord(merged);
     const publishedAt = merged.publishedAt || merged.scheduledFor || null;
     const content = trim(record.content || record.message || "");
+    // Multi-platform records may have different captions and analytics. Never
+    // treat a shared parent caption/counter block as proven native evidence.
+    const shared = Array.isArray(record.platformAnalytics) && record.platformAnalytics.length > 1;
+    const nativeContent = row.content ?? row.message ?? (!shared ? record.content ?? record.message : null);
+    const observedAnalytics = row.analytics || (!shared ? record.analytics : null) || {};
     const attribution = inferPostAttribution({
       platform: row.platform || record.platform || context.platform,
       mediaType: record.mediaType,
       content,
+    });
+    const audienceAttribution = inferPostAttribution({
+      platform: row.platform || record.platform || context.platform,
+      mediaType: row.mediaType || record.mediaType,
+      content: typeof nativeContent === "string" ? nativeContent : "",
     });
     return {
       accountGroup: context.accountId,
@@ -308,6 +319,19 @@ function flattenRecord(record, context) {
       mediaType: record.mediaType || null,
       publishedAt,
       observedPublishedAt: row.platformPostId && merged.publishedAt ? merged.publishedAt : null,
+      audienceObservation: {
+        status: row.status || (!shared ? record.status : null),
+        platformPostId: row.platformPostId || (!shared ? record.platformPostId : null),
+        observedPublishedAt: row.publishedAt || (!shared ? record.publishedAt : null),
+        accountId: row.accountId || (!shared ? record.accountId : null),
+        contentLane: audienceAttribution.contentLane,
+        mediaType: row.mediaType || record.mediaType || null,
+      },
+      analyticsContent: typeof nativeContent === "string" ? nativeContent : null,
+      analyticsUpdatedAt: observedAnalytics.lastUpdated || null,
+      observedMetrics: Object.fromEntries(["reach", "impressions", "views", "likes", "comments", "shares", "completionRate", "profileViews"]
+        .map(key => [key, observedNumber(observedAnalytics[key])])),
+
       content,
       engagementCounters: ["likes", "comments", "shares", "saves", "clicks"].filter(key => {
         const raw = merged.analytics?.[key];
@@ -449,33 +473,14 @@ function rankRows(rows, metricFn, limit = 10) {
 
 function buildRecommendations({ byPlatform, byLane, rows }) {
   const recommendations = [];
-  const rankedPlatforms = [...byPlatform].sort((a, b) => b.metrics.engagementRateAvg - a.metrics.engagementRateAvg);
-  const rankedLanes = [...byLane].sort((a, b) => b.metrics.engagementRateAvg - a.metrics.engagementRateAvg);
-  const bestPlatform = rankedPlatforms[0];
-  const weakestPlatform = rankedPlatforms[rankedPlatforms.length - 1];
-  const bestLane = rankedLanes[0];
-
-  if (bestPlatform) {
+  // Different platforms count impressions/views and engagement differently.
+  // The legacy totals are descriptive only; use the like-for-like audience
+  // evidence appendix for any creative-testing priority.
+  if (byPlatform.length || byLane.length) {
     recommendations.push({
-      priority: "observe_and_amplify",
-      title: `Lean into ${bestPlatform.key} formats that already show engagement`,
-      detail: `${bestPlatform.key} has the strongest average engagement rate in this window. Use it as the first reference point for hook and CTA tuning.`,
-    });
-  }
-
-  if (weakestPlatform && bestPlatform && weakestPlatform.key !== bestPlatform.key) {
-    recommendations.push({
-      priority: "platform_tuning",
-      title: `Review ${weakestPlatform.key} creative packaging`,
-      detail: `${weakestPlatform.key} is the weakest platform by average engagement rate. Compare post format, opening line, caption length, and CTA against ${bestPlatform.key}.`,
-    });
-  }
-
-  if (bestLane && bestLane.key !== "unclassified") {
-    recommendations.push({
-      priority: "content_lane_weighting",
-      title: `Give ${bestLane.key} slightly more testing weight`,
-      detail: `${bestLane.key} is the strongest detected lane this month. Use the signal for future Zernio/Blotato prompt tuning rather than immediate automation changes.`,
+      priority: "observe_and_test",
+      title: "Review like-for-like performance before tuning creative",
+      detail: "Use the hashtag and TikTok audience evidence appendix for bounded observations. Cross-platform totals do not establish a strongest or weakest creative or lane.",
     });
   }
 
@@ -515,7 +520,7 @@ export function socialEditorialDocuments(rows, period) {
   return documents;
 }
 
-async function buildSocialPerformanceSummary({ collections, missingAccounts, dateRange, config }) {
+export async function buildSocialPerformanceSummary({ collections, missingAccounts, dateRange, config }) {
   const rows = collections.flatMap((collection) =>
     collection.records.flatMap((record) => flattenRecord(record, collection))
   );
@@ -548,6 +553,9 @@ async function buildSocialPerformanceSummary({ collections, missingAccounts, dat
     platform: "instagram", publishedSamples: labels.length, labelled: labels.filter(v => v === true).length,
     notLabelled: labels.filter(v => v === false).length, unknown: labels.filter(v => v === null).length, recommendationEligibility: "not_reported"
   };
+  editorial.audienceSignals = buildSocialAudienceEvidence(rows.map(row => ({ ...row, ...row.audienceObservation })), dateRange, {
+    sourceComplete: !missingAccounts.length && !collectionErrors.length && !collections.some(row => row.paginationCapped),
+  });
   editorial.period = dateRange;
   editorial.comparisonScope = JSON.stringify([config.source, collections.map(row => [row.accountId, row.platform].join(":")).sort()]);
   editorial.sourceRows = rows.length;

@@ -94,12 +94,16 @@ Content target: 100 to 160 words.`,
   return {
     system: `${BRAND_VOICE}
 ${SOCIAL_EDITORIAL_GUIDANCE}
-Return valid JSON only with exactly these keys: title, topic, content, firstComment, sourceUrls${lane.key === "sunday" ? ", spotlightPerson" : ""}.
+Return valid JSON only with exactly these keys: title, topic, content, firstComment, sourceUrls, topicHashtags${lane.key === "sunday" ? ", spotlightPerson" : ""}.
 No extra keys.
-Every value must be a plain string except sourceUrls, which must be an array of exact URLs from the supplied RSS context.
+Every value must be a plain string except sourceUrls and topicHashtags, which are arrays.
+sourceUrls must contain only exact URLs from the supplied RSS context.
+topicHashtags: up to three candidate tags about the actual subject, not broad discovery, audience or trend tags. Return [] if none is justified.
+Use searchable terms clearly present in the body (e.g. #HumanOversight, #ComputerVision). For an RSS-based post, use terms also present in the cited evidence.
+Never invent a trending claim, popular tag, organisation, person or tool. AIMS checks and appends the appropriate tags.
 sourceUrls must be [] when the post is evergreen or does not rely on RSS evidence.
 firstComment should usually be an empty string unless a short, genuinely useful follow-up comment adds value.
-Do not put hashtags in any field.
+Do not put hashtags in any field except topicHashtags.
 Do not wrap the JSON in markdown fences.
 Do not add notes before or after the JSON.`,
     user: `Lane: ${lane.label}
