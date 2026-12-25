@@ -65,3 +65,10 @@ test("every daily lane retains at most three safe fallback tags for absent model
     assert.ok(result.tags.length <= 3);
   }
 });
+
+test("punctuation-adjacent model hashtags cannot survive behind the final daily tag cap", () => {
+  const body = dailyCaptionBody("Check the evidence,#FraudReview;#FYP. https://example.com/a#anchor\n#AI,#Brand #PracticalAI");
+  const final = appendDailyHashtags({ content: body, tags: ["#ArtificialIntelligence", "#AIForWork", "#FraudReview"], limit: 1800 });
+  assert.equal((final.content.replace(/https?:\/\/\S+/g, "").match(/#[\p{L}\p{N}_]+/gu) || []).length, 3);
+  assert.match(final.content, /https:\/\/example.com\/a#anchor/);
+});

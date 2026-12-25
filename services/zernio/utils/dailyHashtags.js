@@ -62,7 +62,8 @@ export function dailyCaptionBody(value) {
   return compactText(value).split("\n")
     .filter((line) => !/^\s*(?:#[\p{L}\p{N}_]+[\s,.;]*)+$/u.test(line))
     .join("\n")
-    .replace(/(^|[\s(])#([\p{L}\p{N}_]+)/gu, "$1$2")
+    .replace(/https?:\/\/[^\s]+|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu, (match, prefix, tag) =>
+      tag ? prefix + tag : match)
     .trim();
 }
 

@@ -199,7 +199,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BOOTSTRAP_STEP_TIMEOUT_MS` | Yes | scripts/bootstrap.js:6 |
 | `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:346 |
 | `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:347 |
-| `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:799 |
+| `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:806 |
 | `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
 | `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:523<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1267<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |

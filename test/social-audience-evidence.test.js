@@ -40,7 +40,7 @@ test("compare precisely matched native content, counter definitions and age; rep
   assert.equal(r.tiktok[0].completion.meanPercent, 30);
   assert.equal(r.tiktok[0].profileViews.median, 0);
   assert.deepEqual(r.tiktok[0].diagnostics.map(x => x.code), ["comments_sparse", "shares_sparse", "completion_below_half"]);
-  assert.equal(r.tiktokLimitations.averageWatchTime, "unavailable");
+  assert.match(r.tiktokLimitations.averageWatchTime, /conditional Business connection/);
   assert.doesNotMatch(JSON.stringify(r), /fixture-account/);
   assert.match(renderSocialAudienceEvidence(r), /not causal hashtag attribution/);
 });
@@ -82,7 +82,8 @@ test("existing summary path nests bounded advice in editorial report and rejects
   const day = publishedAt.slice(0, 10);
   const records = cohort.map((row, i) => ({ platform: "tiktok", accountId: row.accountId, platformPostId: row.platformPostId,
     status: "published", mediaType: "video", publishedAt, content: row.analyticsContent,
-    analytics: { ...row.observedMetrics, lastUpdated: new Date().toISOString() } }));
+    analytics: { ...row.observedMetrics, lastUpdated: new Date().toISOString(), retentionCurve: { "3": 0.7 },
+      impressionSources: { search: 0.2, forYou: 0.8 }, igReelsAvgWatchTime: 6500 } }));
   records.push({ platform: "tiktok", content: "Use #Injected", publishedAt, status: "published",
     platformAnalytics: [{ platform: "tiktok", platformPostId: "shared", accountId: "fixture-account",
       status: "published", analytics: records[0].analytics },
@@ -92,6 +93,7 @@ test("existing summary path nests bounded advice in editorial report and rejects
   const signals = result.editorialQuality.audienceSignals;
   assert.equal(signals.coverage.nativePublications, 12);
   assert.equal(signals.comparisons.length, 3);
+  assert.deepEqual(signals.platforms.find(row => row.platform === "tiktok").recentBusinessMetrics.retention3s, { knownPosts: 12, mean: 70 });
   assert.match(renderEditorialQuality("Social", result.editorialQuality), /Hashtag and TikTok audience evidence/);
 });
 
@@ -119,4 +121,17 @@ test("small cohorts retain descriptive usage and metrics but no diagnostic recom
   assert.deepEqual(r.tiktok[0].diagnostics, []);
   assert.equal(r.comparisons.length, 0);
   assert.match(renderSocialAudienceEvidence(r), /not an effect estimate/);
+});
+
+test("recent native Business metrics are conditional and missing/unsupported zero is not a measured retention result", () => {
+  const known = make(0, { observedTikTok: { retention3s: 0.6, forYou: 0.7, search: 0.2 },
+    observedMetrics: { views: 100, likes: 1, comments: 0, shares: 0, completionRate: 0, profileViews: 0, igReelsAvgWatchTime: 5600 } });
+  const unknown = make(1, { observedMetrics: { views: 100, likes: 0, comments: 0, shares: 0, completionRate: 0, profileViews: 0, igReelsAvgWatchTime: 0 } });
+  const report = build([known, unknown]);
+  const metrics = report.platforms.find(row => row.platform === "tiktok").recentBusinessMetrics;
+  assert.deepEqual(metrics.retention3s, { knownPosts: 1, mean: 60 });
+  assert.deepEqual(metrics.completionRate, { knownPosts: 1, mean: 0 });
+  assert.deepEqual(metrics.search, { knownPosts: 1, mean: 20 });
+  assert.deepEqual(metrics.watchTimeMs, { knownPosts: 1, mean: 5600 });
+  assert.match(renderSocialAudienceEvidence(report), /Recent native Business metrics/);
 });

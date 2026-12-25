@@ -21,6 +21,8 @@ function timestamp(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 const round = n => Number(n.toFixed(2));
+const fraction = value => Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0 ? value : null;
 const mean = values => values.length ? round(values.reduce((a, b) => a + b, 0) / values.length) : null;
 const median = values => {
   if (!values.length) return null;
@@ -69,6 +71,16 @@ function nativeSample(row, period, now) {
     group = { platform: row.platform, account, lane, format, ageDays: startAge + "–" + (startAge + 6), basis };
   }
   const values = basis ? counters.reduce((sum, key) => sum + m[key], 0) : null;
+  // Business-only fields can be emitted as zero/empty for unsupported accounts.
+  // Treat zero as an observation only when another native business signal exists.
+  const businessWindow = row.platform === "tiktok" && timely && ageDays <= 7;
+  const native = row.observedTikTok || {};
+  const retention3s = businessWindow ? fraction(native.retention3s) : null;
+  const forYou = businessWindow ? fraction(native.forYou) : null;
+  const search = businessWindow ? fraction(native.search) : null;
+  const watchTimeMs = businessWindow ? positiveInteger(m.igReelsAvgWatchTime) : null;
+  const businessEvidence = businessWindow && (retention3s !== null || forYou !== null || search !== null ||
+    watchTimeMs !== null || fraction(m.completionRate) > 0 || positiveInteger(m.profileViews) !== null);
   return {
     group, tags, timely, published, updated,
     platform: row.platform, account, lane, format, denominatorPositive: Boolean(denominator && Number.isSafeInteger(m[denominator]) && m[denominator] > 0),
@@ -76,8 +88,9 @@ function nativeSample(row, period, now) {
     likes: Number.isSafeInteger(m.likes) && m.likes >= 0 ? m.likes : null,
     comments: Number.isSafeInteger(m.comments) && m.comments >= 0 ? m.comments : null,
     shares: Number.isSafeInteger(m.shares) && m.shares >= 0 ? m.shares : null,
-    completionRate: timely && ageDays <= 7 && Number.isFinite(m.completionRate) && m.completionRate >= 0 && m.completionRate <= 1 ? m.completionRate : null,
-    profileViews: Number.isSafeInteger(m.profileViews) && m.profileViews >= 0 ? m.profileViews : null,
+    completionRate: businessEvidence ? fraction(m.completionRate) : null,
+    profileViews: businessEvidence && Number.isSafeInteger(m.profileViews) && m.profileViews >= 0 ? m.profileViews : null,
+    retention3s, forYou, search, watchTimeMs,
     rate: basis && Number.isSafeInteger(values) ? values / m[denominator] * 100 : null,
   };
 }
@@ -121,6 +134,13 @@ function tiktokDiagnostics(groups, sourceComplete) {
   return cohorts;
 }
 
+function recentBusinessStats(rows) {
+  return Object.fromEntries(["completionRate", "retention3s", "forYou", "search", "watchTimeMs"].map(key => {
+    const values = rows.map(row => row[key]).filter(value => value !== null);
+    return [key, { knownPosts: values.length, mean: mean(values.map(value => key === "watchTimeMs" ? value : value * 100)) }];
+  }));
+}
+
 function platformDescriptives(samples) {
   return [...PLATFORMS].map(platform => {
     const rows = samples.filter(row => row.platform === platform);
@@ -140,7 +160,8 @@ function platformDescriptives(samples) {
       freshAnalyticsPosts: fresh.length, positiveDenominatorPosts: fresh.filter(row => row.denominatorPositive).length,
       knownRatePosts: fresh.filter(row => row.rate !== null).length, metrics,
       ...(platform === "tiktok" ? { descriptiveEngagement: { posts: rates.length, meanPercent: mean(rates.map(row => row.rate)),
-        basis: "likes+comments+shares / views", note: "Mixed post ages and lanes; descriptive only, not a performance comparison." } } : {}) };
+        basis: "likes+comments+shares / views", note: "Mixed post ages and lanes; descriptive only, not a performance comparison." },
+        recentBusinessMetrics: recentBusinessStats(rows) } : {}) };
   });
 }
 
@@ -150,9 +171,11 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
     note: "Same platform, account, inferred lane, format, counter basis and seven-day post-age bands; lifetime observations are not causal hashtag attribution. " +
       "Missing counters, native captions or analytics timestamps are not zero.",
     tiktokLimitations: {
-      averageWatchTime: "unavailable", retentionCurve: "unavailable", searchTraffic: "unavailable",
-      hashtagTraffic: "unavailable", completionRate: "conditional Business connection; reported only when present and within 7 days",
-      source: "https://docs.zernio.com/platforms/tiktok",
+      averageWatchTime: "conditional Business connection, milliseconds; only positive native observations in 7-day window",
+      retentionCurve: "conditional Business connection; 3-second native point when present within 7 days",
+      searchTraffic: "conditional Business connection, share of views when present within 7 days",
+      hashtagTraffic: "unavailable", completionRate: "conditional Business connection; reported only when independently evidenced within 7 days",
+      source: "https://github.com/zernio-dev/zernio-php/blob/main/docs/Model/PostAnalytics.md",
     },
   };
   if (!Array.isArray(rows) || rows.length > MAX_ROWS) return { ...base, status: "unavailable", reason: "row_limit", comparisons: [], tiktok: [] };
@@ -226,7 +249,10 @@ export function renderSocialAudienceEvidence(report) {
     + (x.descriptiveEngagement ? "<p>TikTok mixed-age/lane descriptive engagement: " + esc(x.descriptiveEngagement.meanPercent)
       + "% mean (n=" + esc(x.descriptiveEngagement.posts) + "); median views " + esc(x.metrics.views.median)
       + " (known on " + esc(x.metrics.views.knownPosts) + " posts). " + ["likes","comments","shares"].map(key => esc(key) + " " + esc(x.metrics[key].total)
-        + " total (n=" + esc(x.metrics[key].knownPosts) + ")").join("; ") + ". Not a like-for-like comparison.</p>" : "")).join("");
+        + " total (n=" + esc(x.metrics[key].knownPosts) + ")").join("; ") + ". Not a like-for-like comparison.</p>"
+      + (x.recentBusinessMetrics ? "<p>Recent native Business metrics (conditional; 2–7 day post age): "
+        + Object.entries(x.recentBusinessMetrics).map(([key, value]) => esc(key) + " " + esc(value.mean)
+          + (key === "watchTimeMs" ? " ms" : "%") + " (n=" + esc(value.knownPosts) + ")").join("; ") + ".</p>" : "") : "")).join("");
   return "<section><h2>Hashtag and TikTok audience evidence</h2><p>" + esc(report.status) + ". " + esc(report.note) + "</p>"
     + "<p>Unique native publications " + esc(report.coverage?.nativePublications) + "; comparable posts " + esc(report.coverage?.comparablePosts)
     + "; missing fresh analytics " + esc(report.coverage?.missingFreshAnalytics) + "; missing native caption " + esc(report.coverage?.missingCaption)
@@ -235,6 +261,6 @@ export function renderSocialAudienceEvidence(report) {
     + (comparisons || "<p>Hashtag comparison unavailable: insufficient like-for-like observations.</p>")
     + (report.comparisonsCapped || report.tiktokCohortsCapped ? "<p>Display limited to bounded cohorts; additional comparisons may exist.</p>" : "")
     + (tiktok || "<p>TikTok engagement diagnosis unavailable: insufficient comparable video evidence.</p>")
-    + "<p>TikTok average watch time, retention curve, search traffic and hashtag-attributed traffic are unavailable through the existing source. "
+    + "<p>TikTok Business-only watch time, three-second retention and traffic shares may be unavailable at monthly collection. Hashtag-attributed traffic is unavailable. "
     + "Completion rate and profile views are conditional, not estimated. No publishing or spend changes are inferred.</p></section>";
 }

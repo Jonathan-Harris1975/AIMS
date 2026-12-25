@@ -329,8 +329,15 @@ function flattenRecord(record, context) {
       },
       analyticsContent: typeof nativeContent === "string" ? nativeContent : null,
       analyticsUpdatedAt: observedAnalytics.lastUpdated || null,
-      observedMetrics: Object.fromEntries(["reach", "impressions", "views", "likes", "comments", "shares", "completionRate", "profileViews"]
-        .map(key => [key, observedNumber(observedAnalytics[key])])),
+      observedMetrics: Object.fromEntries(["reach", "impressions", "views", "likes", "comments", "shares", "completionRate", "profileViews",
+        "igReelsAvgWatchTime"].map(key => [key, observedNumber(observedAnalytics[key])])),
+      // Only this native platform row: cross-post aggregates may use another
+      // account's retention curve or weighted traffic shares.
+      observedTikTok: String(row.platform || record.platform || context.platform).toLowerCase() === "tiktok" ? {
+        retention3s: observedNumber(observedAnalytics.retentionCurve?.["3"]),
+        forYou: observedNumber(observedAnalytics.impressionSources?.forYou),
+        search: observedNumber(observedAnalytics.impressionSources?.search),
+      } : null,
 
       content,
       engagementCounters: ["likes", "comments", "shares", "saves", "clicks"].filter(key => {

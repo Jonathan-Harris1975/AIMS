@@ -99,3 +99,10 @@ test("malformed markup is bounded and cannot introduce an unverified hashtag", (
     script: "Risk policy.",
   }), "Check the claim. #ArtificialIntelligence");
 });
+
+test("punctuation-adjacent tags cannot bypass dedupe or the cap; URL anchors are preserved", () => {
+  const result = improveTikTokCaption("Check the evidence!#FYP #AI,#AIAgents #aiagents https://example.com/a#anchor", { article, script });
+  assert.doesNotMatch(result, /#FYP|#aiagents/);
+  assert.match(result, /https:\/\/example.com\/a#anchor/);
+  assert.equal((result.replace(/https?:\/\/\S+/g, "").match(/#[\p{L}\p{N}_]+/gu) || []).length, 4);
+});

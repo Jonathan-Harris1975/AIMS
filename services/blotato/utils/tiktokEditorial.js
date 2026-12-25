@@ -5,7 +5,7 @@
 const BROAD_TAGS = new Set(["ai", "artificialintelligence", "ainews", "aiweekly", "practicalai"]);
 const REACH_BAIT_TAGS = new Set(["fyp", "foryou", "foryoupage", "viral", "trending", "explore", "explorepage",
   "parati", "followforfollow", "likeforlike", "technology", "tech", "innovation", "future", "news"]);
-const HASHTAG_PATTERN = /(^|\s)#([\p{L}\p{N}_]+)/gu;
+const HASHTAG_PATTERN = /https?:\/\/[^\s]+|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu;
 
 const SUPPORTED_TOPICS = [
   ["AIAgents", /\b(?:AI|artificial intelligence) agents?\b/i],
@@ -56,8 +56,8 @@ function contiguousPhrases(value = "") {
 
 export function improveTikTokCaption(caption = "", { article, script = "" } = {}) {
   const text = String(caption || "").slice(0, 1400);
-  const candidates = [...text.matchAll(HASHTAG_PATTERN)].map(match => match[2]);
-  const body = text.replace(HASHTAG_PATTERN, "$1").replace(/[ \t]{2,}/g, " ").trim() ||
+  const candidates = [...text.matchAll(HASHTAG_PATTERN)].map(match => match[2]).filter(Boolean);
+  const body = text.replace(HASHTAG_PATTERN, (match, prefix, tag) => tag ? prefix : match).replace(/[ \t]{2,}/g, " ").trim() ||
     (String(script || "").trim().split(/(?<=[.!?])\s+/u)[0] || "").slice(0, 280).trim();
   // Never turn a missing caption into a hashtag-only post; the normal publisher
   // fallback remains available if no actual spoken text is available.
