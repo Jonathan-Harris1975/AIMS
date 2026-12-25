@@ -27,7 +27,7 @@ const SUPPORTED_TOPICS = [
 ];
 
 function cleanEvidence(value = "") {
-  return String(value || "").replace(/<[^>]+>/g, " ").replace(/https?:\/\/[^\s]+/gi, " ")
+  return String(value || "").slice(0, 5000).replace(/<[^<>]*>/g, " ").replace(/https?:\/\/[^\s]+/gi, " ")
     .normalize("NFKC").slice(0, 5000);
 }
 

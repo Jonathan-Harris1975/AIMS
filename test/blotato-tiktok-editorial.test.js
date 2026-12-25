@@ -92,3 +92,10 @@ test("empty fresh caption falls back to the spoken opening rather than a hashtag
     "AI agents change manufacturing quality checks. #ArtificialIntelligence #AIAgents #ManufacturingQuality");
   assert.equal(improveTikTokCaption("#FYP", {}), "");
 });
+
+test("malformed markup is bounded and cannot introduce an unverified hashtag", () => {
+  assert.equal(improveTikTokCaption("Check the claim. #RiskPolicy", {
+    article: { title: "<".repeat(200_000) + "Risk policy" },
+    script: "Risk policy.",
+  }), "Check the claim. #ArtificialIntelligence");
+});
