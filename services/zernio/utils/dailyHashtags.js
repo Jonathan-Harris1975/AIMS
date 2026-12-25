@@ -40,7 +40,7 @@ function tagKey(tag) {
 function phraseOccurs(tag, text) {
   const key = tagKey(tag).slice(1);
   const segments = String(text ?? "").slice(0, 8000)
-    .replace(/https?:\/\/\S+|#[\p{L}\p{N}_]+/gu, " ")
+    .replace(/(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})\S*|#[\p{L}\p{N}_]+/gu, " ")
     .split(/[.!?;:\n]/);
   return segments.some((segment) => {
     const words = segment.toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -62,7 +62,7 @@ export function dailyCaptionBody(value) {
   return compactText(value).split("\n")
     .filter((line) => !/^\s*(?:#[\p{L}\p{N}_]+[\s,.;]*)+$/u.test(line))
     .join("\n")
-    .replace(/https?:\/\/[^\s]+|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu, (match, prefix, tag) =>
+    .replace(/(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})[^\s]*|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu, (match, prefix, tag) =>
       tag ? prefix + tag : match)
     .trim();
 }

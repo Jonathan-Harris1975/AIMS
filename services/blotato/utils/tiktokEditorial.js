@@ -5,7 +5,7 @@
 const BROAD_TAGS = new Set(["ai", "artificialintelligence", "ainews", "aiweekly", "practicalai"]);
 const REACH_BAIT_TAGS = new Set(["fyp", "foryou", "foryoupage", "viral", "trending", "explore", "explorepage",
   "parati", "followforfollow", "likeforlike", "technology", "tech", "innovation", "future", "news"]);
-const HASHTAG_PATTERN = /https?:\/\/[^\s]+|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu;
+const HASHTAG_PATTERN = /(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})[^\s]*|(^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)/gu;
 
 const SUPPORTED_TOPICS = [
   ["AIAgents", /\b(?:AI|artificial intelligence) agents?\b/i],
@@ -27,7 +27,7 @@ const SUPPORTED_TOPICS = [
 ];
 
 function cleanEvidence(value = "") {
-  return String(value || "").slice(0, 5000).replace(/<[^<>]*>/g, " ").replace(/https?:\/\/[^\s]+/gi, " ")
+  return String(value || "").slice(0, 5000).replace(/<[^<>]*>/g, " ").replace(/(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})[^\s]*/gi, " ")
     .normalize("NFKC").slice(0, 5000);
 }
 

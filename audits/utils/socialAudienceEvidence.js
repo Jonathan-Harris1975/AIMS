@@ -32,7 +32,7 @@ const median = values => {
 
 export function captionHashtags(text) {
   if (typeof text !== "string" || !text.trim() || text.length > 12000) return null;
-  const tags = [...text.replace(/(?:https?:\/\/|www\.)\S+/giu, " ")
+  const tags = [...text.replace(/(?:https?:\/\/|www\.|[a-z0-9-]+\.[a-z]{2,})\S*/giu, " ")
     .matchAll(/(?:^|[^\p{L}\p{N}_#])#([\p{L}\p{N}_]+)(?![\p{L}\p{N}_])/gu)]
     .map(match => match[1].normalize("NFKC").toLowerCase()).filter(tag => tag.length <= 64 && /^[\p{L}\p{N}_]+$/u.test(tag));
   const distinct = [...new Set(tags)].sort();
@@ -83,6 +83,7 @@ function nativeSample(row, period, now) {
     watchTimeMs !== null || fraction(m.completionRate) > 0 || positiveInteger(m.profileViews) !== null);
   return {
     group, tags, timely, published, updated,
+    analyticsContentMissing: !row.analyticsContent || typeof row.analyticsContent !== "string" || !String(row.analyticsContent).trim(),
     platform: row.platform, account, lane, format, denominatorPositive: Boolean(denominator && Number.isSafeInteger(m[denominator]) && m[denominator] > 0),
     views: Number.isSafeInteger(m.views) && m.views >= 0 ? m.views : null,
     likes: Number.isSafeInteger(m.likes) && m.likes >= 0 ? m.likes : null,
@@ -179,7 +180,13 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
     },
   };
   if (!Array.isArray(rows) || rows.length > MAX_ROWS) {
-    return { ...base, status: "unavailable", reason: "row_limit", inputRows: Array.isArray(rows) ? rows.length : null, platforms: [], comparisons: [], tiktok: [] };
+    return { ...base, status: "unavailable", reason: "row_limit",
+      inputRows: Array.isArray(rows) ? rows.length : null,
+      coverage: { nativePublications: 0, conflictingDuplicates: 0,
+        missingFreshAnalytics: 0, missingCaption: 0, missingLane: 0,
+        comparablePosts: 0, tiktokNativePublications: 0,
+        tiktokKnownViews: 0, tiktokCompletionSamples: 0 },
+      platforms: [], comparisons: [], tiktok: [] };
   }
   const native = new Map();
   let conflicts = 0;
@@ -188,7 +195,7 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
     if (!sample) continue;
     const id = JSON.stringify([row.platform, row.platformPostId]);
     if (!native.has(id)) native.set(id, sample);
-    else if (native.get(id) !== null && JSON.stringify(native.get(id)) !== JSON.stringify(sample)) {
+    else if (JSON.stringify(native.get(id)) !== JSON.stringify(sample)) {
       native.set(id, null);
       conflicts++;
     }
@@ -223,7 +230,7 @@ export function buildSocialAudienceEvidence(rows, period, { now = Date.now(), so
   return { ...base, status: !samples.length ? "unavailable" : sourceComplete && (comparisons.length || tiktok.some(row => row.posts >= MIN)) ? "measured" : "partial",
     coverage: { nativePublications: samples.length, conflictingDuplicates: conflicts,
       missingFreshAnalytics: samples.filter(row => !row.timely).length,
-      missingCaption: samples.filter(row => row.tags === null).length,
+      missingCaption: samples.filter(row => row.analyticsContentMissing).length,
       missingLane: samples.filter(row => !SAFE_DIMENSION.test(row.lane) || row.lane.includes("unclassified")).length,
       comparablePosts: [...groups.values()].reduce((sum, group) => sum + group.rows.length, 0),
       tiktokNativePublications: coveredTikTok.length, tiktokKnownViews: coveredTikTok.filter(row => row.views !== null).length,
