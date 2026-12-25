@@ -1,3 +1,4 @@
+import { renderSocialAudienceEvidence } from "./socialAudienceEvidence.js";
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import { AMERICAN_TO_BRITISH } from "../../services/content-quality/britishEnglish.js";
@@ -256,5 +257,5 @@ function renderEvidence(title, report) {
     + "; style flags per 1,000 words " + display(x.higherEngagement.stylePer1000) + " vs " + display(x.lowerEngagement.stylePer1000) + ".</p>").join("") : "";
   return "<section><h2>" + escape(title) + "</h2><p>Advisory only. " + escape(report?.status || "unavailable")
     + ". Edition: " + escape(report?.version || "unavailable") + ". Dictionary and style flags need context; engagement groups do not establish causation.</p>"
-    + detail + trend + association + "</section>";
+    + detail + trend + association + "</section>" + renderSocialAudienceEvidence(report?.audienceSignals);
 }

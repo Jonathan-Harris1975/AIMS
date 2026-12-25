@@ -234,6 +234,7 @@ benchmarks practical at scale, while her later work has kept human-centred AI fi
     content = JSON.stringify({
       title: "Tuesday Tech Talk",
       topic: "Transformer context windows",
+      topicHashtags: ["#FYP", "#ChatGPT", "#ContextWindows", "#context_windows", "#ArtificialIntelligence"],
       content:
         "Transformer context windows define how much input a language model can consider at once. A larger context window can help with long documents and multi-step work, but \
 retrieval quality and prompt structure still matter. The practical lesson is to give the model the relevant evidence, not simply more tokens.",
@@ -354,6 +355,8 @@ test("buildAndScheduleDailyLane returns a dry-run Monday preview with hashtags",
   assert.equal(result.publishDate, "2026-04-13");
   assert.match(result.post.content, /#ArtificialIntelligence/);
   assert.match(result.post.content, /deciding what deserves automation/i);
+  assert.equal(result.post.hashtagStrategy, "lane-fallback");
+  assert.equal(result.post.hashtags.length, 3);
 });
 
 test("buildAndScheduleQuizSeries returns dry-run question and answer posts", async () => {
@@ -698,7 +701,7 @@ test("buildAndScheduleDailyLane fails loudly when required Facebook targeting is
   assert.equal(scheduledRequests.length, 0);
 });
 
-test("Tuesday lane uses the updated brand-safe hashtag set", async () => {
+test("Tuesday lane selects grounded topic hashtags through the scheduler without unrelated tags", async () => {
   restoreEnv();
   applyBaseEnv();
   process.env.OPENROUTER_API_BASE = mockBase;
@@ -713,7 +716,10 @@ test("Tuesday lane uses the updated brand-safe hashtag set", async () => {
   assert.doesNotMatch(result.post.content, /#TechTalkTuesday/);
   assert.match(result.post.content, /#AIExplained/);
   assert.match(result.post.content, /#ArtificialIntelligence/);
-  assert.match(result.post.content, /#PracticalAI/);
+  assert.match(result.post.content, /#ContextWindows/);
+  assert.doesNotMatch(result.post.content, /#PracticalAI|#FYP|#ChatGPT|#context_windows/);
+  assert.deepEqual(result.post.hashtags, ["#ArtificialIntelligence", "#AIExplained", "#ContextWindows"]);
+  assert.equal(result.post.hashtagStrategy, "grounded-topic");
 });
 
 

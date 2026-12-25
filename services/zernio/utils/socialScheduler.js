@@ -21,6 +21,7 @@ import { getLaneHistory, getWeeklyTopicLedger, recordLaneSchedule, getQuizHistor
    releaseScheduleSlot, clearScheduleSlotClaim, isRecentSpotlightPerson, getRecentSpotlightPeople, recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource } from "./state.js";
 import { resolveProfile, inspectZernioTargeting, listPosts, getPost, createPost, deletePost, getZernioApiKey } from "./zernioClient.js";
 import { assessZernioPostTargets } from "./postReceipts.js";
+import { appendDailyHashtags, dailyCaptionBody, normaliseDailyHashtagCandidates, selectDailyHashtags } from "./dailyHashtags.js";
 import getSponsor from "../../script/utils/getSponsor.js";
 import { resolveFeaturedEbook } from "./ebookCatalogue.js";
 import { runPhase5OrganicGrowthGate } from "../../content-quality/phase5OrganicGrowthGates.js";
@@ -1358,8 +1359,9 @@ function normaliseDailyOutput(raw, lane) {
   return {
     title: compactText(parsed.title || lane.label).slice(0, 80),
     topic: compactText(parsed.topic || lane.label).slice(0, 120),
-    content: compactText(parsed.content || ""),
-    firstComment: compactText(parsed.firstComment || ""),
+    content: dailyCaptionBody(parsed.content || ""),
+    firstComment: dailyCaptionBody(parsed.firstComment || ""),
+    topicHashtags: normaliseDailyHashtagCandidates(parsed.topicHashtags),
     sourceUrls: Array.isArray(parsed.sourceUrls)
       ? parsed.sourceUrls.map((url) => String(url || "").trim()).filter(Boolean).slice(0, 4)
       : [],
@@ -1880,7 +1882,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       topic: generated.topic,
       firstComment: generated.firstComment,
       imageUrl,
-      content: ensureHashtags(generated.content, lane.hashtags),
+      content: generated.content,
       spotlightPerson: generated.spotlightPerson || "",
       sourceUrls: Array.isArray(generated.sourceUrls) ? generated.sourceUrls : [],
       // Explicit duplicate-window override for intentional cross-posting.
@@ -2035,6 +2037,22 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
         throw err;
       }
     }
+
+    // Optional discovery metadata must not influence factual/source gates or
+    // block a valid caption. Recheck candidates against the FINAL approved
+    // copy after any editorial repair; reserve space for the media disclosure.
+    const hashtagSelection = selectDailyHashtags({
+      lane, post, candidates: generated.topicHashtags, selectedSources: selectedRssSources,
+    });
+    const tagged = appendDailyHashtags({
+      content: post.content,
+      tags: hashtagSelection.tags,
+      limit: ZERNIO_POST_MAX_CHARACTERS,
+      disclosure: GENERATED_IMAGE_DISCLOSURE,
+    });
+    post.content = tagged.content;
+    post.hashtags = tagged.tags;
+    post.hashtagStrategy = tagged.tags.length ? hashtagSelection.strategy : "omitted-for-caption-limit";
 
     const scheduling = await scheduleToZernio({
       post,

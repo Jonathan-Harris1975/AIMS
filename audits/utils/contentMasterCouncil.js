@@ -146,10 +146,18 @@ export function editorialModelSourceReport(report) {
   return filtered;
 }
 
+export function editorialModelSourceLatest(latest) {
+  if (!latest?.editorialQuality || !Object.hasOwn(latest.editorialQuality, "audienceSignals")) return latest;
+  const editorialQuality = { ...latest.editorialQuality };
+  delete editorialQuality.audienceSignals;
+  return { ...latest, editorialQuality };
+}
+
 function compactSources(sources){
   const out={};
   for(const [key,b] of Object.entries(sources||{})){
-    out[key]={status:b.status,latest:b.latest,report:editorialModelSourceReport(b.report),errors:b.errors,evidenceStatus:b.evidenceStatus,evidenceError:b.evidenceError};
+    out[key]={status:b.status,latest:editorialModelSourceLatest(b.latest),report:editorialModelSourceReport(b.report),
+      errors:b.errors,evidenceStatus:b.evidenceStatus,evidenceError:b.evidenceError};
   }
   return out;
 }
