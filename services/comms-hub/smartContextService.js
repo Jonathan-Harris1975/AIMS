@@ -187,11 +187,19 @@ function singleBookRequested(text) {
   // Match affirmative, direct cardinality instructions rather than a mention
   // of one title inside unrelated text or a negated request for one book.
   const direct = /(?:^|[.!?;\r\n]\s*)(?:please\s+|(?:can|could|would)\s+you\s+)?(?:reply\s+with|recommend|suggest|choose|pick|give\s+me)\s+/gi;
-  const count = /^(?:(?:only|just)\s+)?(?:one|a single|1)\s+(?:title|book|e-?book)\b/i;
+  const count = /^(?:(?:only|just|exactly|no more than|at most)\s+)?(?:one|a single|1)\s+(?:title|book|e-?book)\b/i;
+  // A distributive count or an explicit additional title is not a single
+  // answer request. Leave those enquiries to the existing plural behaviour.
+  const distributes = /^\s*(?:,\s*)?(?:per|each|every|for\s+(?:each|every)|(?:and|plus)\s+(?:another|one more|a second))\b/i;
+  let explicitSingle = false;
   for (const match of value.matchAll(direct)) {
-    if (count.test(value.slice(match.index + match[0].length))) return true;
+    const rest = value.slice(match.index + match[0].length);
+    const requested = rest.match(count);
+    if (!requested) continue;
+    if (distributes.test(rest.slice(requested[0].length))) return false;
+    explicitSingle = true;
   }
-  return singularQuestion.test(value);
+  return explicitSingle || singularQuestion.test(value);
 }
 
 function referencedBookCandidates(conversation, latestText) {

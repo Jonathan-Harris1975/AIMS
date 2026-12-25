@@ -219,6 +219,12 @@ test("one-title request is recognised without guessing the number for plural enq
   for (const [body, expected] of [
     ["Which of your books are suitable for AI at work? Please reply with only one title.", true],
     ["Which books are suitable for AI at work? Recommend just one book.", true],
+    ["Which books are suitable for AI at work? Please reply with exactly one title.", true],
+    ["Which books are suitable for AI at work? Reply with no more than one title.", true],
+    ["Which books are suitable for AI at work? Reply with one title per industry.", false],
+    ["Which book should people read? Reply with one title, per industry.", false],
+    ["Which books are suitable for AI at work? Reply with one title for each industry.", false],
+    ["Which books are suitable for AI at work? Reply with one title and another for banking.", false],
     ["Can you recommend one book about AI at work?", true],
     ["What books are available on artificial intelligence?", false],
     ["Which books are suitable for AI at work? Do not reply with one title; give two.", false],
@@ -306,6 +312,17 @@ test("live M01 resolves the earlier primary recommendation and respects no links
   assert.doesNotMatch(persisted.draft.bodyText, /https?:\/\/|AI Agents for Everyday Work/);
   assert.equal(persisted.run.metadata.knowledgeSearch.skippedForCatalogueOnlyAssessment, true);
   assert.equal(persisted.run.metadata.knowledgeSearch.aiSearchEvidenceCount, 0);
+});
+
+test("explicit single-title request resolves only the primary verified prior recommendation", () => {
+  const convo = { channel: "email", messages: [
+    message("m1", "inbound", "Which books are suitable for AI at work? Please reply with only one title."),
+    message("m2", "outbound", "1. AI Literacy for the Modern Workplace\n2. AI Agents for Everyday Work"),
+    message("m3", "inbound", "Is that book suitable for beginners? No links."),
+  ] };
+  const context = buildSmartConversationContext(convo);
+  assert.equal(context.engagementMode, "book_reference");
+  assert.deepEqual(context.verifiedBookCandidates.map(book => book.title), ["AI Literacy for the Modern Workplace"]);
 });
 
 test("book reference resolution does not select a title from an ambiguous earlier list", () => {
