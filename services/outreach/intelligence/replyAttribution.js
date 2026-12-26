@@ -11,7 +11,7 @@ const sha256 = expression => `length(${expression})=64 AND ${expression} NOT GLO
 const categories = `'positive','question','decline','opt_out','out_of_office','paid_placement','revision','publication','bounce','uncertain','malformed'`;
 
 const QUERIES = Object.freeze({
-  bookFeatureControlledPitch: `WITH sample AS MATERIALIZED (
+  bookFeatureControlledPitch: `SELECT * FROM (WITH sample AS MATERIALIZED (
     SELECT i.* FROM outreach_inbound_events i WHERE i.authenticated=1 AND i.processed_at>=? AND i.processed_at<?
     ORDER BY i.processed_at,i.id LIMIT ?
   ), matches AS (
@@ -32,8 +32,8 @@ const QUERIES = Object.freeze({
           AND ${sha256("p.content_sha256")} AND julianday(p.created_at)<=julianday(b.created_at)
           AND EXISTS (SELECT 1 FROM book_feature_qa_reviews q WHERE q.pitch_version_id=p.id AND q.passed=1
             AND q.rubric_version=b.qa_version AND julianday(q.created_at)<=julianday(b.created_at)))=1
-  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched`,
-  guestArticleControlledPitch: `WITH sample AS MATERIALIZED (
+  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched)`,
+  guestArticleControlledPitch: `SELECT * FROM (WITH sample AS MATERIALIZED (
     SELECT e.* FROM guest_article_controlled_events e WHERE e.category IN (${categories}) AND e.created_at>=? AND e.created_at<?
     ORDER BY e.created_at,e.id LIMIT ?
   ), matches AS (
@@ -44,8 +44,8 @@ const QUERIES = Object.freeze({
       AND ${deliveryAudit("g","g.accepted_at","AND json_extract(a.evidence_json,'$.campaign')='guest_article'")}
       AND NOT EXISTS(SELECT 1 FROM comms_hub_intelligence_subject_tombstones t
         WHERE t.subject_type='outreach_target' AND t.subject_ref=g.opportunity_key)
-  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched`,
-  guestArticleFollowUp: `WITH sample AS MATERIALIZED (
+  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched)`,
+  guestArticleFollowUp: `SELECT * FROM (WITH sample AS MATERIALIZED (
     SELECT m.id,m.conversation_id,m.sender,m.received_at,m.metadata_json,c.contact_id
     FROM comms_hub_messages m JOIN comms_hub_conversations c ON c.id=m.conversation_id
     WHERE m.direction='inbound' AND c.channel='email' AND c.provider='one.com' AND c.workflow='outreach_guest_article'
@@ -73,7 +73,7 @@ const QUERIES = Object.freeze({
         OR (s.subject_type='outreach_target' AND s.subject_ref=t.id))
       AND NOT EXISTS (SELECT 1 FROM comms_hub_outreach_suppression s WHERE lower(s.email)=lower(t.email)
         OR (s.domain<>'' AND lower(s.domain)=lower(t.domain)))
-  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched`,
+  ) SELECT (SELECT count(*) FROM sample) AS events, (SELECT count(*) FROM matches) AS matched)`,
 });
 
 const unmatched = () => ({ state: "unavailable", events: null, matched: null });

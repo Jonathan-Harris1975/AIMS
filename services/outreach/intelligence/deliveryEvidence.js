@@ -36,7 +36,7 @@ const CODES = Object.freeze([
 
 function sql(cfg) {
   const { outbox, events, kind, at, campaign, audit, binding, signed, mailbox } = cfg;
-  return `WITH bounds(lo,hi,max) AS (VALUES(?,?,?)), sample AS MATERIALIZED (
+  return `SELECT * FROM (WITH bounds(lo,hi,max) AS (VALUES(?,?,?)), sample AS MATERIALIZED (
     SELECT b.id,b.provider_message_id,b.accepted_at,b.created_at,b.run_key,b.configuration_version
     FROM ${outbox} b,bounds WHERE b.created_at>=lo AND b.created_at<hi ${campaign}
     ORDER BY b.created_at,b.id LIMIT (SELECT max FROM bounds)
@@ -69,7 +69,7 @@ function sql(cfg) {
     FROM evidence CROSS JOIN bounds
   )
   SELECT 'outbox' AS code, COUNT(*) AS n FROM sample
-    UNION ALL SELECT code,COUNT(*) AS n FROM statuses GROUP BY code`;
+    UNION ALL SELECT code,COUNT(*) AS n FROM statuses GROUP BY code)`;
 }
 
 const unavailable = () => ({ state: "unavailable", outboxRows: null, controlled: null, realTraffic: "not_evidenced_by_current_routes" });

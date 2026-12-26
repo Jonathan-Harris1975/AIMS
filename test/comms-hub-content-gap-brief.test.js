@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -21,7 +22,7 @@ function fixture(t) {
   for (const migration of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${migration}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params = []) => ({ success: true, results: db.prepare(sql).all(...params) });
+  const query = (sql, params = []) => ({ success: true, results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   const contact = (reference, email = null) => query(
     "INSERT OR IGNORE INTO comms_hub_contacts(id,primary_email,created_at,updated_at) VALUES (?,?,?,?)", [reference, email, occurred, occurred],
   );

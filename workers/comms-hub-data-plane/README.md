@@ -51,3 +51,5 @@ Run `node scripts/deployCommsHubDataPlaneWorker.js --check` to validate local co
 API contract: [Worker module upload](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/), [multipart metadata](https://developers.cloudflare.com/workers/configuration/multipart-upload-metadata/) and [Worker subdomain settings](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/subdomain/).
 
 Social channel families are deliberately not ready without this Worker. Jotform-only Phase 1 can continue to use Cloudflare's REST API when both social family switches are false.
+
+Read-only intelligence reports use a fixed outer `SELECT` over their CTE-derived result sets. This preserves the runtime verb allowlist without granting standalone `WITH` statements or additional mutation/DDL permissions. Keep static queries parameterised and exercise them through the production statement validator in SQLite fixtures.

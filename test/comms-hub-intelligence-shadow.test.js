@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -138,7 +139,7 @@ test("shadow evidence excludes untrusted feedback, deleted subjects and repeat s
     db.prepare("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,?,?)").run(id,"resolved","recipient","untrusted",at);
   }
   db.prepare("INSERT INTO comms_hub_outcome_events VALUES (?,?,?,?,?)").run("b","privacy_incident","operator","authoritative",at);
-  const repo = new CommsOperationsRepository({query(sql,params){return {success:true,results:db.prepare(sql).all(...params)};}});
+  const repo = new CommsOperationsRepository({query(sql,params){return {success:true,results:db.prepare(validateStatement({ sql, params: params }).sql).all(...params)};}});
   const result = await repo.intelligenceShadowEvidence({from:"2026-12-01",to:"2026-12-16"});
   assert.equal(result.rows.length,2);
   assert.equal(result.rows[0].trusted_outcome,"privacy_incident");

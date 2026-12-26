@@ -25,7 +25,7 @@ export async function recordVerifiedOwnerAction(context, identity, { conversatio
 
 // A recorded send is not a delivery receipt. Only direct references survive in this
 // denominator; erasure, disabled capture and unclassified test traffic limit coverage.
-const COHORT_SQL = `WITH candidates AS (
+const COHORT_SQL = `SELECT * FROM (WITH candidates AS (
   SELECT decision_id,occurred_at FROM comms_hub_decision_records
   WHERE service_key='comms_hub' AND action_class='autonomous' AND decision_code='auto_sent'
     AND occurred_at>=? AND occurred_at<?
@@ -64,7 +64,7 @@ SELECT (SELECT COUNT(*) FROM candidates) AS candidate_decisions,
        COUNT(*) AS conversations, COALESCE(SUM(corrected),0) AS corrected,
        COALESCE(SUM(owner_action),0) AS owner_actions,
        COALESCE(SUM(MAX(corrected,owner_action)),0) AS observed_touch
-FROM conversations`;
+FROM conversations)`;
 
 export async function readHumanTouchEvidence(context) {
   const base = {

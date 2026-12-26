@@ -1,3 +1,6 @@
+import dataPlaneWorker, { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
+import { D1Client } from "../services/comms-hub/clients/d1Client.js";
+import { CommsHubHousekeepingService } from "../services/comms-hub/housekeepingService.js";
 import { ControlledOutreachDispatchWorker } from "../services/outreach/services/controlledDispatchWorker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +24,7 @@ class SqliteD1 {
     }
   }
   query(sql, params = []) {
-    return { success: true, results: this.db.prepare(sql).all(...params) };
+    return { success: true, results: this.db.prepare(validateStatement({ sql, params: params }).sql).all(...params) };
   }
   batch(statements) {
     this.db.exec("BEGIN");
@@ -582,4 +585,38 @@ test("critical latch requires audited exact incident release and a subsequent ha
   assert.ok(fresh.critical);
   assert.equal((await request(app).post(url+"/release").send(release)).status,409);
   d1.db.close();
+});
+
+test("weekly shadow reflection completes through the authenticated Worker with migrated SQLite fixture", async () => {
+  const fixture = new SqliteD1();
+  const env = {
+    COMMS_HUB_D1_PROXY_TOKEN: "fixture-only",
+    COMMS_HUB_DB: { prepare(sql) {
+      return { bind(...params) {
+        return { async all() { return { results: fixture.db.prepare(sql).all(...params) }; } };
+      } };
+    } },
+  };
+  const config = { ...loadCommsHubConfig({ COMMS_HUB_ENABLED: "false" }),
+    intelligenceLedgerEnabled: true, intelligenceShadowEnabled: true,
+    d1ProxyUrl: "https://data-plane.example/query", d1ProxyToken: "fixture-only", providerRetryAttempts: 1 };
+  const d1 = new D1Client(config, { fetchImpl: (url, options) => dataPlaneWorker.fetch(new Request(url, options), env) });
+  const repository = new CommsOperationsRepository(d1);
+  const service = new CommsHubHousekeepingService({ context: { config, operationsRepository: repository } });
+  const result = await service.runIntelligenceReflection({ at: new Date("2026-12-25T07:20:00Z") });
+  assert.equal(result.generated, true);
+  assert.equal(result.weekKey, "2026-W51");
+  const stored = await repository.latestIntelligenceReflection();
+  assert.equal(stored.report.mode, "reporting_only");
+  assert.ok(stored.report.shadowGovernance);
+  assert.equal((await service.runIntelligenceReflection({ at: new Date("2026-12-26T08:00:00Z") })).reused, true);
+  assert.equal((await d1.query("SELECT COUNT(*) AS count FROM comms_hub_intelligence_reflection_reports")).results[0].count, 1);
+  // The unchanged Worker rejects standalone WITH and stacked statements.
+  // SQLite independently rejects DML in a SELECT subquery; this is a local
+  // database fixture, not a live Cloudflare D1 integration test.
+  await assert.rejects(d1.query("WITH payload AS (SELECT 1) DELETE FROM comms_hub_intelligence_reflection_reports"));
+  await assert.rejects(d1.query("SELECT * FROM (WITH payload AS (SELECT 1) DELETE FROM comms_hub_intelligence_reflection_reports)"));
+  await assert.rejects(d1.query("SELECT 1; DELETE FROM comms_hub_intelligence_reflection_reports"));
+  assert.equal((await d1.query("SELECT COUNT(*) AS count FROM comms_hub_intelligence_reflection_reports")).results[0].count, 1);
+  fixture.db.close();
 });

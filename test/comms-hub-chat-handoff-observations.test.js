@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +32,7 @@ test("Migrated D1 only associates staff takeovers with qualified, mature, non-ov
   for (const version of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params = []) => ({ results: db.prepare(sql).all(...params) });
+  const query = (sql, params = []) => ({ results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   const context = { config, d1: { query } };
   const contact = (id, contactId = id, email = null) => {
     query("INSERT OR IGNORE INTO comms_hub_contacts(id,primary_email,created_at,updated_at) VALUES (?,?,?,?)", [contactId, email, opened, opened]);

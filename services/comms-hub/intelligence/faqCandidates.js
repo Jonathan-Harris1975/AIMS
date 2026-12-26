@@ -19,7 +19,7 @@ function closedPeriod(at) {
 // Select no raw texts, addresses or contact identifiers into application memory.
 // Require explicit attribution and a live contact link; erasure/restore overlays
 // therefore remove support without creating a new derivative store.
-const CANDIDATES_SQL = `WITH decisions AS MATERIALIZED (
+const CANDIDATES_SQL = `SELECT * FROM (WITH decisions AS MATERIALIZED (
     SELECT d.decision_id, d.intent_code, d.occurred_at FROM comms_hub_decision_records d
     WHERE d.service_key='comms_hub' AND d.action_class='autonomous' AND d.risk_band='low'
       AND d.intent_code IN ('general_enquiry','support_request') AND d.occurred_at>=? AND d.occurred_at<?
@@ -50,7 +50,7 @@ const CANDIDATES_SQL = `WITH decisions AS MATERIALIZED (
     GROUP BY d.intent_code
   )
   SELECT 'volume' AS intent_code, COUNT(*) AS contacts FROM decisions
-  UNION ALL SELECT intent_code, contacts FROM support WHERE contacts>=?`;
+  UNION ALL SELECT intent_code, contacts FROM support WHERE contacts>=?)`;
 
 export async function readFaqCandidates(context, { at = new Date(), trainingOnly = false } = {}) {
   const config = context.config || {};

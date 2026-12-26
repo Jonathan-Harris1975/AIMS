@@ -2027,7 +2027,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     const safeLimit = Math.min(Math.max(Number(limit) || 5000, 1), 5000);
     // One observation per subject per day; no subject reference leaves this
     // query. Deleted/suppressed subjects no longer have eligible links.
-    const evidence = rows(await this.d1.query(`WITH candidates AS (
+    const evidence = rows(await this.d1.query(`SELECT * FROM (WITH candidates AS (
       SELECT d.decision_id,d.service_key,d.channel,d.intent_code,d.confidence_band,
         COALESCE(p.status,'missing') AS attribution_status,
         (SELECT min(l.subject_ref) FROM comms_hub_decision_subject_links l
@@ -2049,7 +2049,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     ) SELECT service_key,channel,intent_code,confidence_band,attribution_status,trusted_outcome
       FROM capped WHERE sample_rank=1
       ORDER BY CASE WHEN trusted_outcome IN ('privacy_incident','policy_breach','wrong_autonomous_action') THEN 0
-        WHEN trusted_outcome IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END, decision_id LIMIT ?`, [from,to,safeLimit+1]));
+        WHEN trusted_outcome IN ('complaint','opt_out','bounce') THEN 1 ELSE 2 END, decision_id LIMIT ?)`, [from,to,safeLimit+1]));
     const correctionRows = rows(await this.d1.query(`SELECT c.correction_category, COUNT(DISTINCT l.subject_ref) AS count
       FROM comms_hub_operator_corrections c JOIN comms_hub_decision_subject_links l USING(decision_id)
       WHERE l.subject_type='comms_contact' AND c.occurred_at >= ? AND c.occurred_at < ?
@@ -2058,7 +2058,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     // observations out of the training set if that subject is in the holdout.
     // Numeric calibration uses at most one observed, reviewer-adjudicated
     // action per linked contact across the whole window, not per day.
-    const exact = rows(await this.d1.query(`WITH exact_candidates AS (
+    const exact = rows(await this.d1.query(`SELECT * FROM (WITH exact_candidates AS (
       SELECT d.decision_id,d.service_key,d.channel,d.intent_code,d.risk_band,d.policy_version,
         d.confidence_score,d.confidence_candidate_decision,d.parameter_version,d.occurred_at,
         (SELECT CASE WHEN COUNT(DISTINCT l.subject_ref)=1 THEN NULLIF(min(l.subject_ref),'') END
@@ -2081,7 +2081,7 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     ) SELECT service_key,channel,intent_code,risk_band,policy_version,parameter_version,confidence_score,confidence_candidate_decision,
       CASE WHEN outcome='resolved' THEN 1 ELSE 0 END AS label,
       CASE WHEN substr(subject_ref,-1) IN ('0','1','2','3','4','5','6','7') THEN 'holdout' ELSE 'training' END AS partition
-      FROM unique_subject WHERE subject_rank=1 ORDER BY occurred_at,decision_id LIMIT ?`, [from,to,safeLimit+1]));
+      FROM unique_subject WHERE subject_rank=1 ORDER BY occurred_at,decision_id LIMIT ?)`, [from,to,safeLimit+1]));
     const criticalChannels = rows(await this.d1.query(`SELECT DISTINCT d.channel FROM comms_hub_decision_records d
       JOIN comms_hub_outcome_events o USING(decision_id) WHERE d.service_key='comms_hub'
       AND o.source_class IN ('system','operator') AND o.trust_level IN ('authoritative','trusted')

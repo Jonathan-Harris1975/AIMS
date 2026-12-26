@@ -78,7 +78,7 @@ export class CommsHousekeepingRepository {
   }
 
   async observedOutreachCost({ from, to }) {
-    const result = await this.d1.query(`WITH observed AS (
+    const result = await this.d1.query(`SELECT * FROM (WITH observed AS (
       SELECT campaign_type, measured_cost_usd,
         CASE WHEN cost_status = 'measured'
           AND typeof(measured_cost_usd) IN ('integer','real')
@@ -88,7 +88,7 @@ export class CommsHousekeepingRepository {
     )
     SELECT campaign_type, COUNT(*) AS entries, SUM(known) AS measured,
       SUM(CASE WHEN known = 1 THEN measured_cost_usd END) AS measured_usd
-    FROM observed GROUP BY campaign_type`, [from, to]);
+    FROM observed GROUP BY campaign_type)`, [from, to]);
     if (result?.success === false || !Array.isArray(result?.results)) {
       return { state: "unavailable", coverage: null, byCampaign: [] };
     }
@@ -101,7 +101,7 @@ export class CommsHousekeepingRepository {
   }
 
   async readOperationsAdvisory({ before, after }) {
-    const result = await this.d1.query(`WITH latest AS (
+    const result = await this.d1.query(`SELECT * FROM (WITH latest AS (
       SELECT id, completed_at, stages_json FROM comms_hub_housekeeping_runs
         WHERE run_type = 'daily' AND status = 'complete' AND dry_run = 0
           AND started_at >= ? AND completed_at BETWEEN ? AND ? AND started_at <= completed_at
@@ -122,7 +122,7 @@ export class CommsHousekeepingRepository {
       AND json_type(t.value, '$.ok') = 'true' AND json_type(t.value, '$.dryRun') = 'false'
       AND json_extract(t.value, '$.operations.state') = 'observed'
       AND json_type(t.value, '$.operations.dryRun') = 'false'
-    LIMIT 2`, [after, after, before]);
+    LIMIT 2)`, [after, after, before]);
     return result?.success !== false && result?.results?.length === 1 ? result.results[0] : null;
   }
 
