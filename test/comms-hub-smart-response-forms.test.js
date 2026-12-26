@@ -226,6 +226,9 @@ test("AI workflow dynamically injects the exact approved Jotform URL and stores 
   assert.match(persisted.draft.bodyText, /https:\/\/form\.jotform\.com\/262097861889073/);
   assert.equal(result.responseIntelligence.formDecision.formKey, "podcast_enquiry");
   assert.equal(persisted.draft.metadata.smartLayers.formDecision.formKey, "podcast_enquiry");
+  const followUp = await service.analyseConversation(convo.id, { operation: "follow_up", scheduleFollowUp: false });
+  assert.equal(followUp.followUpNeedsReview, true);
+  assert.equal(followUp.draft.requiresApproval, true);
 });
 
 test("Smart form processing can carry a verified low-risk submission through analysis to an explicit reply send", async () => {
@@ -378,4 +381,18 @@ test("live F01 explicit case study referral uses configured registry without ext
   assert.equal(persisted.run.metadata.knowledgeSearch.skippedForFormOnlyAssessment, true);
   assert.equal(persisted.run.metadata.knowledgeSearch.usedAuthoritativeFormSummary, true);
   assert.equal(persisted.draft.provider, "aims-form-orchestration");
+});
+
+test("the sender's affirmative submission report does not re-send the podcast form or imply verified receipt", () => {
+  const decide = (body) => decideConversationJotform({
+    conversation: conversation(body, { channel: "email" }),
+    intent: { intent: "podcast_contribution", confidence: .96 }, config: config(),
+  });
+  const reported = decide("Thanks. I have filled out the online form.\n\n-----Original Message-----\nUse the podcast enquiry form.");
+  assert.equal(reported.selected, false);
+  assert.equal(reported.reason, "form_reported_submitted");
+  assert.equal(reported.formKey, "podcast_enquiry");
+  assert.equal(decide("I have not submitted the form.").selected, true);
+  assert.equal(decide("Could you send the form?\n\n-----Original Message-----\nI have filled out the online form.").selected, true);
+  assert.equal(decide("I have submitted the form, but please send a new form.").selected, true);
 });

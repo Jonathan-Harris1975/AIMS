@@ -888,6 +888,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
           publicMessage: "The reply draft did not respect the visitor's stated preference.",
         });
       }
+      const followUpNeedsReview = operation === "follow_up" && Boolean(brandFallbackDraft || formHandoffDraft || responseIntelligence.clarificationRequired);
       const approvalPolicy = spamSuppressed ? { required: false, reasons: ["high_confidence_spam_suppressed"] } : requiresHumanApproval({
         moderation,
         priority,
@@ -900,7 +901,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         intent: intent.intent,
         securityRisk: promptInjection.detected || evidenceInjectionDetected,
         conductRisk: conduct.requiresHumanReview || conduct.automationBlocked,
-        contextEscalation: Boolean(smartContext.escalation?.required || responseIntelligence.humanReviewRequired),
+        contextEscalation: Boolean(smartContext.escalation?.required || responseIntelligence.humanReviewRequired || followUpNeedsReview),
       });
       const securityReviewRequired = promptInjection.detected || evidenceInjectionDetected;
       const conductReviewRequired = conduct.requiresHumanReview || conduct.automationBlocked;
@@ -1087,6 +1088,7 @@ led material favours blotato_video; a serialisable topic with multiple distinct 
         formProcessing: formProcessing?.digest ? { formKey: formProcessing.digest.formKey, matchedRequest: Boolean(formProcessing.matchedFormRequestId) } : null,
         draft: spamSuppressed ? null : { id: draftId, status: approval ? "pending_approval" : "draft", requiresApproval: Boolean(approval) },
         suppressed: spamSuppressed,
+        followUpNeedsReview,
         approvalReasons: approvalPolicy.reasons,
         approval: approval ? { id: approval.id, status: "pending" } : null,
         followUp: followUp ? { id: followUp.id, dueAt: followUp.dueAt } : null,

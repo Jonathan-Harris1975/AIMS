@@ -3,6 +3,7 @@ import { safeErrorLog, redactDiagnosticText } from "../domain/redaction.js";
 import { log } from "../../../logger.js";
 import { runInboundConversationAutomation } from "../inboundAutomationService.js";
 import { inboundNoReplyRequested } from "../domain/replySafety.js";
+import { reportsFormSubmission } from "../formOrchestrationService.js";
 
 function failureClass(error) {
   if (error?.failureClass) return error.failureClass;
@@ -78,13 +79,37 @@ export class CommsHubFollowUpWorker {
             completed += 1;
             continue;
           }
+          // A pending internal assessment is not an unanswered customer task.
+          // Keep the original job and report as review evidence; do not send a
+          // second generic reply just because a form has not been assessed.
+          const assessmentPending = /\b(?:not yet been assessed|not yet assessed|no assessment or decision is recorded)\b/i
+            .test(String(job.reason || "").slice(0, 1000));
+          const recentInbound = (conversation.messages || []).filter(message => message.direction === "inbound").slice(-8);
+          if (!freshInbound && assessmentPending && recentInbound.some(reportsFormSubmission)) {
+            const requests = await this.context.operationsRepository?.listFormRequestsForConversation?.(job.conversation_id) || [];
+            if (requests.some(request => ["sent", "submitted", "processed"].includes(request.status))) {
+              await this.context.notificationService.create({
+                actor: "admin", conversationId: job.conversation_id, type: "system",
+                title: "Submitted enquiry awaiting assessment",
+                bodyText: "The sender reported submitting a form. Check the retained intake and assessment before any follow-up.",
+                severity: "warning", emailRequested: false,
+                idempotencySeed: `follow-up-assessment:${job.id}`,
+              });
+              await this.context.aiRepository.completeFollowUp({
+                id: job.id, workerId: this.workerId, completedAt: new Date().toISOString(),
+                metadata: { deliveryStatus: "internal_assessment_review", reason: "form_reported_submitted" },
+              });
+              completed += 1;
+              continue;
+            }
+          }
           const result = await this.context.aiWorkflowService.analyseConversation(job.conversation_id, {
             operation: freshInbound ? "analyse" : "follow_up",
             scheduleFollowUp: false,
           });
           let delivery = null;
           let deliveryStatus = result?.draft?.id ? "draft_created" : "no_draft";
-          if (result?.draft?.id && result.draft.requiresApproval) {
+          if (result?.draft?.id && (result.draft.requiresApproval || result.followUpNeedsReview)) {
             deliveryStatus = "approval_required";
             await notifyFollowUpReview(this.context, job, result.draft.id);
           } else if (result?.draft?.id && this.context.config.autonomousRepliesEnabled) {

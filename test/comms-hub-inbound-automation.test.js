@@ -178,3 +178,47 @@ test("book suitability follow-up resolves the prior recommendation and strips qu
   assert.match(result.resolvedQuery, /AI Literacy for the Modern Workplace/);
   assert.doesNotMatch(result.latestText, /Old response/);
 });
+
+test("an internal assessment follow-up does not send another generic reply about a reported submission", async () => {
+  const calls = [];
+  const conversation = { id: "cnv-assessment", channel: "email", messages: [
+    { id: "reported", direction: "inbound", body_text: "Thanks. I have filled out the online form." },
+    { id: "link", direction: "outbound", body_text: "Please use the enquiry form." },
+    { id: "clarified", direction: "inbound", body_text: "I am pitching to be a podcast guest." },
+    { id: "acknowledged", direction: "outbound", body_text: "Your request needs assessment before a decision." },
+  ] };
+  const context = {
+    config: { aiEnabled: true, autonomousRepliesEnabled: true, followUpBatchSize: 1, followUpLeaseMs: 60000, followUpMaxAttempts: 3 },
+    repository: { async getConversation() { return conversation; } },
+    operationsRepository: { async listFormRequestsForConversation() { return [{ status: "sent", form_key: "podcast_enquiry" }]; } },
+    aiRepository: {
+      async cancelResolvedFollowUps() { return 0; },
+      async claimFollowUp() { return { id: "job-2", conversation_id: conversation.id, attempts: 1,
+        reason: "The enquiry has been submitted but no assessment or decision is recorded in the conversation." }; },
+      async completeFollowUp(data) { calls.push(["complete", data]); },
+      async failFollowUp(data) { calls.push(["failed", data]); },
+    },
+    notificationService: { async create(data) { calls.push(["notice", data]); } },
+    aiWorkflowService: { async analyseConversation() { calls.push(["analyse"]); return { draft: { id: "draft" } }; } },
+    governanceService: { async attemptAutonomousReply() { calls.push(["send"]); return { ok: true }; } },
+  };
+  const result = await new CommsHubFollowUpWorker({ context }).runOnce();
+  assert.equal(result.completed, 1);
+  assert.deepEqual(calls.map(c => c[0]), ["notice", "complete"]);
+  assert.equal(calls[0][1].emailRequested, false);
+  assert.equal(calls[1][1].metadata.deliveryStatus, "internal_assessment_review");
+  // A genuine recipient-side dependency retains the original automatic path.
+  calls.length = 0;
+  context.aiRepository.claimFollowUp = async () => ({ id: "job-3", conversation_id: conversation.id, attempts: 1,
+    reason: "The recipient needs to confirm their preferred date." });
+  await new CommsHubFollowUpWorker({ context }).runOnce();
+  assert.deepEqual(calls.map(c => c[0]), ["analyse", "send", "complete"]);
+  // Even when approval creation is disabled, a content-free fallback is held.
+  calls.length = 0;
+  context.aiWorkflowService.analyseConversation = async () => ({
+    draft: { id: "fallback", requiresApproval: false }, followUpNeedsReview: true,
+  });
+  await new CommsHubFollowUpWorker({ context }).runOnce();
+  assert.deepEqual(calls.map(c => c[0]), ["notice", "complete"]);
+  assert.equal(calls[1][1].metadata.deliveryStatus, "approval_required");
+});
