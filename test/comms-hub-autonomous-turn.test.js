@@ -203,7 +203,7 @@ test("delivery drill fails closed on broken evidence and cannot override opt-out
 
   let fault, competenceReads = 0, owner = null, requiresReview = false;
   const d1 = { async query(sql, params) {
-    if (sql.startsWith("SELECT * FROM (WITH candidate AS")) {
+    if (sql.includes("WITH candidate AS") && sql.includes("FROM ranked WHERE rank=1")) {
       competenceReads += 1;
       if (fault === "outage") throw new Error("simulated SQLite transport outage");
       const result = sqlQuery(sql, params);
@@ -234,7 +234,9 @@ test("delivery drill fails closed on broken evidence and cannot override opt-out
   for (const [mode, reason] of [["count", "competence_evidence_unavailable"], ["row", "competence_evidence_unavailable"],
     ["outage", "competence_evidence_unavailable"], ["truncated", "competence_evidence_truncated"]]) {
     fault = mode;
+    const readsBefore = competenceReads;
     const result = await send(`fault-${mode}`);
+    assert.ok(competenceReads > readsBefore, `competence query was fault-injected for ${mode}`);
     assert.equal(result.sent, false, mode);
     assert.deepEqual(result.breaker, { tier: "T0", freeze: true, reason });
   }

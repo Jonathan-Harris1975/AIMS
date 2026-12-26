@@ -587,7 +587,7 @@ test("critical latch requires audited exact incident release and a subsequent ha
   d1.db.close();
 });
 
-test("weekly shadow reflection completes via the real authenticated D1 data-plane entry point", async () => {
+test("weekly shadow reflection completes through the authenticated Worker with migrated SQLite fixture", async () => {
   const fixture = new SqliteD1();
   const env = {
     COMMS_HUB_D1_PROXY_TOKEN: "fixture-only",
@@ -611,7 +611,9 @@ test("weekly shadow reflection completes via the real authenticated D1 data-plan
   assert.ok(stored.report.shadowGovernance);
   assert.equal((await service.runIntelligenceReflection({ at: new Date("2026-12-26T08:00:00Z") })).reused, true);
   assert.equal((await d1.query("SELECT COUNT(*) AS count FROM comms_hub_intelligence_reflection_reports")).results[0].count, 1);
-  // No change to the proxy allowlist: direct CTE writes and stacked SQL remain rejected.
+  // The unchanged Worker rejects standalone WITH and stacked statements.
+  // SQLite independently rejects DML in a SELECT subquery; this is a local
+  // database fixture, not a live Cloudflare D1 integration test.
   await assert.rejects(d1.query("WITH payload AS (SELECT 1) DELETE FROM comms_hub_intelligence_reflection_reports"));
   await assert.rejects(d1.query("SELECT * FROM (WITH payload AS (SELECT 1) DELETE FROM comms_hub_intelligence_reflection_reports)"));
   await assert.rejects(d1.query("SELECT 1; DELETE FROM comms_hub_intelligence_reflection_reports"));
