@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runInboundConversationAutomation, kickInboundConversationAutomation } from "../services/comms-hub/inboundAutomationService.js";
@@ -180,7 +181,7 @@ test("delivery drill fails closed on broken evidence and cannot override opt-out
   }
   const at = new Date("2026-12-16T09:00:00.000Z");
   const cell = { channel: "email", intent: "general_enquiry", risk: "low", policyVersion: "smart-response/v3" };
-  const sqlQuery = (sql, params = []) => ({ success: true, results: db.prepare(sql).all(...params) });
+  const sqlQuery = (sql, params = []) => ({ success: true, results: db.prepare(validateStatement({ sql, params }).sql).all(...params) });
   function seed(phase, monthDay, count) {
     const day = `2026-${monthDay}T09:00:00.000Z`;
     const dueAt = new Date(Date.parse(day) + 14 * 86400000).toISOString();
@@ -202,7 +203,7 @@ test("delivery drill fails closed on broken evidence and cannot override opt-out
 
   let fault, competenceReads = 0, owner = null, requiresReview = false;
   const d1 = { async query(sql, params) {
-    if (sql.startsWith("WITH candidate AS")) {
+    if (sql.startsWith("SELECT * FROM (WITH candidate AS")) {
       competenceReads += 1;
       if (fault === "outage") throw new Error("simulated SQLite transport outage");
       const result = sqlQuery(sql, params);
