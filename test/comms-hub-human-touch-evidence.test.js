@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import express from "express";
 import request from "supertest";
@@ -17,7 +18,7 @@ function fixture(t) {
   for (const migration of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${migration}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params) => ({ results: db.prepare(sql).all(...params) });
+  const query = (sql, params) => ({ results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   function decision(id, subject, { at = "2026-12-01T00:00:00.000Z", held = false, trusted = true, source = true } = {}) {
     const action = held ? "held" : "autonomous", outcome = held ? "held_for_review" : "auto_sent";
     query(`INSERT INTO comms_hub_decision_records

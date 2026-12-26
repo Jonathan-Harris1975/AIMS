@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -21,7 +22,7 @@ class Fixture {
     }
     this.repo = new CommsOperationsRepository(this);
   }
-  query(sql,params=[]) {return {success:true,results:this.db.prepare(sql).all(...params)};}
+  query(sql,params=[]) {return {success:true,results:this.db.prepare(validateStatement({ sql, params: params }).sql).all(...params)};}
   batch(items) {
     this.db.exec("BEGIN");
     try {const results=items.map(({sql,params})=>this.query(sql,params));this.db.exec("COMMIT");return results;}
@@ -113,7 +114,7 @@ test("unverified evidence cannot retire a candidate and a concurrent erase canno
   await assert.rejects(f.sync(),{code:"intelligence_lesson_records_unavailable"});
   assert.equal(query("SELECT state FROM comms_hub_intelligence_lessons").results[0].state,"candidate");
   f.query=(sql,params)=>{
-    if(sql.startsWith("WITH ranked")) query("DELETE FROM comms_hub_decision_subject_links WHERE subject_ref='contact-0-a'");
+    if(sql.includes("WITH ranked")) query("DELETE FROM comms_hub_decision_subject_links WHERE subject_ref='contact-0-a'");
     return query(sql,params);
   };
   const lesson=await f.repo.inspectIntelligenceLesson({lessonId:id,at});

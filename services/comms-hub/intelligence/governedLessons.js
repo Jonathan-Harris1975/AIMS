@@ -122,7 +122,7 @@ export async function inspectGovernedLesson(d1, {lessonId,at = new Date().toISOS
   const bounds = window(at);
   // Compute the privacy floor and references from the same read. A deletion
   // between aggregate and detail queries must not expose a below-floor subset.
-  const eligible = confirmedLessonRows(await d1.query(`WITH ranked AS (
+  const eligible = confirmedLessonRows(await d1.query(`SELECT * FROM (WITH ranked AS (
     SELECT d.decision_id,c.correction_id,c.occurred_at,
       ROW_NUMBER() OVER(PARTITION BY l.subject_ref ORDER BY c.occurred_at DESC,c.correction_id) AS rank
     ${EVIDENCE} AND d.channel=? AND d.intent_code=? AND c.correction_category=?
@@ -130,7 +130,7 @@ export async function inspectGovernedLesson(d1, {lessonId,at = new Date().toISOS
     SELECT decision_id,correction_id,COUNT(*) OVER() AS support_count,
       MAX(substr(occurred_at,1,10)) OVER() AS last_confirmed FROM ranked WHERE rank=1
   ) SELECT decision_id,correction_id,support_count,last_confirmed FROM supported
-    WHERE support_count>=? ORDER BY decision_id LIMIT 20`, [...bounds,row.channel,row.intent_code,row.category,MIN_SUPPORT]));
+    WHERE support_count>=? ORDER BY decision_id LIMIT 20)`, [...bounds,row.channel,row.intent_code,row.category,MIN_SUPPORT]));
   const lesson = describe(row,eligible[0]);
   if (!lesson || lesson.status !== "candidate") return lesson;
   const evidence = eligible.map(({decision_id,correction_id}) => ({decision_id,correction_id}));

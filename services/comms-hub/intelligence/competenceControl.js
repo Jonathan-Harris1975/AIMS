@@ -80,7 +80,7 @@ export async function readCompetenceControl(d1,cell,at=new Date()) {
   const key=[cell.channel,cell.intent,cell.risk,cell.policyVersion];
   const filter=`d.service_key='comms_hub' AND d.action_class='autonomous' AND d.channel=? AND d.intent_code=? AND d.risk_band=?
     AND d.policy_version=? AND EXISTS(SELECT 1 FROM comms_hub_decision_subject_links l WHERE l.decision_id=d.decision_id AND l.subject_type='source_action')`;
-  const q=await d1.query(`WITH candidate AS (
+  const q=await d1.query(`SELECT * FROM (WITH candidate AS (
     SELECT d.decision_id,CASE WHEN d.occurred_at>=? THEN 'recent' ELSE 'reference' END AS period,
       COALESCE(p.status,'missing') AS status,d.confidence_score AS score,
       (SELECT CASE WHEN COUNT(*)=1 THEN MIN(l.subject_ref) END FROM comms_hub_decision_subject_links l
@@ -108,7 +108,7 @@ export async function readCompetenceControl(d1,cell,at=new Date()) {
     FROM candidate WHERE subject_ref IS NOT NULL
   ) SELECT period,status,score,outcome,corrected,adjudicated,
     CASE WHEN substr(subject_ref,-1) IN ('0','1','2','3','4','5','6','7') THEN 'holdout' ELSE 'training' END AS partition
-    FROM ranked WHERE rank=1 ORDER BY period,decision_id LIMIT 5001`,[recent,to,...key,reference,current]);
+    FROM ranked WHERE rank=1 ORDER BY period,decision_id LIMIT 5001)`,[recent,to,...key,reference,current]);
   const harm=await d1.query(`SELECT COUNT(DISTINCT d.decision_id) AS count FROM comms_hub_decision_records d
     JOIN comms_hub_outcome_events o USING(decision_id) WHERE ${filter}
       AND o.occurred_at>=? AND o.occurred_at<? AND o.source_class IN ('system','operator')

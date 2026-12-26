@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -75,7 +76,7 @@ test("Migrated audit lookup binds the exact playbook version and closed week and
   add("c","withhold_shadow_candidate","2026-12-21T00:00:00.000Z","general-enquiry/v2");
   add("d","withhold_shadow_candidate","2026-12-21T00:00:00.000Z","general-enquiry/v1","operator");
   const context={config:flags,d1:{async query(sql,bind) {
-    if(sql.includes("candidate_reviews")) return {success:true,results:db.prepare(sql).all(...bind)};
+    if(sql.includes("candidate_reviews")) return {success:true,results:db.prepare(validateStatement({ sql, params: bind }).sql).all(...bind)};
     return {success:true,results:[{intent_code:"volume",contacts:5},{intent_code:"general_enquiry",contacts:5}]};
   }}};
   const old=await readShadowPlaybooks(context,{at:new Date("2026-12-17T02:00:00.000Z")});

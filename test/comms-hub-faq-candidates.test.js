@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -26,7 +27,7 @@ test("Real migration fixture suppresses duplicate subjects, proxy, unresolved, r
   for (const version of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params = []) => ({ results: db.prepare(sql).all(...params) });
+  const query = (sql, params = []) => ({ results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   const context = { config: flags, d1: { query } };
   const add = (id, contact, { service = "comms_hub", risk = "low", status = "observed", source = "operator",
     eventAt = observedAt, sourceLink = true, email = null } = {}) => {
@@ -79,7 +80,7 @@ test("The playbook training cohort excludes holdout contacts and out-of-window r
   for (const version of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params = []) => ({ success: true, results: db.prepare(sql).all(...params) });
+  const query = (sql, params = []) => ({ success: true, results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   const context = { config: flags, d1: { query } };
   const resolved = "2026-12-02T09:00:00.000Z", due = "2026-12-04T09:00:00.000Z";
   const add = (id, suffix, when = resolved, deadline = due) => {

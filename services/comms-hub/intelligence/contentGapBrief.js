@@ -28,7 +28,7 @@ export function closedContentGapWeek(at) {
 // Restrict to existing, explicitly linked, de-duplicated first-party evidence.
 // Only aggregates cross the database boundary; no conversation or contact is
 // retained in the brief, and present-day erasure/suppression revokes support.
-const SQL = `WITH bounds AS (SELECT ? AS start_at, ? AS end_at),
+const SQL = `SELECT * FROM (WITH bounds AS (SELECT ? AS start_at, ? AS end_at),
   decisions AS MATERIALIZED (
     SELECT d.decision_id,d.intent_code,d.action_class,d.confidence_band,d.occurred_at
     FROM comms_hub_decision_records d CROSS JOIN bounds b
@@ -95,7 +95,7 @@ const SQL = `WITH bounds AS (SELECT ? AS start_at, ? AS end_at),
       GROUP BY intent_code,signal HAVING COUNT(DISTINCT contact_id)>=?
   )
   SELECT 'volume' AS intent_code,NULL AS signal,COUNT(*) AS contacts FROM decisions
-  UNION ALL SELECT intent_code,signal,contacts FROM counts`;
+  UNION ALL SELECT intent_code,signal,contacts FROM counts)`;
 
 const rankBand = n => n >= 10 ? "10_or_more" : "5_to_9";
 

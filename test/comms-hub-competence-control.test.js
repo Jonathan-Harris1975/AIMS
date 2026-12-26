@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -71,7 +72,7 @@ test("Gate is default-disabled and requires all existing restrictive evidence fl
 test("D1 current-cell evidence collapses repeated contact, excludes proxy, wrong version and deleted links, and detects immediate harm",async()=>{
   const db=new DatabaseSync(":memory:");
   for(const version of COMMS_HUB_REQUIRED_MIGRATIONS) db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`,import.meta.url),"utf8"));
-  const query=(sql,params=[])=>({results:db.prepare(sql).all(...params)});
+  const query=(sql,params=[])=>({results:db.prepare(validateStatement({ sql, params: params }).sql).all(...params)});
   const add=(id,contact,outcome,{policy=cell.policyVersion,trust="authoritative",eventAt="2026-11-22T09:00:00.000Z",dueAt="2026-12-05T09:00:00.000Z"}={})=>{
     query(`INSERT INTO comms_hub_decision_records(decision_id,service_key,channel,intent_code,action_class,decision_code,risk_band,confidence_band,policy_version,confidence_score,occurred_at)
       VALUES (?,'comms_hub','email','general_enquiry','autonomous','auto_sent','low','high',?,0.9,'2026-11-21T09:00:00.000Z')`,[id,policy]);

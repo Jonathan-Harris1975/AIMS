@@ -1,3 +1,4 @@
+import { validateStatement } from "../workers/comms-hub-data-plane/worker.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -29,7 +30,7 @@ test("Real migrated evidence joins distinguish each campaign, exact handoffs, si
   for (const v of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${v}.sql`, import.meta.url), "utf8"));
   }
-  const query = (sql, params = []) => ({ results: db.prepare(sql).all(...params) });
+  const query = (sql, params = []) => ({ results: db.prepare(validateStatement({ sql, params: params }).sql).all(...params) });
   const read = () => readOutreachDeliveryEvidence({ config: flags, d1: { query } }, { now });
   assert.equal((await read()).campaigns.book_feature.state, "no_outbox_evidence");
   query(`INSERT INTO book_feature_campaigns(id,iso_week,ebook_id,title,author,canonical_url,cover_url,manuscript_key,state,created_at,updated_at)

@@ -8,7 +8,7 @@ const KINDS = Object.freeze(["explicit", "proactive"]);
 
 // Use only existing audit evidence and retain no new subject data. A staff
 // takeover is not proof of a message, satisfaction or a resolved conversation.
-const SQL = `WITH requests AS MATERIALIZED (
+const SQL = `SELECT * FROM (WITH requests AS MATERIALIZED (
   SELECT a.id, a.conversation_id, a.occurred_at,
     CASE WHEN a.action='chat_takeover_requested' THEN 'explicit' ELSE 'proactive' END AS kind
   FROM comms_hub_audit_events a
@@ -43,7 +43,7 @@ const SQL = `WITH requests AS MATERIALIZED (
 )
 SELECT 'volume' AS kind, COUNT(*) AS requested, NULL AS takeover FROM requests
 UNION ALL
-SELECT kind, COUNT(*) AS requested, SUM(takeover) AS takeover FROM result GROUP BY kind HAVING COUNT(*)>=?`;
+SELECT kind, COUNT(*) AS requested, SUM(takeover) AS takeover FROM result GROUP BY kind HAVING COUNT(*)>=?)`;
 
 function periodAt(at) {
   const to = new Date(at);

@@ -39,7 +39,7 @@ async function readReviewStates(d1, playbooks, periodTo) {
   if (!playbooks.length) return [];
   const ids = playbooks.map(row => row.id);
   try {
-    const result = await d1.query(`WITH candidate_reviews AS (
+    const result = await d1.query(`SELECT * FROM (WITH candidate_reviews AS (
       SELECT object_id, json_extract(details_json,'$.disposition') AS disposition,
         ROW_NUMBER() OVER(PARTITION BY object_id ORDER BY occurred_at DESC,
           CASE WHEN json_extract(details_json,'$.disposition')='withhold_shadow_candidate' THEN 0 ELSE 1 END,id DESC) AS review_rank
@@ -47,7 +47,7 @@ async function readReviewStates(d1, playbooks, periodTo) {
       WHERE action=? AND object_type=? AND outcome='success' AND actor_role IN ('admin','reviewer')
         AND object_id IN (${ids.map(() => "?").join(",")})
         AND CASE WHEN json_valid(details_json) THEN json_extract(details_json,'$.periodTo')=? ELSE 0 END
-    ) SELECT object_id,disposition FROM candidate_reviews WHERE review_rank=1`, [REVIEW_ACTION,REVIEW_OBJECT,...ids,periodTo]);
+    ) SELECT object_id,disposition FROM candidate_reviews WHERE review_rank=1)`, [REVIEW_ACTION,REVIEW_OBJECT,...ids,periodTo]);
     if (result?.success !== true || !Array.isArray(result.results) || result.results.some(row => !ids.includes(row?.object_id))) {
       return playbooks.map(row => ({ ...row, reviewState: "unavailable" }));
     }
