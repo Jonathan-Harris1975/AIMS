@@ -94,3 +94,23 @@ test("shutdown skips a queued housekeeping turn and leaves the active backup to 
   assert.equal((await housekeeping).reason, "stopping");
   assert.deepEqual(f.calls, ["backup:start", "backup:end"]);
 });
+
+test("a timed-out waiter cannot release a still-active turn or leave a stale queued task", async () => {
+  const { withMaintenanceTurn } = await import("../services/comms-hub/workers/maintenanceTurn.js");
+  const context = {};
+  const release = deferred();
+  const active = withMaintenanceTurn(context, () => release.promise);
+  let calls = 0;
+  try {
+    await assert.rejects(withMaintenanceTurn(context, () => { calls++; }, { waitTimeoutMs: 10 }),
+      (error) => error.code === "maintenance_turn_wait_timeout" && error.retryable === true);
+    await assert.rejects(withMaintenanceTurn(context, () => { calls++; }, { waitTimeoutMs: 10 }),
+      (error) => error.code === "maintenance_turn_wait_timeout");
+    assert.equal(calls, 0);
+  } finally {
+    release.resolve();
+    await active;
+  }
+  await withMaintenanceTurn(context, () => { calls++; });
+  assert.equal(calls, 1);
+});
