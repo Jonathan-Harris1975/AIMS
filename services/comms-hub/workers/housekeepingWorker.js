@@ -1,5 +1,6 @@
 import { log } from "../../../logger.js";
 import { safeErrorLog } from "../domain/redaction.js";
+import { withMaintenanceTurn } from "./maintenanceTurn.js";
 
 export class CommsHubHousekeepingWorker {
   constructor({ context }) {
@@ -15,7 +16,10 @@ export class CommsHubHousekeepingWorker {
     }
     this.running = true;
     try {
-      return this.context.housekeepingService.run({ runType: "daily", actor: "aims:housekeeping-worker", now });
+      return await withMaintenanceTurn(this.context, async () => {
+        if (this.stopping) return { skipped: true, reason: "stopping" };
+        return this.context.housekeepingService.run({ runType: "daily", actor: "aims:housekeeping-worker", now });
+      });
     } finally {
       this.running = false;
     }

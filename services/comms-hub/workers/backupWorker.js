@@ -1,5 +1,6 @@
 import { log } from "../../../logger.js";
 import { safeErrorLog } from "../domain/redaction.js";
+import { withMaintenanceTurn } from "./maintenanceTurn.js";
 
 export class CommsHubBackupWorker {
   constructor({ context }) { this.context = context; this.timer = null; this.running = false; this.stopping = false; }
@@ -8,7 +9,10 @@ export class CommsHubBackupWorker {
     if (this.running || this.stopping) return { skipped: true };
     this.running = true;
     try {
-      return { skipped: false, backup: await this.context.backupService.runBackup({ actor: "aims:scheduled-backup" }) };
+      return await withMaintenanceTurn(this.context, async () => {
+        if (this.stopping) return { skipped: true, reason: "stopping" };
+        return { skipped: false, backup: await this.context.backupService.runBackup({ actor: "aims:scheduled-backup" }) };
+      });
     } finally {
       this.running = false;
     }
