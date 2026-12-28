@@ -105,7 +105,21 @@ function explicitHistoricalEditorialGate(status, message) {
 
 export function previousContentRecoveryContexts(receipt = {}) {
   const contexts = {};
-  for (const task of Array.isArray(receipt.results) ? receipt.results : []) {
+  const results = Array.isArray(receipt.results) ? receipt.results : [];
+  const alreadyAttempted = new Set(results.map((task) => task?.name));
+  // An interrupted recovery may never reach this lane. Retain its earlier
+  // explicit classification only if the latest execution did not touch it.
+  for (const [name, previous] of Object.entries(receipt.contentRecoveryContexts || {})) {
+    if (alreadyAttempted.has(name)) continue;
+    if (name === "newsletter-generate" && NEWSLETTER_RECOVERY_KINDS.includes(previous?.kind)) {
+      contexts[name] = { kind: previous.kind, defectCodes: [...new Set((Array.isArray(previous.defectCodes) ? previous.defectCodes : [])
+        .filter((code) => NEWSLETTER_RECOVERY_DEFECT_CODES.includes(code)))].slice(0, 16) };
+    } else if (/^zernio-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|ebooks|quiz)$/.test(name) &&
+        previous?.kind === "editorial-rejection") {
+      contexts[name] = { kind: "editorial-rejection" };
+    }
+  }
+  for (const task of results) {
     const name = String(task?.name || "");
     if (task?.ok !== false || task.pending || task.skipped || task.nonRetryablePartialPublication ||
         (task.asyncStatus && !["failed", "completed"].includes(task.asyncStatus))) continue;
