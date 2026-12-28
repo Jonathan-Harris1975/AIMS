@@ -5,7 +5,9 @@ import { collectNewsletterWebFallback, selectNewsletterStories, verifyNewsletter
 const now = new Date("2026-12-28T05:00:00Z");
 const published = "2026-12-27T15:00:00Z";
 const para = "A primary source article explains how artificial intelligence systems can be evaluated for accuracy and safety with documented limits. ".repeat(4);
-const html = (date = published, link = "https://openai.com/index/article") => '<html><head><meta property="og:title" content="New AI evaluation research"><meta property="article:published_time" content="' + date + '"><link rel="canonical" href="' + link + '"></head><body><p>' + para + '</p></body></html>';
+const html = (date = published, link = "https://openai.com/index/article") => '<html><head><meta property="og:title" content="New AI evaluation research">' +
+  '<meta property="article:published_time" content="' + date + '">' +
+  '<link rel="canonical" href="' + link + '"></head><body><p>' + para + '</p></body></html>';
 const row = { title: "Unverified search headline", url: "https://openai.com/index/article", snippet: "This is not publisher evidence" };
 const env = { TAVILY_SEARCH_API: "fixture", R2_ENDPOINT: "fixture", R2_ACCESS_KEY_ID: "fixture", R2_SECRET_ACCESS_KEY: "fixture", R2_BUCKET_META_SYSTEM: "fixture" };
 const verified = () => verifyNewsletterWebArticle(row, html(), now);
@@ -50,7 +52,11 @@ test("one durable reservation controls search, retains receipt, and denies repea
     : { claimed: false, backend: "r2", state: "completed", existing: { result: saved } },
     complete: async (_lease, result) => { saved = result; return { updated: true }; },
     search: async () => { calls++; return [row, { ...row, url: "https://openai.com/index/article#duplicate" }, { ...row, url: "http://127.0.0.1/" }]; },
-    fetchText: async (url, options) => { assert.equal(url, row.url); assert.equal(options.redirect, "error"); return { response: { ok: true, headers: new Headers({ "content-type": "text/html" }) }, text: html() }; } };
+    fetchText: async (url, options) => {
+      assert.equal(url, row.url);
+      assert.equal(options.redirect, "error");
+      return { response: { ok: true, headers: new Headers({ "content-type": "text/html" }) }, text: html() };
+    } };
   const first = await collectNewsletterWebFallback(deps);
   const retry = await collectNewsletterWebFallback(deps);
   assert.equal(calls, 1);
