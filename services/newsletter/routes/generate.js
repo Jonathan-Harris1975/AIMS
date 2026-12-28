@@ -40,7 +40,8 @@ router.post("/generate", requestDedupe("newsletter:generate"), asyncRoute(async 
       lane: "generate",
       payload: buildOptions,
       req,
-      runner: (payload) => buildNewsletter(payload),
+      runner: (payload) => buildNewsletter({ profileId: payload.profileId, sessionId: payload.sessionId,
+        operationAttempt: payload.operationAttempt, recoveryKind: payload.recoveryKind, previousDefectCodes: payload.previousDefectCodes }),
       metadata: { route: "/newsletter/generate" },
     });
     return res.status(202).json(job);
