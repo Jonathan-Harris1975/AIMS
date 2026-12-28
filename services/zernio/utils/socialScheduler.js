@@ -3135,7 +3135,8 @@ infrastructure grounded in this part's evidence.",
   const maxScheduleRounds = positiveInteger("ZERNIO_MINI_SERIES_SCHEDULE_ATTEMPTS", 3, 5);
   const retryBaseMs = Math.max(250, Number(process.env.ZERNIO_MINI_SERIES_RETRY_BASE_MS || 1_500));
 
-  for (let round = 1; round <= maxScheduleRounds && pending.length; round += 1) {
+  let retainedPartMismatch = false;
+  for (let round = 1; round <= maxScheduleRounds && pending.length && !retainedPartMismatch; round += 1) {
     const nextPending = [];
     for (const item of pending) {
       let effectiveScheduledDateTime = item.slot.scheduledDateTime;
@@ -3156,7 +3157,14 @@ infrastructure grounded in this part's evidence.",
       effectiveScheduledDateTime = slotClaim.scheduledDateTime || effectiveScheduledDateTime;
 
       if (slotClaim.duplicatePrevented) {
-        const recovered = slotClaim.reason === "same-slot-already-completed";
+        const retained = slotClaim.existing?.result;
+        const approved = retained?.approvedPayload;
+        const approvedContent = item.post.imageStatus === "generated"
+          ? appendSocialDisclosure(item.post.content, GENERATED_IMAGE_DISCLOSURE, ZERNIO_POST_MAX_CHARACTERS) : item.post.content;
+        const recovered = slotClaim.reason === "same-slot-already-completed" && retained?.scheduleVerification?.accepted === true &&
+          retained.scheduleVerification.targetReceipt?.scheduled === true && approved?.content &&
+          contentHash(approved.content) === contentHash(approvedContent) && approved.mediaItems?.some((media) => media.url === item.post.imageUrl);
+        if (slotClaim.reason === "same-slot-already-completed" && !recovered) retainedPartMismatch = true;
         resultByIndex.set(item.index, {
           ...item.slot,
           index: item.index + 1,
@@ -3164,15 +3172,17 @@ infrastructure grounded in this part's evidence.",
           scheduled: recovered,
           duplicatePrevented: true,
           recoveredByDuplicate: recovered,
-          failed: !recovered && round >= maxScheduleRounds,
-          error: !recovered && round >= maxScheduleRounds
+          failed: !recovered && (retainedPartMismatch || round >= maxScheduleRounds),
+          error: !recovered && (retainedPartMismatch || round >= maxScheduleRounds)
             ? `Mini-series part ${item.index + 1} could not claim its scheduled slot after ${maxScheduleRounds} attempts.`
             : null,
           post: item.post,
           topicFidelity: item.topicFidelity,
           warning: duplicateSlotWarning(slotClaim.reason),
+          scheduleVerification: recovered ? retained.scheduleVerification : null,
           scheduleAttempt: round,
         });
+        if (retainedPartMismatch) break;
         if (!recovered && round < maxScheduleRounds) nextPending.push(item);
         continue;
       }
@@ -3280,7 +3290,7 @@ infrastructure grounded in this part's evidence.",
     }
 
     pending = nextPending;
-    if (pending.length && round < maxScheduleRounds) {
+    if (!retainedPartMismatch && pending.length && round < maxScheduleRounds) {
       const waitMs = Math.min(retryBaseMs * (2 ** (round - 1)), 15_000);
       warn("zernio.mini_series.schedule_retry", {
         weekStartDate,
