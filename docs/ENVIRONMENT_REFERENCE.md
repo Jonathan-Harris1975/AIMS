@@ -83,11 +83,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BACKFILL_TRANSCRIPT_HTML` | Yes | scripts/bootstrap.js:167 |
 | `BACKFILL_TRANSCRIPT_HTML_TIMEOUT_MS` | No | scripts/bootstrap.js:172 |
 | `BLOG_ARTWORK_BUCKET_ALIAS` | Yes | services/artwork/createBlogArtwork.js:87 |
-| `BLOG_PREFIX` | Yes | services/blog/routes/rss.js:9<br>services/blog/weekly/buildWeeklyBlogPost.js:487 |
+| `BLOG_PREFIX` | Yes | services/blog/routes/rss.js:9<br>services/blog/weekly/buildWeeklyBlogPost.js:493 |
 | `BLOG_RSS_DESCRIPTION` | No | services/blog/rss/publishBlogRssFeed.js:147 |
-| `BLOG_RSS_FEED_URL` | No | services/blog/rss/publishBlogRssFeed.js:132 |
+| `BLOG_RSS_FEED_URL` | No | services/blog/rss/publishBlogRssFeed.js:132<br>services/blog/weekly/buildWeeklyBlogPost.js:513 |
 | `BLOG_RSS_IMAGE_URL` | No | services/blog/rss/publishBlogRssFeed.js:148<br>services/blog/social/publishSocialBlogRssFeed.js:359 |
-| `BLOG_RSS_OBJECT_KEY` | Yes | services/blog/rss/publishBlogRssFeed.js:130<br>services/blog/weekly/buildWeeklyBlogPost.js:622<br>services/blog/weekly/buildWeeklyBlogPost.js:739 |
+| `BLOG_RSS_OBJECT_KEY` | Yes | services/blog/rss/publishBlogRssFeed.js:130<br>services/blog/weekly/buildWeeklyBlogPost.js:508<br>services/blog/weekly/buildWeeklyBlogPost.js:641<br>services/blog/weekly/buildWeeklyBlogPost.js:758 |
 | `BLOG_RSS_PUBLIC_VERIFY_ATTEMPTS` | Yes | services/blog/rss/publishBlogRssFeed.js:50 |
 | `BLOG_RSS_PUBLIC_VERIFY_BASE_MS` | Yes | services/blog/rss/publishBlogRssFeed.js:51 |
 | `BLOG_RSS_PUBLIC_VERIFY_TIMEOUT_MS` | Yes | services/blog/rss/publishBlogRssFeed.js:52 |
@@ -101,8 +101,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BLOG_SOCIAL_RSS_DESCRIPTION` | Yes | services/blog/social/publishSocialBlogRssFeed.js:358 |
 | `BLOG_SOCIAL_RSS_OBJECT_KEY` | Yes | services/blog/social/buildDailySocialBlogPost.js:910<br>services/blog/social/buildDailySocialBlogPost.js:1052<br>services/blog/social/buildDailySocialBlogPost.js:1244<br>services/blog/social/publishSocialBlogRssFeed.js:91 |
 | `BLOG_SOCIAL_RSS_TITLE` | Yes | services/blog/social/publishSocialBlogRssFeed.js:357 |
-| `BLOG_WEEKLY_JSON_RESPONSE_FORMAT` | No | services/blog/weekly/buildWeeklyBlogPost.js:359<br>services/blog/weekly/buildWeeklyBlogPost.js:377<br>services/blog/weekly/buildWeeklyBlogPost.js:418 |
-| `BLOG_WEEKLY_QA_ENABLED` | No | services/blog/weekly/buildWeeklyBlogPost.js:272 |
+| `BLOG_WEEKLY_JSON_RESPONSE_FORMAT` | No | services/blog/weekly/buildWeeklyBlogPost.js:365<br>services/blog/weekly/buildWeeklyBlogPost.js:383<br>services/blog/weekly/buildWeeklyBlogPost.js:424 |
+| `BLOG_WEEKLY_QA_ENABLED` | No | services/blog/weekly/buildWeeklyBlogPost.js:278 |
 | `BLOTATO_AI_IMAGE_MODEL` | Yes | services/blotato/utils/newsShortsService.js:49 |
 | `BLOTATO_ALLOW_IMMEDIATE_PUBLISH` | Yes | services/blotato/routes/index.js:42 |
 | `BLOTATO_ALLOW_PUBLIC_PUBLISH_HOOKS` | Yes | services/shared/middleware/suiteAuth.js:86 |
@@ -220,7 +220,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_CONTENT_AUTOMATION_BLOG_ENABLED` | Yes | services/comms-hub/routes/index.js:187 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BLOTATO_VIDEO_BRIEF_LIMIT` | Yes | services/blotato/utils/autoPublishService.js:2968 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LEASE_MS` | Yes | services/comms-hub/contentAutomationQueueCore.js:382 |
-| `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LIMIT` | Yes | services/blog/social/buildDailySocialBlogPost.js:670<br>services/blog/weekly/buildWeeklyBlogPost.js:501<br>services/podcast/runPodcastPipeline.js:141 |
+| `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LIMIT` | Yes | services/blog/social/buildDailySocialBlogPost.js:670<br>services/blog/weekly/buildWeeklyBlogPost.js:520<br>services/podcast/runPodcastPipeline.js:141 |
 | `COMMS_HUB_CONTENT_AUTOMATION_BRIEF_MAX_AGE_HOURS` | Yes | services/comms-hub/contentAutomationQueueCore.js:385 |
 | `COMMS_HUB_CONTENT_AUTOMATION_CONTEXT_MAX_CHARS` | Yes | services/comms-hub/contentAutomationQueueCore.js:143 |
 | `COMMS_HUB_CONTENT_AUTOMATION_ENABLED` | Yes | services/comms-hub/routes/index.js:185 |
@@ -486,8 +486,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `WEBSITE_AUDIT_RUN_REUSE_ACTIVE_MS` | Yes | audits/utils/websiteAuditPipeline.js:56 |
 | `WEBSITE_DISCOVERY_PROVIDER_RECURRENCE_ENABLED` | No | audits/utils/websiteDiscoveryProviderLedger.js:332<br>audits/utils/websiteDiscoveryProviderLedger.js:423 |
 | `WEBSITE_DISCOVERY_PROVIDER_SAMPLES_ENABLED` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:331<br>audits/utils/websiteDiscoveryProviderLedger.js:424 |
-| `WEBSITE_REBUILD_HOOK` | Yes | scripts/backfill-blog-main-site-links.js:20<br>services/blog/social/buildDailySocialBlogPost.js:244<br>services/blog/weekly/buildWeeklyBlogPost.js:220<br>services/podcast/runPodcastPipeline.js:73 |
-| `WEBSITE_REBUILD_HOOK_FALLBACK` | Yes | scripts/backfill-blog-main-site-links.js:21<br>services/blog/social/buildDailySocialBlogPost.js:245<br>services/blog/weekly/buildWeeklyBlogPost.js:221<br>services/podcast/runPodcastPipeline.js:74 |
+| `WEBSITE_REBUILD_HOOK` | Yes | scripts/backfill-blog-main-site-links.js:20<br>services/blog/social/buildDailySocialBlogPost.js:244<br>services/blog/weekly/buildWeeklyBlogPost.js:226<br>services/podcast/runPodcastPipeline.js:73 |
+| `WEBSITE_REBUILD_HOOK_FALLBACK` | Yes | scripts/backfill-blog-main-site-links.js:21<br>services/blog/social/buildDailySocialBlogPost.js:245<br>services/blog/weekly/buildWeeklyBlogPost.js:227<br>services/podcast/runPodcastPipeline.js:74 |
 | `X` | No | config/thresholds.js:6<br>config/thresholds.js:16 |
 | `ZERNIO_ACCOUNT_ID` | Yes | services/zernio/utils/config.js:63 |
 | `ZERNIO_API_BASE_URL` | Yes | services/zernio/utils/config.js:54<br>services/zernio/utils/zernioClient.js:36 |
