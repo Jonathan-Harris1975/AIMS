@@ -31,21 +31,22 @@ router.post("/generate", requestDedupe("newsletter:generate"), asyncRoute(async 
   const parsed = validateBody(newsletterGenerateBodySchema, req.body);
   if (!parsed.ok) return res.status(400).json({ ok: false, error: parsed.error });
 
-  const { profileId, sessionId } = parsed.data;
+  const { profileId, sessionId, operationAttempt, recoveryKind, previousDefectCodes } = parsed.data;
+  const buildOptions = { profileId, sessionId, operationAttempt, recoveryKind, previousDefectCodes };
 
   if (shouldRunAsyncServiceRoute(req)) {
     const job = await startAsyncServiceRouteJob({
       service: "newsletter",
       lane: "generate",
-      payload: { profileId, sessionId },
+      payload: buildOptions,
       req,
-      runner: (payload) => buildNewsletter({ profileId: payload.profileId, sessionId: payload.sessionId }),
+      runner: (payload) => buildNewsletter(payload),
       metadata: { route: "/newsletter/generate" },
     });
     return res.status(202).json(job);
   }
 
-  const result = await buildNewsletter({ profileId, sessionId });
+  const result = await buildNewsletter(buildOptions);
   if (!result?.ok) return res.status(result?.quarantined ? 422 : 500).json(result);
   return res.json(result);
 }));
