@@ -774,7 +774,7 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
       // another post. Search only for the exact original approved public copy.
       if (!id && retained.approvedPayload) {
         const candidates = (await getQueuedPosts(apiKey)).filter((record) => record?.content &&
-          record.content === retained.approvedPayload.content &&
+          sameApprovedText(retained.approvedPayload.content, record.content) &&
           normaliseScheduledTimestamp(record.scheduledFor || record.scheduledAt) ===
           normaliseScheduledTimestamp(retained.scheduleVerification.expectedScheduledDateTime));
         if (candidates.length === 1) id = String(candidates[0]._id || candidates[0].id || candidates[0].postId || "") || null;
@@ -994,6 +994,14 @@ function postMediaUrls(record = {}) {
   ].map((value) => String(value || "").trim()).filter(Boolean);
 }
 
+// Transport-only canonicalisation: CRLF and outer whitespace may differ in provider readback.
+// Interior layout, punctuation and words remain exact, including quiz answer formatting.
+function sameApprovedText(expected, observed) {
+  const transportText = (value) => typeof value === "string" ? value.replace(/\r\n/g, "\n").trim() : null;
+  const left = transportText(expected);
+  return Boolean(left) && left === transportText(observed);
+}
+
 // Exact replay verification deliberately requires returned content and media,
 // not just an idempotency token or the provider's schedule-status projection.
 export function assessApprovedZernioPayload(response, payload, expectedScheduledDateTime) {
@@ -1008,7 +1016,8 @@ export function assessApprovedZernioPayload(response, payload, expectedScheduled
     Array.isArray(record?.mediaUrls) ? record.mediaUrls : null,
     Array.isArray(record?.media) ? record.media.map((item) => item?.url || item?.mediaUrl) : null,
   ].filter((projection) => projection !== null);
-  const contentMatches = Boolean(payload?.content && record.content) && record.content === payload.content;
+  const contentMatches = sameApprovedText(payload?.content, record?.content) &&
+    (!record?.title || !payload?.title || record.title === payload.title);
   const mediaMatches = (mediaProjections.length > 0 || expectedMedia.length === 0) && mediaProjections.every((projection) => {
     const observed = projection.map((url) => String(url || "").trim()).sort();
     return observed.length === expectedMedia.length && expectedMedia.every((url, index) => url === observed[index]);
@@ -1016,7 +1025,7 @@ export function assessApprovedZernioPayload(response, payload, expectedScheduled
   const variantsMatch = (payload?.platforms || []).every((expected) => {
     const row = (Array.isArray(record.platforms) ? record.platforms : []).find((part) => part.platform === expected.platform &&
       String(part.accountId?._id || part.accountId?.id || part.accountId) === String(expected.accountId));
-    return Boolean(row) && (row.customContent || record.content) === (expected.customContent || payload.content);
+    return Boolean(row) && sameApprovedText(expected.customContent || payload.content, row.customContent || record.content);
   });
   return { ...lookup, targetReceipt, contentMatches, mediaMatches, variantsMatch,
     accepted: lookup.accepted && lookup.matchesOriginalTime && targetReceipt.scheduled && contentMatches && mediaMatches && variantsMatch };
@@ -1300,7 +1309,8 @@ export async function scheduleToZernio({
     // schedule with no image attached. `mediaItems` with an explicit
     // `type` sidesteps that inference entirely and is the field Zernio's
     // own API guide and reference examples use for this exact case.
-    ...(post.imageUrl ? { mediaItems: [{ type: "image", url: post.imageUrl }] } : {}),
+    // Empty is explicit only when the configured image gate allowed a text-only lane.
+    mediaItems: imageUrl ? [{ type: "image", url: imageUrl }] : [],
   };
 
   // Account and queue checks can consume time. Verify the original provider
@@ -1588,6 +1598,10 @@ function miniSeriesThemeDefects(theme = {}, research = {}, researchSources = [],
   }
 
   return { ok: defects.length === 0, defects, fidelity };
+}
+
+export function mustHoldMiniSeriesForRetainedSlots(claims, intendedKeys, now = Date.now()) {
+  return Array.isArray(claims) && claims.some((claim) => intendedKeys.has(claim?.key) && Number(claim.expiresAt) > now);
 }
 
 function miniSeriesPublishSlots(weekStartDate, count) {
@@ -2603,7 +2617,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
     const state = await readZernioStateFresh();
     const keys = new Set(miniSeriesPublishSlots(weekStartDate, MINI_SERIES_CONFIG.maxPosts).map((slot, index) =>
       buildScheduleSlotKey({ scope: `mini-series:${index + 1}`, scheduledDateTime: slot.scheduledDateTime, profileName, accountId })));
-    if ((state.slotClaims || []).some((claim) => keys.has(claim.key) && Number(claim.expiresAt) > Date.now())) {
+    if (mustHoldMiniSeriesForRetainedSlots(state.slotClaims, keys)) {
       await releaseScheduleSlot(seriesClaim);
       return { ok: false, partialFailure: true, quarantined: true, outcome: "reconciliation-required",
         reason: "mini-series-existing-part-reconciliation-required", lane: "weekly-mini-series",

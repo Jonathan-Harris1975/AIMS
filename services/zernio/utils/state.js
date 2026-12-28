@@ -286,8 +286,8 @@ export function approvedSchedulePayloadHash(payload) {
         (row.customContent === undefined || (typeof row.customContent === "string" && row.customContent.length <= 4000)) &&
         (row.platformSpecificData === undefined || (hasOnlyKeys(row.platformSpecificData, ["isAiGenerated"]) &&
           typeof row.platformSpecificData.isAiGenerated === "boolean"))) ||
-      (payload.mediaItems !== undefined && (!Array.isArray(payload.mediaItems) || payload.mediaItems.length !== 1 ||
-        !payload.mediaItems.every((item) => hasOnlyKeys(item, ["type", "url"]) && item.type === "image" && publicMediaUrl(item.url))))) {
+      (!Array.isArray(payload.mediaItems) || payload.mediaItems.length > 1 ||
+        !payload.mediaItems.every((item) => hasOnlyKeys(item, ["type", "url"]) && item.type === "image" && publicMediaUrl(item.url)))) {
     throw new Error("Approved public provider payload does not match the bounded submission contract.");
   }
   const json = JSON.stringify(payload);
