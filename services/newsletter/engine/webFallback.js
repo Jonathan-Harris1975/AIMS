@@ -186,7 +186,7 @@ export async function collectNewsletterWebFallback({ now, env = process.env, sea
 export async function selectNewsletterStories({ items, feedResults, edition, sourceItems, profileId, now,
   rankingOptions, webFallback = collectNewsletterWebFallback }) {
   let selection = rankAndSelectStories(items, rankingOptions);
-  const enough = s => Boolean(s.lead && s.stories.length >= 2);
+  const enough = s => Boolean(s.lead && s.stories.length >= (edition === "daily" ? 3 : 2));
   if (edition !== "daily" || sourceItems || enough(selection)) return { selection, fallback: null };
   const expandedItems = selectCandidateWindow(feedResults, { now, windowHours: WINDOW_HOURS });
   selection = rankAndSelectStories(expandedItems, rankingOptions);
