@@ -150,6 +150,8 @@ first three ranked items. " +
         "Each Big Three item MUST return the exact sourceId it uses. Give a specific editorial verdict, not just a cautious summary. " +
         "Choose one different source for Worth Using/Watching. " +
         "The whyUseful field must give one evidence-grounded action a reader can take, even for a warning. " +
+        ((profile.edition || "daily") === "daily" ? "Reserve a distinct fourth source for Worth Using. " +
+          "In whyUseful, write at least 50 characters with a concrete check, comparison, or test grounded in that specific source, not a generic claim. " : "") +
         "Never claim to have tested a workflow without evidence. " +
         "Use no more than five additional unused sources for On the Radar. Every On the Radar item MUST carry the exact sourceId it summarises. Never attach a summary to a different source. " +
         "Reality Check may interrogate any supplied source, including a Big Three source, but MUST return that sourceId so its link can be attached deterministically. " +
