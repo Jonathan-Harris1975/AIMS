@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { approvedSchedulePayloadHash } from "../services/zernio/utils/state.js";
 import { assessApprovedZernioPayload } from "../services/zernio/utils/socialScheduler.js";
 
 const payload = {
-  content: "Exact approved original copy", scheduledFor: "2027-01-01T12:00:00Z",
+  content: "Exact approved original copy", scheduledFor: "2027-01-01T12:00:00Z", timezone: "Europe/London",
   mediaItems: [{ type: "image", url: "https://images.example.org/approved.png" }],
   platforms: [{ platform: "facebook", accountId: "fb-1" }, { platform: "instagram", accountId: "ig-1", customContent: "Approved platform variant" }],
 };
@@ -35,4 +36,17 @@ test("a partial previous series prevents regenerating a new plan, and retained m
   assert.match(source, /if \(retainedPartMismatch\) break/);
   assert.match(source, /!retainedPartMismatch && pending.length/);
   assert.match(source, /if \(!dryRun && initiallyIncomplete\)/);
+});
+
+test("approved checkpoint rejects credentials, unknown fields, signed media and oversized copy", () => {
+  const digest = approvedSchedulePayloadHash(payload);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.equal(approvedSchedulePayloadHash(structuredClone(payload)), digest);
+  assert.notEqual(approvedSchedulePayloadHash({ ...payload, content: payload.content + "!" }), digest);
+  for (const patch of [
+    { authorization: "Bearer fixture" }, { headers: { Authorization: "Bearer fixture" } }, { content: "x".repeat(4001) },
+    { mediaItems: [{ type: "image", url: "https://images.example.org/approved.png?token=fixture" }] },
+    { mediaItems: [{ type: "image", url: "https://fixture:fixture@images.example.org/approved.png" }] },
+    { platforms: [{ ...payload.platforms[0], apiKey: "fixture" }] },
+  ]) assert.throws(() => approvedSchedulePayloadHash({ ...payload, ...patch }), /submission contract/);
 });
