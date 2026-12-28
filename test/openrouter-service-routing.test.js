@@ -707,7 +707,7 @@ test("Flex covers all approved background workloads only on verified models", as
       "rssRewriteFirstPass", "rssRelevance", "rssRewrite", "rssShortTitle", "ebookManuscript",
       "newsletterSubject", "newsletterSelfImprove", "newsletterVoiceReview", "newsletterAudienceReview",
       "newsletterHeroPrompt", "zernioMiniSeriesResearch", "intro", "main", "outro", "compose",
-      "editAndFormat", "metadata", "podcastHelper", "seoKeywords", "targetedRepair",
+      "editAndFormat", "metadata", "podcastHelper", "seoKeywords", "targetedRepair", "newsletterTargetedRepair",
     ]) {
       assert.equal(getServiceTier(route, "openai/gpt-6.1-terra"), "flex", route);
     }

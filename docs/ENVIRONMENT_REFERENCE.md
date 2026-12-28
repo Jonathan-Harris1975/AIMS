@@ -492,7 +492,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ZERNIO_ACCOUNT_ID` | Yes | services/zernio/utils/config.js:63 |
 | `ZERNIO_API_BASE_URL` | Yes | services/zernio/utils/config.js:54<br>services/zernio/utils/zernioClient.js:36 |
 | `ZERNIO_ARTWORK_TIMEOUT_MS` | Yes | services/artwork/createSocialArtwork.js:15 |
-| `ZERNIO_ARTWORK_UPLOAD_ATTEMPTS` | No | services/artwork/createSocialArtwork.js:37 |
+| `ZERNIO_ARTWORK_UPLOAD_ATTEMPTS` | No | services/artwork/createSocialArtwork.js:40 |
 | `ZERNIO_BLOG_RSS_FEED_URL` | Yes | services/zernio/utils/blogRssFeed.js:80<br>services/zernio/utils/config.js:96 |
 | `ZERNIO_BLOG_RSS_FETCH_TIMEOUT_MS` | No | services/zernio/utils/blogRssFeed.js:85 |
 | `ZERNIO_BLOG_RSS_HASHTAG_LIMIT` | No | services/zernio/utils/config.js:106 |

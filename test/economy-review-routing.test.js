@@ -25,6 +25,8 @@ test("economy editorial reviews preserve strong factual and writing routes", asy
     }
     assert.equal(modelFor("newsletterCompose"), values.OPENROUTER_GPT_5_6_SOL);
     assert.deepEqual(aiConfig.routeModels.newsletterCompose, ["gpt56Sol", "newsletterEditorial"]);
+    assert.deepEqual(aiConfig.routeModels.newsletterTargetedRepair, ["fast", "google25FlashLite", "newsletterEditorial"]);
+    assert.deepEqual(aiConfig.routeModels.targetedRepair, ["fast", "standard", "fallback"]);
     assert.equal(modelFor("newsletterFactCheck"), values.OPENROUTER_CLAUDE_SONNET_5 || values.AI_MODEL_HIGH_QUALITY);
     assert.deepEqual(aiConfig.routeModels.newsletterFactCheck, ["claudeSonnet5", "audit"]);
     assert.equal(modelFor("newsletterCouncilChair"), values.OPENROUTER_CLAUDE_SONNET_5 || values.AI_MODEL_HIGH_QUALITY);

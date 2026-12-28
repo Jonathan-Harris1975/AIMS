@@ -151,7 +151,7 @@ test("approved image upload is retried without another paid generation and failu
   const source = await readFile(new URL("../services/artwork/createSocialArtwork.js", import.meta.url), "utf8");
   const defaults = await readFile(new URL("../config/production.defaults.env", import.meta.url), "utf8");
   assert.match(source, /uploadApprovedSocialArtwork\(key, image, safeSession, safeLane\)/);
-  assert.match(source, /uploadBuffer\("blogImages", key, image\.buffer, image\.mimeType\)/);
+  assert.match(source, /upload\("blogImages", key, image\.buffer, image\.mimeType\)/);
   assert.match(source, /type: "fresh_artwork_required"/);
   const shared = await readFile(new URL("../services/artwork/utils/artwork.js", import.meta.url), "utf8");
   assert.match(shared, /maxQaRegenerations: 0, providerAttempts: 1/);
@@ -203,4 +203,35 @@ test("abstract software editorial context is admissible without a physical analo
   assert.equal(selectPublishableSocialArtworkCandidate([ordinary], { enabled: true }), ordinary);
   const unrelated = { ...ordinary, qa: { ...ordinary.qa, score: 38, relevance: 25, hardDefects: ["Unrelated physical button box"] } };
   assert.equal(selectPublishableSocialArtworkCandidate([unrelated], { enabled: true }), null);
+});
+
+test("quiz shares capped upload retry for identical approved render bytes and rejects invalid URLs", async (t) => {
+  const { uploadApprovedSocialArtwork } = await import("../services/artwork/createSocialArtwork.js");
+  const original = process.env.ZERNIO_ARTWORK_UPLOAD_ATTEMPTS;
+  process.env.ZERNIO_ARTWORK_UPLOAD_ATTEMPTS = "3";
+  t.after(() => { if (original == null) delete process.env.ZERNIO_ARTWORK_UPLOAD_ATTEMPTS;
+    else process.env.ZERNIO_ARTWORK_UPLOAD_ATTEMPTS = original; });
+  const image = { buffer: Buffer.from("approved-png-fixture"), mimeType: "image/png" };
+  const calls = [];
+  const url = await uploadApprovedSocialArtwork("zernio/quiz/same.png", image, "same", "quiz-question", {
+    upload: async (...args) => {
+      calls.push(args);
+      if (calls.length === 1) throw Error("temporary R2 failure");
+      if (calls.length === 2) return "not-a-url";
+      return "https://images.example.test/same.png";
+    },
+    wait: async () => {},
+  });
+  assert.equal(url, "https://images.example.test/same.png");
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(args => args[0] === "blogImages" && args[1] === "zernio/quiz/same.png" &&
+    args[2] === image.buffer && args[3] === image.mimeType));
+  let failures = 0;
+  await assert.rejects(uploadApprovedSocialArtwork("zernio/quiz/same.png", image, "same", "quiz-answer", {
+    upload: async () => { failures += 1; return "not-a-url"; },
+    wait: async () => {},
+  }), /usable HTTP/);
+  assert.equal(failures, 3);
+  const quiz = await readFile(new URL("../services/artwork/createQuizArtwork.js", import.meta.url), "utf8");
+  assert.match(quiz, /await uploadApprovedSocialArtwork\(key, image, safeSession, `quiz-\$\{safeType\}`\)/);
 });
