@@ -2685,8 +2685,8 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   if (!researchApproved) {
     if (newsSearchFailure) return stopResearch(newsSearchFailure, "search-unavailable");
     const reason = researchAttempts.at(-1)?.reason;
-    return stopResearch(["research-panel-skip", "research-threshold-not-met"].includes(reason)
-      ? reason : "mini-series-no-suitable-topic");
+    return stopResearch(!allowBookFallback || ["research-panel-skip", "research-threshold-not-met"].includes(reason)
+      ? reason || "mini-series-no-suitable-topic" : "mini-series-no-suitable-topic");
   }
   info("zernio.mini_series.research_approved", { weekStartDate, attempts: researchAttempts });
 
