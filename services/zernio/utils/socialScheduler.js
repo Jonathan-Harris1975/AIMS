@@ -14,6 +14,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
 import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesPublicBriefCandidate, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
+import { loadWeeklyBookMiniSeriesEvidence } from "./weeklyBookMiniSeries.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -2591,9 +2592,15 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   const publicBriefCandidate = topicRequired && publicSearchQuery
     ? miniSeriesPublicBriefCandidate(effectiveTopicSeed, publicSearchQuery)
     : null;
-  const candidates = publicBriefCandidate
+  let candidates = publicBriefCandidate
     ? [publicBriefCandidate]
     : useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
+  // Preserve explicit reader topics and supplied source evidence; the ordinary
+  // unattended news-led run alone may fall back to the current weekly book.
+  const allowBookFallback = !topicRequired && !effectiveTopicSeed && !suppliedSources &&
+    process.env.ZERNIO_MINI_SERIES_BOOK_FALLBACK_ENABLED !== "false";
+  if (allowBookFallback) candidates = [...candidates, { kind: "weekly-book" }];
+  let newsSearchFailure = null;
   let research = null;
   let researchSources = [];
   let researchApproved = false;
@@ -2607,17 +2614,33 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   };
 
   for (const candidate of candidates) {
-    const evidence = useWebSearch ? await loadMiniSeriesWebEvidence(candidate, {
-      rssItems: candidate.kind === "topical" || candidate.kind === "public-brief" ? rssItems : [],
-    }) : { status: "not-requested", sourceItems: rssItems };
+    const bookFallback = candidate.kind === "weekly-book";
+    if (newsSearchFailure && !bookFallback) continue;
+    let evidence;
+    if (bookFallback) {
+      try {
+        evidence = await loadWeeklyBookMiniSeriesEvidence(weekStartDate);
+        effectiveTopicSeed = evidence.topic;
+      } catch {
+        researchAttempts.push({ kind: candidate.kind, reason: "verified-weekly-manuscript-unavailable" });
+        continue;
+      }
+    } else {
+      evidence = useWebSearch ? await loadMiniSeriesWebEvidence(candidate, {
+        rssItems: candidate.kind === "topical" || candidate.kind === "public-brief" ? rssItems : [],
+      }) : { status: "not-requested", sourceItems: rssItems };
+    }
     const { sourceItems } = evidence;
     const attempt = { kind: candidate.kind, searchStatus: evidence.status, sourceCount: sourceItems.length };
     if (evidence.corroboration && evidence.corroboration !== "not-needed") attempt.corroboration = evidence.corroboration;
+    if (bookFallback) attempt.manuscriptEvidence = evidence.evidence;
     researchAttempts.push(attempt);
     if (evidence.status === "not-configured" || evidence.status === "failed") {
-      return stopResearch(evidence.status === "failed" ? "mini-series-web-search-failed" : "mini-series-web-search-not-configured", "search-unavailable");
+      newsSearchFailure = evidence.status === "failed" ? "mini-series-web-search-failed" : "mini-series-web-search-not-configured";
+      if (allowBookFallback) continue;
+      return stopResearch(newsSearchFailure, "search-unavailable");
     }
-    if (sourceItems.length < 2 || (useWebSearch && (
+    if (sourceItems.length < (bookFallback ? 1 : 2) || (!bookFallback && useWebSearch && (
       evidence.status !== "available" || independentMiniSeriesPublishers(sourceItems) < 2
     ))) {
       attempt.reason = "insufficient-source-evidence";
@@ -2628,8 +2651,9 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
       routeName: "zernioMiniSeriesResearch",
       sessionId: `${sessionId}-RESEARCH-${researchAttempts.length}`,
       prompt: buildMiniSeriesResearchPrompt({
-        weekStartDate, sourceItems, topicSeed: candidate.topic, topicRequired, editorialContext, useWebSearch,
-        primarySourceFallback: candidate.kind === "evergreen",
+        weekStartDate, sourceItems, topicSeed: bookFallback ? evidence.topic : candidate.topic,
+        topicRequired, editorialContext, useWebSearch: !bookFallback && useWebSearch,
+        primarySourceFallback: candidate.kind === "evergreen", ownedBookFallback: bookFallback,
       }),
       label: "mini-series research panel",
       normalise: normaliseMiniSeriesResearch,
@@ -2652,7 +2676,7 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
       : null;
     research.topicFidelity = researchFidelity;
     research.requestedTopicSourceFidelity = requestedTopicSourceFidelity;
-    const citationsValid = research.sourceUrls.length >= 2 && (!useWebSearch || (
+    const citationsValid = research.sourceUrls.length >= (bookFallback ? 1 : 2) && (bookFallback || !useWebSearch || (
       researchSources.some((source) => source.provenance === "web") && independentMiniSeriesPublishers(researchSources) >= 2
     ));
     researchApproved = research.decision === "create" &&
@@ -2666,7 +2690,9 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
     });
     if (researchApproved) break;
   }
-  if (!researchApproved) return stopResearch(researchAttempts.at(-1)?.reason || "mini-series-no-suitable-topic");
+  if (!researchApproved) return newsSearchFailure
+    ? stopResearch(newsSearchFailure, "search-unavailable")
+    : stopResearch(researchAttempts.at(-1)?.reason || "mini-series-no-suitable-topic");
   info("zernio.mini_series.research_approved", { weekStartDate, attempts: researchAttempts });
 
   let theme = null;
