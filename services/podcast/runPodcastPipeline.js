@@ -8,6 +8,7 @@ import finalCleanupSession from "../shared/utils/cleanupSessionFinal.js";
 import cleanupTempMemory from "../shared/utils/cleanupTempMemory.js";
 import { fetchWithTimeout } from "../shared/http-client.js";
 import { buildPodcastCompletionStatus } from "./completionStatus.js";
+import { confirmedPodcastRssReceipt, podcastTtsFailureOutcome } from "./pipelineOutcome.js";
 import {
   claimPendingEditorialBriefs,
   editorialBriefFingerprint,
@@ -187,6 +188,8 @@ export async function runPodcastPipeline(input = {}, maybeOptions = {}) {
       imageGenerationError: artwork.imageGenerationError || "",
     });
     if (!tts?.ok) {
+      const classifiedFailure = podcastTtsFailureOutcome(tts, pipelineStage);
+      if (classifiedFailure) return classifiedFailure;
       throw new Error(tts?.error || "TTS pipeline failed");
     }
     log.info("🗣️ TTS pipeline complete", { sessionId });
@@ -322,6 +325,13 @@ export async function runPodcastPipeline(input = {}, maybeOptions = {}) {
       editorialBriefFingerprint: editorialBriefFingerprint(editorialBriefEntries),
       maintenanceWarnings,
     };
+
+    if (summary.partialFailure && rss?.ok === true) {
+      summary.retryable = false;
+      summary.reason = confirmedPodcastRssReceipt(summary, sessionId)
+        ? "PODCAST_PUBLICATION_RECONCILIATION_REQUIRED"
+        : "PODCAST_PUBLICATION_RECEIPT_UNVERIFIED";
+    }
 
     if (summary.partialFailure) {
       log.error("Podcast production completed with publication failures", { sessionId, issues: summary.issues });
