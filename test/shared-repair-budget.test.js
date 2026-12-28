@@ -46,15 +46,19 @@ test("newsletter repairs preserve untouched copy and immutable source fields", (
 });
 
 test("newsletter repair transport can fail over even when the parent recovery allowance is depleted", async () => {
-  const values = { OPENROUTER_API_KEY: "test-key", AI_MODEL_FAST: "test/luna", AI_MODEL_STANDARD: "test/sonnet" };
-  const prior = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]));
+  const values = { OPENROUTER_API_KEY: "test-key", AI_MODEL_FAST: "test/luna",
+    OPENROUTER_GOOGLE_2_5_flashlite: "test/flash-lite", NEWSLETTER_MODEL_EDITORIAL: "test/terra" };
+  const prior = Object.fromEntries([...Object.keys(values), "AI_MODEL_STANDARD", "AI_MODEL_FALLBACK"].map(key => [key, process.env[key]]));
   Object.assign(process.env, values);
+  delete process.env.AI_MODEL_STANDARD;
+  delete process.env.AI_MODEL_FALLBACK;
   const oldFetch = globalThis.fetch;
   const models = [];
   globalThis.fetch = async (_url, options) => {
     const body = JSON.parse(options.body);
     models.push(body.model);
-    const content = body.model === "test/luna"
+    assert.ok(body.messages[0].content.includes('{"edits":[{"path":"subject","value":"repaired text"}]}'));
+    const content = body.model !== "test/terra"
       ? JSON.stringify({ changes: [] })
       : JSON.stringify({ edits: [{ path: "subject", value: "Supported subject" }] });
     return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
@@ -68,7 +72,7 @@ test("newsletter repair transport can fail over even when the parent recovery al
       repairContext: ["Sharpen the subject"],
     }), { repairs: 1, recoveries: 0 });
     assert.equal(result.subject, "Supported subject");
-    assert.deepEqual(models, ["test/luna", "test/luna", "test/sonnet"]);
+    assert.deepEqual(models, ["test/luna", "test/luna", "test/flash-lite", "test/flash-lite", "test/terra"]);
   } finally {
     globalThis.fetch = oldFetch;
     for (const [key, value] of Object.entries(prior)) {
