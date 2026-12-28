@@ -25,6 +25,10 @@ test("only terminal prepublication evidence permits changed editorial treatment"
     "zernio-monday": { kind: "editorial-rejection" }, "zernio-ebooks": { kind: "editorial-rejection" },
   });
   assert.deepEqual(previousContentRecoveryContexts({ results: [{
+    name: "zernio-quiz", ok: false, asyncStatus: "failed", asyncJob: { error: { status: 422,
+      message: "Quiz answer social gate blocked by 1 hard defect(s) (advisory quality score 68/86): private text" } },
+  }] }), { "zernio-quiz": { kind: "editorial-rejection" } });
+  assert.deepEqual(previousContentRecoveryContexts({ results: [{
     name: "newsletter-generate", ok: false, asyncStatus: "failed", error: "timeout",
   }] }), {});
   assert.deepEqual(previousContentRecoveryContexts({ results: [
