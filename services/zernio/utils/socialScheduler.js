@@ -3140,20 +3140,32 @@ infrastructure grounded in this part's evidence.",
     const nextPending = [];
     for (const item of pending) {
       let effectiveScheduledDateTime = item.slot.scheduledDateTime;
-      const slotClaim = await claimZernioSlot({
-        scope: `mini-series:${item.index + 1}`,
-        scheduledDateTime: effectiveScheduledDateTime,
-        profileName,
-        accountId,
-        imageUrl: item.post.imageUrl,
-        dryRun,
-        apiKey,
-        force: Boolean(options.force),
-        sourceIntentHash: buildIntentHash({
-          audienceIntent: MINI_SERIES_CONFIG.audienceIntent,
-          angle: `${research.topic}:${item.postPlan.angle}`,
-        }),
-      });
+      let slotClaim;
+      try {
+        slotClaim = await claimZernioSlot({
+          scope: `mini-series:${item.index + 1}`,
+          scheduledDateTime: effectiveScheduledDateTime,
+          profileName,
+          accountId,
+          imageUrl: item.post.imageUrl,
+          dryRun,
+          apiKey,
+          force: Boolean(options.force),
+          sourceIntentHash: buildIntentHash({
+            audienceIntent: MINI_SERIES_CONFIG.audienceIntent,
+            angle: `${research.topic}:${item.postPlan.angle}`,
+          }),
+        });
+      } catch (error) {
+        resultByIndex.set(item.index, { ...item.slot, index: item.index + 1, scheduled: false,
+          failed: true, error: safeErrorMessage(error), scheduleVerification: error?.scheduleVerification || null, post: item.post });
+        if (error?.code === "zernio-schedule-reconciliation-required") {
+          retainedPartMismatch = true;
+          break;
+        }
+        if (round < maxScheduleRounds) nextPending.push(item);
+        continue;
+      }
       effectiveScheduledDateTime = slotClaim.scheduledDateTime || effectiveScheduledDateTime;
 
       if (slotClaim.duplicatePrevented) {
