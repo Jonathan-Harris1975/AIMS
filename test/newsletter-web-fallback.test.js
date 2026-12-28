@@ -84,3 +84,10 @@ test("explicit linked Article JSON-LD and publication time are accepted; conflic
   assert.equal(verifyNewsletterWebArticle(row, html().replace("</head>", ld({...article, datePublished: "2026-12-27T16:00:00Z"}) + "</head>"), now), null);
   assert.equal(verifyNewsletterWebArticle(row, noMeta.replace("</body>", '<time datetime="' + published + '">unmarked</time></body>'), now), null);
 });
+
+test("comment and ordinary script contents cannot manufacture publication evidence", () => {
+  const hidden = html().replace(/(<meta property="article:published_time"[^>]*>)/, "<!--$1-->");
+  assert.equal(verifyNewsletterWebArticle(row, hidden, now), null);
+  const fakeScript = html().replace(/(<meta property="article:published_time"[^>]*>)/, "<script>const markup = '$1';</script>");
+  assert.equal(verifyNewsletterWebArticle(row, fakeScript, now), null);
+});
