@@ -19,7 +19,7 @@ import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
 import { getLaneHistory, getWeeklyTopicLedger, recordLaneSchedule, getQuizHistory, recordQuizSchedule, claimScheduleSlot, resetScheduleSlotClaim, completeScheduleSlot,
-   releaseScheduleSlot, clearScheduleSlotClaim, isRecentSpotlightPerson, getRecentSpotlightPeople, recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource } from "./state.js";
+   releaseScheduleSlot, clearScheduleSlotClaim, checkpointApprovedScheduleSubmission, isRecentSpotlightPerson, getRecentSpotlightPeople, recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource } from "./state.js";
 import { resolveProfile, inspectZernioTargeting, listPosts, getPost, createPost, deletePost, getZernioApiKey } from "./zernioClient.js";
 import { assessZernioPostTargets } from "./postReceipts.js";
 import { appendDailyHashtags, dailyCaptionBody, normaliseDailyHashtagCandidates, selectDailyHashtags } from "./dailyHashtags.js";
@@ -759,24 +759,32 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
   const forced = isTruthyOption(force);
   const claim = forced ? await resetScheduleSlotClaim(claimInput) : await claimScheduleSlot(claimInput);
   const retained = claim.existing?.result;
-  if (retained?.reconciliationRequired && retained.scheduleVerification?.id) {
-    const id = retained.scheduleVerification.id;
-    let verification = retained.scheduleVerification;
+  if (retained?.reconciliationRequired) {
+    let id = retained.scheduleVerification?.id || null;
+    let verification = { ...retained.scheduleVerification, accepted: false };
     try {
-      const response = await getPost(id, apiKey);
-      const lookup = verifyZernioScheduleResponse(response, verification.expectedScheduledDateTime, { observedExisting: true });
-      const targetReceipt = assessZernioPostTargets(zernioPostRecord(response), retained.expectedTargets);
-      if (lookup.id === id) verification = {
-        ...lookup, targetReceipt, accepted: lookup.accepted && targetReceipt.scheduled
-          && (!requireOriginalZernioTime() || lookup.matchesOriginalTime),
-      };
+      // No ID after a lost POST response is not permission to create or render
+      // another post. Search only for the exact original approved public copy.
+      if (!id && retained.approvedPayload) {
+        const candidates = (await getQueuedPosts(apiKey)).filter((record) => record?.content &&
+          contentHash(record.content) === contentHash(retained.approvedPayload.content) &&
+          normaliseScheduledTimestamp(record.scheduledFor || record.scheduledAt) ===
+          normaliseScheduledTimestamp(retained.scheduleVerification.expectedScheduledDateTime));
+        if (candidates.length === 1) id = String(candidates[0]._id || candidates[0].id || candidates[0].postId || "") || null;
+      }
+      if (id && retained.approvedPayload) {
+        const response = await getPost(id, apiKey);
+        const lookup = assessApprovedZernioPayload(response, retained.approvedPayload, verification.expectedScheduledDateTime);
+        if (lookup.id === id) verification = lookup;
+      }
     } catch (error) {
       warn("zernio.schedule.retained_readback_unverified", { scope, postId: id, code: error?.statusCode || null });
     }
     if (!verification.accepted) {
-      const err = new Error("A provider post already owns this slot but not every destination is verified. No replacement was submitted.");
+      const err = new Error("A prior provider submission may own this slot; exact approved evidence is not verified. No replacement was submitted.");
       err.code = "zernio-schedule-reconciliation-required";
       err.statusCode = 409;
+      err.nonRetryable = true;
       err.scheduleVerification = verification;
       throw err;
     }
@@ -978,6 +986,26 @@ function postMediaUrls(record = {}) {
   ].map((value) => String(value || "").trim()).filter(Boolean);
 }
 
+// Exact replay verification deliberately requires returned content and media,
+ // not just an idempotency token or the provider's schedule-status projection.
+export function assessApprovedZernioPayload(response, payload, expectedScheduledDateTime) {
+  const record = zernioPostRecord(response);
+  const lookup = verifyZernioScheduleResponse(response, expectedScheduledDateTime, { observedExisting: true });
+  const targetReceipt = assessZernioPostTargets(record, payload?.platforms || []);
+  const expectedMedia = (payload?.mediaItems || []).map((item) => String(item.url || "").trim()).filter(Boolean).sort();
+  const observedMedia = postMediaUrls(record).sort();
+  const contentMatches = Boolean(payload?.content && record.content) && contentHash(record.content) === contentHash(payload.content);
+  const mediaMatches = expectedMedia.length === observedMedia.length && expectedMedia.every((url, index) => url === observedMedia[index]);
+  const variantsMatch = (payload?.platforms || []).every((expected) => {
+    if (!expected.customContent) return true;
+    const row = (record.platforms || []).find((part) => part.platform === expected.platform &&
+      String(part.accountId?._id || part.accountId?.id || part.accountId) === String(expected.accountId));
+    return Boolean(row?.customContent) && contentHash(row.customContent) === contentHash(expected.customContent);
+  });
+  return { ...lookup, targetReceipt, contentMatches, mediaMatches, variantsMatch,
+    accepted: lookup.accepted && lookup.matchesOriginalTime && targetReceipt.scheduled && contentMatches && mediaMatches && variantsMatch };
+}
+
 async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime, targetedAccounts, apiKey }) {
   const existingPostId = duplicateConflictPostId(error);
   if (!existingPostId) return null;
@@ -1048,6 +1076,7 @@ async function retainUnverifiedZernioPost(slotClaim, verification, expectedTarge
     reconciliationRequired: true,
     scheduleVerification: { ...verification, accepted: false },
     expectedTargets,
+    ...(slotClaim.approvedPayload ? { approvedPayload: slotClaim.approvedPayload, submissionPending: true } : {}),
   });
 }
 
@@ -1258,6 +1287,9 @@ export async function scheduleToZernio({
   // lead again immediately before creation, with no change to the target.
   if (requireOriginalZernioTime()) resolveZernioScheduledDateTime(scheduledDateTime, new Date(), { laneKey });
   let zernioResponse;
+  if (slotClaim?.claimed && slotClaim.durableLease) {
+    await checkpointApprovedScheduleSubmission(slotClaim, payload, effectiveScheduledDateTime);
+  }
   try {
     zernioResponse = await createPost(payload, apiKey, { idempotencySeed });
   } catch (error) {
@@ -1268,7 +1300,20 @@ export async function scheduleToZernio({
       targetedAccounts,
       apiKey,
     });
-    if (!reconciled) throw error;
+    if (!reconciled) {
+      const existingId = duplicateConflictPostId(error);
+      if (existingId && slotClaim?.approvedPayload) {
+        await retainUnverifiedZernioPost(slotClaim, { id: existingId, accepted: false,
+          expectedScheduledDateTime: effectiveScheduledDateTime }, payload.platforms);
+      } else if (slotClaim?.approvedPayload && [400, 401, 403, 422].includes(Number(error?.statusCode)) &&
+          error?.zernioRetry?.attempts === 1) {
+        // An explicit single non-acceptance can safely release the checkpoint;
+        // ambiguous/multi-attempt failures retain it for read-only reconciliation.
+        await clearScheduleSlotClaim(slotClaim);
+        slotClaim.retainProviderHandoff = false;
+      }
+      throw error;
+    }
     if (!reconciled.verification.accepted) {
       await retainUnverifiedZernioPost(slotClaim, reconciled.verification, payload.platforms);
       error.code = "zernio-schedule-reconciliation-required";
@@ -1316,6 +1361,27 @@ export async function scheduleToZernio({
       }
     } catch (error) {
       warn("zernio.schedule.readback_unverified", { laneKey, postId: baseVerification.id, code: error?.statusCode || null });
+    }
+  }
+  if (baseVerification.idempotentReplay) {
+    let replay = assessApprovedZernioPayload(zernioResponse, payload, effectiveScheduledDateTime);
+    if (!replay.accepted && baseVerification.id) {
+      try {
+        const readback = await getPost(baseVerification.id, apiKey);
+        const verified = assessApprovedZernioPayload(readback, payload, effectiveScheduledDateTime);
+        if (verified.id === baseVerification.id) replay = verified;
+      } catch (error) {
+        warn("zernio.schedule.replay_payload_unverified", { laneKey, postId: baseVerification.id, code: error?.statusCode || null });
+      }
+    }
+    if (!replay.accepted) {
+      const err = new Error("Existing provider replay does not prove the original approved payload. No replacement was submitted.");
+      err.code = "zernio-schedule-reconciliation-required";
+      err.statusCode = 409;
+      err.nonRetryable = true;
+      err.scheduleVerification = replay;
+      await retainUnverifiedZernioPost(slotClaim, replay, payload.platforms);
+      throw err;
     }
   }
   const scheduleVerification = { ...baseVerification, targetReceipt,
