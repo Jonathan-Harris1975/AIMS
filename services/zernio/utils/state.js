@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readJsonState, readJsonStateFresh, writeJsonState, flushStateWrites } from "../../shared/utils/stateFile.js";
 import { claimDurableLease, completeDurableLease, releaseDurableLease } from "../../shared/utils/durableLease.js";
 
@@ -216,10 +217,21 @@ export async function claimScheduleSlot(input = {}) {
   };
 }
 
-export async function completeScheduleSlot(slotClaim, result = {}) {
-  if (!slotClaim?.key) return;
+export async function completeScheduleSlot(slotClaim, result = {}, { requireOwnedLease = false } = {}) {
+  if (!slotClaim?.key) {
+    if (requireOwnedLease) throw new Error("A durable slot claim is required before provider submission.");
+    return;
+  }
+  if (requireOwnedLease && !slotClaim.durableLease) throw new Error("A durable slot lease is required before provider submission.");
+  if (slotClaim.approvedPayload && !result.approvedPayload) {
+    if (approvedSchedulePayloadHash(slotClaim.approvedPayload) !== slotClaim.approvedPayloadSha256) {
+      throw new Error("Original approved checkpoint digest could not be verified.");
+    }
+    result = { ...result, approvedPayload: slotClaim.approvedPayload, approvedPayloadSha256: slotClaim.approvedPayloadSha256 };
+  }
   if (slotClaim.durableLease) {
-    await completeDurableLease(slotClaim.durableLease, result);
+    const completed = await completeDurableLease(slotClaim.durableLease, result);
+    if (requireOwnedLease && !completed?.updated) throw new Error("Could not durably checkpoint the approved provider payload.");
   }
   const now = Date.now();
   const state = await readZernioStateFresh();
@@ -247,8 +259,66 @@ export async function completeScheduleSlot(slotClaim, result = {}) {
   await flushStateWrites({ throwOnError: process.env.NODE_ENV === "production" });
 }
 
+function hasOnlyKeys(value, allowed) {
+  return value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function publicMediaUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password &&
+      ![...url.searchParams.keys()].some((key) => /token|signature|password|cookie|secret|credential|auth|session|api[-_.]?key|access[-_.]?key|x-amz-|^sig$|^key$|^code$/i.test(key));
+  } catch { return false; }
+}
+
+// The checkpoint is only the bounded provider JSON for approved public copy.
+// No request headers, authorization, credentials, or model prompts are stored.
+export function approvedSchedulePayloadHash(payload) {
+  if (!hasOnlyKeys(payload, ["title", "content", "scheduledFor", "timezone", "platforms", "mediaItems"]) ||
+      typeof payload.content !== "string" || !payload.content.trim() || payload.content.length > 4000 ||
+      (payload.title !== undefined && (typeof payload.title !== "string" || payload.title.length > 200)) ||
+      typeof payload.scheduledFor !== "string" || payload.scheduledFor.length > 50 ||
+      typeof payload.timezone !== "string" || payload.timezone.length > 80 ||
+      !Array.isArray(payload.platforms) || !payload.platforms.length || payload.platforms.length > 100 ||
+      !payload.platforms.every((row) => hasOnlyKeys(row, ["platform", "accountId", "customContent", "platformSpecificData"]) &&
+        typeof row.platform === "string" && /^[a-z0-9-]{1,32}$/i.test(row.platform) &&
+        typeof row.accountId === "string" && row.accountId.length > 0 && row.accountId.length <= 256 &&
+        (row.customContent === undefined || (typeof row.customContent === "string" && row.customContent.length <= 4000)) &&
+        (row.platformSpecificData === undefined || (hasOnlyKeys(row.platformSpecificData, ["isAiGenerated"]) &&
+          typeof row.platformSpecificData.isAiGenerated === "boolean"))) ||
+      (!Array.isArray(payload.mediaItems) || payload.mediaItems.length > 1 ||
+        !payload.mediaItems.every((item) => hasOnlyKeys(item, ["type", "url"]) && item.type === "image" && publicMediaUrl(item.url)))) {
+    throw new Error("Approved public provider payload does not match the bounded submission contract.");
+  }
+  const json = JSON.stringify(payload);
+  if (Buffer.byteLength(json) > 64 * 1024) throw new Error("Approved provider payload exceeds checkpoint size limit.");
+  return createHash("sha256").update(json).digest("hex");
+}
+
+export function approvedSchedulePayloadMatches(payload, digest) {
+  try { return typeof digest === "string" && approvedSchedulePayloadHash(payload) === digest; } catch { return false; }
+}
+
+// This deliberately closes the ordinary create path before the provider POST.
+// A restart may read and reconcile only this exact approved public artifact.
+export async function checkpointApprovedScheduleSubmission(slotClaim, approvedPayload, expectedScheduledDateTime) {
+  const approvedPayloadSha256 = approvedSchedulePayloadHash(approvedPayload);
+  const snapshot = structuredClone(approvedPayload);
+  await completeScheduleSlot(slotClaim, {
+    reconciliationRequired: true,
+    submissionPending: true,
+    approvedPayload: snapshot,
+    approvedPayloadSha256,
+    expectedTargets: snapshot.platforms,
+    scheduleVerification: { accepted: false, expectedScheduledDateTime },
+  }, { requireOwnedLease: true });
+  slotClaim.approvedPayload = snapshot;
+  slotClaim.approvedPayloadSha256 = approvedPayloadSha256;
+  slotClaim.retainProviderHandoff = true;
+}
+
 export async function releaseScheduleSlot(slotClaim) {
-  if (!slotClaim?.key || slotClaim.retainProviderHandoff) return;
+  if (!slotClaim?.claimed || !slotClaim.key || slotClaim.retainProviderHandoff) return;
   if (slotClaim.durableLease) {
     await releaseDurableLease(slotClaim.durableLease, { reason: "zernio-schedule-not-confirmed" });
   }
