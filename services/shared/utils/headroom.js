@@ -21,7 +21,7 @@ const DEFAULT_ROUTES = Object.freeze([
   "podcastHelper",
   "seoKeywords",
   "artworkPrompt",
-  "targetedRepair",
+  "targetedRepair", "newsletterTargetedRepair",
   "rssRelevance",
   "rssRewrite",
   "rssRewriteFirstPass",
@@ -98,7 +98,7 @@ function parseCsv(value) {
 
 function getEligibleRoutes() {
   const configured = parseCsv(process.env.HEADROOM_ROUTES);
-  return new Set(configured.length ? configured : DEFAULT_ROUTES);
+  return new Set(configured.length ? [...configured, ...(configured.includes("targetedRepair") ? ["newsletterTargetedRepair"] : [])] : DEFAULT_ROUTES);
 }
 
 function getCompressEndpoint() {

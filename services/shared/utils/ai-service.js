@@ -244,7 +244,7 @@ const FLEX_MODELS = new Set([
 const FLEX_ROUTES = new Set([
   "intro", "main", "outro", "scriptIntro", "scriptMain", "scriptMainSynthesis", "scriptOutro",
   "compose", "editorialPass", "editAndFormat", "metadata", "podcastHelper", "seoKeywords", "targetedRepair",
-  "newsletterCompose", "newsletterSubject", "newsletterSelfImprove", "newsletterFactCheck",
+  "newsletterCompose", "newsletterSubject", "newsletterSelfImprove", "newsletterFactCheck", "newsletterTargetedRepair",
   "newsletterVoiceReview", "newsletterAudienceReview", "newsletterCouncilChair", "newsletterHeroPrompt",
   "blogWeekly", "blogSocial",
   "zernioDaily", "zernioMiniSeriesResearch", "zernioMiniSeriesTheme", "zernioMiniSeriesPost",

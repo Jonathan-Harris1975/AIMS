@@ -95,6 +95,15 @@ test("Headroom compresses eligible text-only messages and preserves system messa
     assert.equal(result.messages[1].content, "Compressed source material.");
     assert.equal(result.compressed, true);
     assert.equal(result.tokensSaved, 320);
+    // A deployed explicit HEADROOM_ROUTES allowlist may still name the previous
+    // generic repair route; the same newsletter task must remain eligible.
+    process.env.HEADROOM_ROUTES = "targetedRepair";
+    const migrated = await compressForOpenRouter({
+      routeName: "newsletterTargetedRepair", routeKey: "newsletterTargetedRepair",
+      model: "openai/gpt-5.6-luna", messages: original,
+    });
+    assert.equal(migrated.compressed, true);
+    assert.equal(migrated.tokensSaved, 320);
     assert.ok(logEvents.some((event) =>
       event.message === "ai.headroom.verified" &&
       event.fields.status === "responded" &&

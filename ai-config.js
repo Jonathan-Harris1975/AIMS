@@ -334,8 +334,8 @@ export const aiConfig = {
     // Blotato script quality is production-critical. The dedicated Claude writer
     // leads; GPT-5.6 Luna is the first independent fallback before the economy lane.
     blotatoNewsShort: routeChain(["blotatoScript", "highQuality", "standard", "fallback"], ["anthropic46", "gpt56Sol", "google25FlashLite"]),
-    // Newsletter composition prefers the centrally configured ChatGPT route.
-    // Retain the dedicated editorial route as a bounded fallback; no Opus fallback.
+    // Three existing newsletter slots: economy repair, independent review, editorial fallback (no Opus).
+    newsletterTargetedRepair: fixedRouteChain(["fast", "google25FlashLite", "newsletterEditorial"]),
     newsletterCompose: fixedRouteChain(["gpt56Sol", "newsletterEditorial"]),
     newsletterSubject: routeChain(["fast", "summary", "highQuality"], ["google25FlashLite", "gpt56Sol"]),
     // Economical independent reviewer used for up to four self-improvement passes before a full council is convened.

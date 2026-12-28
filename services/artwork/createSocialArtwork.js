@@ -33,12 +33,15 @@ function fallbackFailureReason(err) {
 
 // R2 upload failures should not waste a successfully generated, QA-approved
 // image. Retry the SAME bytes and key; never re-bill an image model for this.
-async function uploadApprovedSocialArtwork(key, image, sessionId, lane) {
+export async function uploadApprovedSocialArtwork(key, image, sessionId, lane, {
+  upload = uploadBuffer,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+} = {}) {
   const rawAttempts = Number(process.env.ZERNIO_ARTWORK_UPLOAD_ATTEMPTS || 3);
   const attempts = Number.isFinite(rawAttempts) ? Math.max(1, Math.min(3, Math.trunc(rawAttempts))) : 3;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const publicUrl = await uploadBuffer("blogImages", key, image.buffer, image.mimeType);
+      const publicUrl = await upload("blogImages", key, image.buffer, image.mimeType);
       if (!validFallbackUrl(publicUrl)) {
         throw new Error("R2 artwork upload did not return a usable HTTP(S) public image URL");
       }
@@ -53,7 +56,7 @@ async function uploadApprovedSocialArtwork(key, image, sessionId, lane) {
         attempts,
         error: err?.message || String(err),
       });
-      await new Promise((resolve) => setTimeout(resolve, attempt * 750));
+      await wait(attempt * 750);
     }
   }
 }
