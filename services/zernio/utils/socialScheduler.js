@@ -1860,6 +1860,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       verifiedQuote,
       buildContext,
       performanceFeedback: await loadSocialEditorialFeedback("image"),
+      operationAttempt: options.operationAttempt,
     });
 
     const sessionId = `ZERNIO-${lane.key.toUpperCase()}-${publishDate}`;
@@ -3604,6 +3605,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         day: dayKey,
         publishDate,
         featuredBook,
+        operationAttempt: options.operationAttempt,
       });
 
       const generated = await requestStructuredZernioJson({
@@ -3955,6 +3957,18 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
     };
   }
 
+  // A single retained slot is not proof that a newly generated pair matches
+  // its already-scheduled question or answer. Reconcile that exact pair first.
+  if (questionSlotClaim.duplicatePrevented !== answerSlotClaim.duplicatePrevented) {
+    await releaseScheduleSlot(questionSlotClaim);
+    await releaseScheduleSlot(answerSlotClaim);
+    const err = new Error("One quiz slot already exists; reconcile its original pair before retrying. No replacement quiz generated.");
+    err.statusCode = 409;
+    err.code = "zernio-quiz-partial-pair-reconciliation-required";
+    err.nonRetryable = true;
+    throw err;
+  }
+
   try {
     const quizHistory = getQuizHistory();
 
@@ -3965,6 +3979,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
       answerDate: answerPublishDate,
       history: quizHistory.topics,
       format,
+      operationAttempt: options.operationAttempt,
     });
 
     const sessionId = `ZERNIO-QUIZ-${questionPublishDate}`;
