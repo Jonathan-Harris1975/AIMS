@@ -471,6 +471,17 @@ async function runInternalTask([name, path, body = {}, feature = null, addWeekSt
   if (name === "zernio-thursday" || name === "zernio-friday") {
     payload.operationAttempt = Math.min(8, Math.max(1, Number(job?.attempt || 1)));
   }
+  const priorContentFailure = job?.recovery ? job.contentRecoveryContexts?.[name] : null;
+  const recoveryAttempt = Math.min(8, Math.max(1, Math.trunc(Number(job?.attempt || 1))));
+  if (priorContentFailure && recoveryAttempt >= 2) {
+    if (name === "newsletter-generate") {
+      payload.operationAttempt = recoveryAttempt;
+      payload.recoveryKind = priorContentFailure.kind;
+      payload.previousDefectCodes = priorContentFailure.defectCodes || [];
+    } else if (/^zernio-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|ebooks|quiz)$/.test(name)) {
+      payload.editorialRecoveryAttempt = recoveryAttempt;
+    }
+  }
   if (name === "podcast") {
     payload.targetMinutes = 65;
     payload.date = sessionId.replace(/^TT-/, "");
@@ -949,6 +960,7 @@ router.post("/run/:window", async (req, res, next) => {
       delayMs: operationDelayMs(windowName),
       results: [],
       resumeResults: durableClaim.receipt?.resumeResults || [],
+      contentRecoveryContexts: durableClaim.receipt?.contentRecoveryContexts || {},
       failures: 0,
     };
     operationJobs.set(id, job);
