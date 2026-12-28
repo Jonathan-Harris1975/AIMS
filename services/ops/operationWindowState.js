@@ -106,7 +106,8 @@ function explicitHistoricalEditorialGate(status, message) {
 export function previousContentRecoveryContexts(receipt = {}) {
   const contexts = {};
   const results = Array.isArray(receipt.results) ? receipt.results : [];
-  const alreadyAttempted = new Set(results.map((task) => task?.name));
+  const alreadyAttempted = new Set([...results.map((task) => task?.name), receipt.currentTask?.name,
+    ...(Array.isArray(receipt.resumeResults) ? receipt.resumeResults.map((task) => task?.name) : [])]);
   // An interrupted recovery may never reach this lane. Retain its earlier
   // explicit classification only if the latest execution did not touch it.
   for (const [name, previous] of Object.entries(receipt.contentRecoveryContexts || {})) {
