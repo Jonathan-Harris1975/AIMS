@@ -54,3 +54,33 @@ export async function loadWeeklyBookMiniSeriesEvidence(weekStartDate, {
     evidence: { ebookId: book.ebookId, manuscriptSha256: result.sha256, pages: excerpts.map(({ page }) => page) },
   };
 }
+
+export function canUseWeeklyBookFallback({ topicRequired, effectiveTopicSeed, suppliedSources, enabled = true }) {
+  return enabled && !topicRequired && !effectiveTopicSeed && !suppliedSources;
+}
+
+// Lazy sequential iterator: an approved ordinary candidate breaks the loop
+// before the manuscript is read. A failed web provider does not trigger more
+// web calls; the sole book fallback is then eligible.
+export async function* miniSeriesEvidenceCandidates({
+  candidates, useWebSearch, rssItems, weekStartDate, allowBookFallback,
+  loadWebEvidence, loadBookEvidence = loadWeeklyBookMiniSeriesEvidence,
+}) {
+  for (const candidate of candidates) {
+    const evidence = useWebSearch ? await loadWebEvidence(candidate, {
+      rssItems: candidate.kind === "topical" || candidate.kind === "public-brief" ? rssItems : [],
+    }) : { status: "not-requested", sourceItems: rssItems };
+    yield { candidate, evidence, bookFallback: false };
+    if (["failed", "not-configured"].includes(evidence.status)) break;
+  }
+  if (!allowBookFallback) return;
+  const candidate = { kind: "weekly-book" };
+  let evidence;
+  try {
+    evidence = await loadBookEvidence(weekStartDate);
+  } catch {
+    yield { candidate, bookFallback: true, unavailable: true };
+    return;
+  }
+  yield { candidate, evidence, bookFallback: true };
+}
