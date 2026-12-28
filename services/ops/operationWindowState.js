@@ -1,5 +1,6 @@
 import { flushStateWrites, readJsonStateFresh, writeJsonState } from "../shared/utils/stateFile.js";
 
+import { NEWSLETTER_RECOVERY_KINDS, NEWSLETTER_RECOVERY_DEFECT_CODES } from "../newsletter/engine/recoveryDirection.js";
 import { podcastRepairEligible } from "./podcastRepairRecovery.js";
 import { CONTENT_AM_RECOVERY_TIMES, PODCAST_FRIDAY_RECOVERY_TIMES } from "./contentRecoverySchedule.js";
 
@@ -83,6 +84,48 @@ export function operationTaskSucceeded(result = {}) {
     || (Array.isArray(payload.publicationReferences) && payload.publicationReferences.length > 0)
     || ["already_dispatched", "already_published", "already_scheduled", "already_completed"].includes(status)
   );
+}
+
+// Only explicit terminal pre-publication evidence changes editorial angle.
+// Unknown dispatch, polling, partial external publication and missing receipts
+// keep the normal idempotent recovery path without new editorial instructions.
+const ZERNIO_EDITORIAL_RECOVERY_CODES = new Set([
+  "zernio-editorial-gate-rejected", "zernio-editorial-empty-output",
+  "zernio-daily-artwork-unavailable", "zernio-quiz-artwork-structure-invalid",
+  "zernio-quiz-question-artwork-unavailable", "zernio-quiz-answer-artwork-unavailable",
+]);
+
+export function previousContentRecoveryContexts(receipt = {}) {
+  const contexts = {};
+  for (const task of Array.isArray(receipt.results) ? receipt.results : []) {
+    const name = String(task?.name || "");
+    if (task?.ok !== false || task.pending || task.skipped || task.nonRetryablePartialPublication ||
+        (task.asyncStatus && !["failed", "completed"].includes(task.asyncStatus))) continue;
+    const child = task.asyncJob?.job || task.asyncJob || {};
+    const result = child.result || task.result || {};
+    if (name === "newsletter-generate") {
+      const kind = result.failureKind;
+      if (result.ok !== false || !NEWSLETTER_RECOVERY_KINDS.includes(kind)) continue;
+      const deterministic = (Array.isArray(result.qa?.history) ? result.qa.history : [])
+        .flatMap((entry) => Array.isArray(entry.deterministicIssues) ? entry.deterministicIssues : []);
+      const defectCodes = [...new Set(deterministic.map((issue) => issue?.code)
+        .filter((code) => NEWSLETTER_RECOVERY_DEFECT_CODES.includes(code)))].slice(0,16);
+      contexts[name] = { kind, defectCodes };
+      continue;
+    }
+    if (!/^zernio-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|ebooks|quiz)$/.test(name)) continue;
+    const code = child.error?.code || task.errorCode || result.errorCode;
+    if (name === "zernio-ebooks") {
+      const posts = Object.values(result.posts || {});
+      const failed = posts.filter((post) => post?.failed);
+      if (failed.length && failed.every((post) => ZERNIO_EDITORIAL_RECOVERY_CODES.has(post.errorCode))) {
+        contexts[name] = { kind: "editorial-rejection" };
+      }
+    } else if (!result.partialFailure && ZERNIO_EDITORIAL_RECOVERY_CODES.has(code)) {
+      contexts[name] = { kind: "editorial-rejection" };
+    }
+  }
+  return contexts;
 }
 
 export function reusableOperationTaskResults(receipt = {}) {
@@ -350,6 +393,7 @@ export async function claimOperationWindow({
     resumeResults: decision.recovery && !force
       ? reusableOperationTaskResults(existing)
       : [],
+    contentRecoveryContexts: decision.recovery && !force ? previousContentRecoveryContexts(existing) : {},
     failures: 0,
   };
 
