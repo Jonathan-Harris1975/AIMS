@@ -95,6 +95,14 @@ const ZERNIO_EDITORIAL_RECOVERY_CODES = new Set([
   "zernio-quiz-question-artwork-unavailable", "zernio-quiz-answer-artwork-unavailable",
 ]);
 
+function explicitHistoricalEditorialGate(status, message) {
+  // Older exact local gate exceptions had no machine-readable error code.
+  // Recognise only their known 422 format; never forward their free-form text.
+  return Number(status) === 422 &&
+    /^(?:Quiz (?:question|answer)|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[^:\n]{0,80}) social gate blocked by \d+ hard defect\(s\)/i
+      .test(String(message || ""));
+}
+
 export function previousContentRecoveryContexts(receipt = {}) {
   const contexts = {};
   for (const task of Array.isArray(receipt.results) ? receipt.results : []) {
@@ -115,13 +123,14 @@ export function previousContentRecoveryContexts(receipt = {}) {
     }
     if (!/^zernio-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|ebooks|quiz)$/.test(name)) continue;
     const code = child.error?.code || task.errorCode || result.errorCode;
+    const oldGate = explicitHistoricalEditorialGate(child.error?.status || task.status, child.error?.message || task.error);
     if (name === "zernio-ebooks") {
       const posts = Object.values(result.posts || {});
       const failed = posts.filter((post) => post?.failed);
       if (failed.length && failed.every((post) => ZERNIO_EDITORIAL_RECOVERY_CODES.has(post.errorCode))) {
         contexts[name] = { kind: "editorial-rejection" };
       }
-    } else if (!result.partialFailure && ZERNIO_EDITORIAL_RECOVERY_CODES.has(code)) {
+    } else if (!result.partialFailure && (ZERNIO_EDITORIAL_RECOVERY_CODES.has(code) || oldGate)) {
       contexts[name] = { kind: "editorial-rejection" };
     }
   }
