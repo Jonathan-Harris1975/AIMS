@@ -31,7 +31,7 @@ export async function readRamsRemediationCompletion({ pipeline, runId, config, f
     let response;
     try {
       response = await fetchImpl(`${config.baseUrl}/remediation/${pipeline}/${encodeURIComponent(runId)}`, {
-        headers: { authorization: `Bearer ${config.apiKey}` }, signal: controller.signal,
+        headers: { authorization: `Bearer ${config.apiKey}` }, signal: controller.signal, redirect: "manual",
       });
     } catch (error) { error.networkFailure = true; throw error; }
     if (response.status === 202) return { status: 'pending', runId, pipeline };
