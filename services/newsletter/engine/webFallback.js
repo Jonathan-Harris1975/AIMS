@@ -53,6 +53,30 @@ export function verifyNewsletterWebArticle(row, html, now) {
   const metas = [...cleanHead.matchAll(/<meta\b[^>]*>/gi)].map(m => attributes(m[0]));
   const articleTitle = metas.find(a => a.property === "og:title")?.content?.trim();
   const values = metas.filter(a => [ "article:published_time", "datePublished" ].includes(a.property || a.name || a.itemprop)).map(a => publishedTimestamp(a.content));
+  // Article-specific JSON-LD is accepted only for the exact publisher page or
+  // exact publisher headline. Ignore unrelated widgets, WebSite and WebPage records.
+  for (const script of head.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    if (attributes(script[1]).type?.toLowerCase() !== "application/ld+json") continue;
+    try {
+      const json = JSON.parse(script[2]);
+      const nodes = (Array.isArray(json) ? json : [json]).flatMap(x => Array.isArray(x?.["@graph"]) ? x["@graph"] : [x]);
+      for (const node of nodes) {
+        const types = Array.isArray(node?.["@type"]) ? node["@type"] : [node?.["@type"]];
+        if (!types.some(t => ["Article", "NewsArticle", "BlogPosting", "TechArticle", "Report"].includes(t))) continue;
+        const nodeUrl = node.url || (typeof node.mainEntityOfPage === "string" ? node.mainEntityOfPage : node.mainEntityOfPage?.["@id"]);
+        if (nodeUrl && canonicalStoryUrl(nodeUrl) !== canonicalStoryUrl(url.href)) continue;
+        if (!nodeUrl && (!articleTitle || node.headline !== articleTitle)) continue;
+        if (node.datePublished !== undefined) values.push(publishedTimestamp(node.datePublished));
+      }
+    } catch { /* malformed JSON-LD is never publication evidence */ }
+  }
+  // A source-marked publication <time> is explicit; generic timestamps,
+  // updated fields and byline text are not reliable publication metadata.
+  const body = String(html || "").slice(0, 500000).replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+  for (const tag of body.matchAll(/<time\b[^>]*>/gi)) {
+    const a = attributes(tag[0]);
+    if (a.itemprop === "datePublished" && a.datetime) values.push(publishedTimestamp(a.datetime));
+  }
   const dates = [...new Set(values)];
   if (dates.length !== 1 || !dates[0] || !articleTitle || articleTitle.length > 300) return null;
   const canonical = [...cleanHead.matchAll(/<link\b[^>]*>/gi)].map(m => attributes(m[0])).find(a => a.rel?.toLowerCase() === "canonical");
