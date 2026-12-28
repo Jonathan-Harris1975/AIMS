@@ -112,6 +112,13 @@ async function loadFeedViaR2() {
   };
 }
 
+// A second-stage evidence fallback when the public representation loaded
+// successfully but cannot sustain the planned episode.
+export async function fetchPodcastOriginArticles(windowDays = 7) {
+  const loaded = await loadFeedViaR2();
+  return { items: filterAndScoreFeedItems(loaded.feed, windowDays), feedUrl: loaded.feedUrl, source: loaded.source };
+}
+
 function buildFeedLoaders(feedUrl) {
   const loaders = [];
 
