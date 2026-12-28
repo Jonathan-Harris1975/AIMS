@@ -54,6 +54,13 @@ export const newsletterGenerateBodySchema = z
   .object({
     profileId: z.string().trim().min(1).max(100).optional(),
     sessionId: z.string().trim().min(1).max(150).optional(),
+    operationAttempt: z.number().int().min(1).max(8).optional(),
+    recoveryKind: z.enum(["source-intake-unavailable", "editorial-rejection", "repair-service-unavailable", "review-service-unavailable"]).optional(),
+    previousDefectCodes: z.array(z.enum([
+      "banned_phrase", "canonical_voice_drift", "weekly_opening", "americanism", "missing_subject", "subject_too_long",
+      "missing_hero_headline", "missing_opening_note", "big_three_incomplete", "missing_reality_check", "story_count_short",
+      "duplicate_story", "recently_published_story", "missing_actionable_takeaway", "promotional_rss_residue", "quantitative_claim_unverified",
+    ])).max(16).optional(),
   })
   .passthrough();
 
