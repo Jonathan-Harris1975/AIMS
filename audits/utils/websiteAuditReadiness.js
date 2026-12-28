@@ -1,4 +1,4 @@
-const DEFAULT_RAMS_BASE_URL = "https://static-helaina-jonathanharris-6df5d241.koyeb.app";
+import { ramsOrigin } from "./ramsOrigin.js";
 
 function clean(value) {
   const text = String(value || "").trim();
@@ -24,7 +24,8 @@ function check(name, ok, detail) {
 export function getWebsiteAuditReadiness(env = process.env) {
   const ramsEnabled = bool(env.WEBSITE_AUDIT_TRIGGER_RAMS, true);
   const waitForRams = bool(env.RAMS_WAIT_FOR_COMPLETION, true);
-  const ramsBaseUrl = clean(env.RAMS_BASE_URL || env.RMS_BASE_URL || DEFAULT_RAMS_BASE_URL);
+  let ramsBaseUrl = "";
+  try { ramsBaseUrl = ramsOrigin(env); } catch { /* fail closed without reflecting an invalid origin */ }
 
   const checks = [
     check("audit_r2_bucket", Boolean(clean(env.R2_BUCKET_AUDITS)), "R2_BUCKET_AUDITS"),

@@ -2,7 +2,7 @@ import { readRamsRemediationCompletion } from "./ramsRemediationCompletion.js";
 import { info, warn } from "../../logger.js";
 import { isRetryableDispatchError } from "./ramsWebsiteDispatchRetry.js";
 
-const DEFAULT_RAMS_BASE_URL = "https://static-helaina-jonathanharris-6df5d241.koyeb.app";
+import { ramsOrigin } from "./ramsOrigin.js";
 
 function clean(value) {
   return String(value || "").trim();
@@ -21,7 +21,7 @@ function sleep(ms) {
 }
 
 export function getRamsWebsiteDispatchConfig() {
-  const baseUrl = clean(process.env.RAMS_BASE_URL || process.env.RMS_BASE_URL || DEFAULT_RAMS_BASE_URL).replace(/\/+$/, "");
+  const baseUrl = ramsOrigin();
   const apiKey = clean(process.env.RAMS_API_KEY || process.env.RMS_API_KEY);
   return {
     enabled: boolEnv("WEBSITE_AUDIT_TRIGGER_RAMS", true),
@@ -58,7 +58,7 @@ async function postOnce({ config, sessionId, auditJsonKey }) {
         audit_json_key: auditJsonKey,
         audit_session_id: sessionId,
       }),
-      signal: controller.signal,
+      signal: controller.signal, redirect: "manual",
     });
     const text = await response.text();
     let payload = {};
@@ -83,7 +83,7 @@ async function getRamsRunReport({ config, runId }) {
     const response = await fetch(`${config.baseUrl}/reports/website/${encodeURIComponent(runId)}`, {
       method: "GET",
       headers: { authorization: `Bearer ${config.apiKey}` },
-      signal: controller.signal,
+      signal: controller.signal, redirect: "manual",
     });
     const text = await response.text();
     let payload = {};
