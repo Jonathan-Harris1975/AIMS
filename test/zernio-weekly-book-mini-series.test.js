@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { loadWeeklyBookMiniSeriesEvidence, canUseWeeklyBookFallback, miniSeriesEvidenceCandidates } from "../services/zernio/utils/weeklyBookMiniSeries.js";
 
+import { buildMiniSeriesResearchPrompt, buildMiniSeriesThemePrompt, buildMiniSeriesPostPrompt } from "../services/zernio/utils/prompts.js";
+import { analyseTopicFidelity, selectSourcesByUrls } from "../services/content-quality/topicFidelity.js";
+
 const week = "2026-12-28";
 const book = { ebookId: 1, title: "Practical automation", author: "Jonathan Harris",
   asin: "B012345678", bookUrl: "https://jonathan-harris.online/ebooks/practical-automation/",
@@ -88,4 +91,25 @@ test("explicit topic or supplied evidence or disabled option prevents fallback; 
     loadBookEvidence: async () => { throw Error("Private path not for logs"); },
   })) seen.push(item);
   assert.deepEqual(seen.at(-1), { candidate: { kind: "weekly-book" }, bookFallback: true, unavailable: true });
+});
+
+test("book evidence flows through normal research, theme and post prompts with one canonical link", async () => {
+  const { sourceItems, topic } = await loadWeeklyBookMiniSeriesEvidence(week, deps);
+  const research = { topic, rationale: "Practical automation distinct topic", suggestedPostCount: 3, sourceUrls: [book.bookUrl] };
+  const postPlan = { title: "Practical automation", angle: "distinct topic", brief: "Page 3 topic", sourceUrls: [book.bookUrl] };
+  const selected = selectSourcesByUrls(research.sourceUrls, sourceItems);
+  assert.equal(selected.length, 1);
+  for (const prompt of [
+    buildMiniSeriesResearchPrompt({ weekStartDate: week, sourceItems, topicSeed: topic, ownedBookFallback: true }),
+    buildMiniSeriesThemePrompt({ weekStartDate: week, sourceItems: selected, research }),
+    buildMiniSeriesPostPrompt({ weekStartDate: week, series: { seriesTitle: topic }, sourceItems: selected, postPlan, total: 3 }),
+  ]) {
+    assert.ok(prompt.user.includes(book.bookUrl));
+    assert.match(prompt.system, /book/i);
+    assert.ok(prompt.user.length < 8000);
+    assert.ok(!prompt.user.includes(pages[2].text));
+  }
+  assert.ok(analyseTopicFidelity({ generated: "Practical automation distinct topic page", sources: selected,
+    requiredTopic: topic, minScore: 64 }).ok);
+  assert.equal(selectSourcesByUrls(["https://untrusted.example/other"], sourceItems).length, 0);
 });
