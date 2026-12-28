@@ -51,12 +51,15 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   let reads = 0;
   let complete = false;
   let replay = false;
+  let submitted = null;
   const accounts = expected.map((row) => ({ _id: row.accountId, platform: row.platform, isActive: true, canPost: true }));
   const postId = "exact-provider-post";
   const providerPost = () => ({ post: {
     _id: postId,
     status: complete ? "scheduled" : "partial",
     scheduledFor: "2027-01-01T12:00:00Z",
+    content: submitted?.content,
+    mediaItems: submitted?.mediaItems,
     platforms: [pending(facebook), { ...instagram, status: complete ? "pending" : "failed" }],
   } });
   const server = createServer(async (req, res) => {
@@ -66,7 +69,9 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
     else if (path === "/accounts" || path === "/accounts/health") data = { accounts };
     else if (path === "/posts" && req.method === "GET") data = { posts: [] };
     else if (path === "/posts" && req.method === "POST") {
-      for await (const _ of req) { /* consume request before responding */ }
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      if (!submitted) submitted = JSON.parse(body);
       creates += 1;
       res.statusCode = 207;
       data = replay ? { existingPost: providerPost().post } : providerPost();
@@ -117,8 +122,12 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   // The same provider ID on an idempotent acknowledgement is not a newly
   // created row. It must not enter a caller's rollback set.
   replay = true;
-  const original = await scheduleToZernio({
+  await assert.rejects(scheduleToZernio({
     ...input, post: { content: "Replay fixture caption", imageUrl: "https://images.jonathan-harris.online/test.png" },
+    idempotencySeed: claim.key,
+  }), { code: "zernio-schedule-reconciliation-required" });
+  const original = await scheduleToZernio({
+    ...input, post: { content: submitted.content, imageUrl: submitted.mediaItems[0].url },
     idempotencySeed: claim.key,
   });
   assert.equal(original.providerAcceptedExisting, true);
