@@ -1,7 +1,7 @@
 import { withTaskRepairBudget, claimRepairAction } from "../../shared/utils/taskRepairBudget.js";
 // services/blog/weekly/buildWeeklyBlogPost.js
 import { info, error, debug, warn } from "../../../logger.js";
-import { getObjectAsText, putText, putJson } from "../../shared/utils/r2-client.js";
+import { buildPublicUrl, getObjectAsText, listObjects, putText, putJson } from "../../shared/utils/r2-client.js";
 import {
   claimPendingEditorialBriefs,
   editorialBriefFingerprint,
@@ -18,6 +18,7 @@ import { pageTemplate, weeklyPostBody } from "../utils/templates.js";
 import { createBlogArtwork } from "../../artwork/createBlogArtwork.js";
 import { publishBlogRssFeed, verifyPublicBlogRssFeed } from "../rss/publishBlogRssFeed.js";
 import { fetchWithTimeout } from "../../shared/http-client.js";
+import { readWeeklyManifest, recoverExistingWeeklyPublication } from "./existingPublication.js";
 
 import {
   runPhase4AutonomousContentGate,
@@ -174,16 +175,8 @@ function normaliseFeedItems(feed, window) {
     .sort((a, b) => b.pubDate - a.pubDate);
 }
 
-async function loadExistingPostsManifest(bucketKey, key) {
-  try {
-    const raw = await getObjectAsText(bucketKey, key);
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object"
-      ? parsed
-      : { schema_version: 1, updated_at: null, items: [] };
-  } catch {
-    return { schema_version: 1, updated_at: null, items: [] };
-  }
+async function loadExistingPostsManifest(_bucketKey, key) {
+  return readWeeklyManifest(getObjectAsText, key);
 }
 
 function joinUrl(base, path) {
@@ -214,6 +207,36 @@ function buildSiteBlogUrls(slug, prefix = "blog") {
     postMetaUrl: joinUrl(baseUrls.siteBaseUrl, `${postPath}post.json`),
     postsManifestUrl: joinUrl(baseUrls.siteBaseUrl, `${baseUrls.blogBasePath}/posts.json`),
   };
+}
+
+async function verifyExistingWeeklyBriefs(week, publishedAt) {
+  const owner = `BLOG-${week}`;
+  const root = "content-automation/blog";
+  const months = [...new Set([publishedAt.slice(0, 7), new Date().toISOString().slice(0, 7)])];
+  for (const month of months) {
+    for (const entry of await listObjects("commsHubPrivate", `${root}/reconciliation/${month}/`)) {
+      const record = JSON.parse(await getObjectAsText("commsHubPrivate", entry.key));
+      if (record.consumerId === owner) return { ok: false, reconciliationRequired: true };
+    }
+  }
+  for (const entry of await listObjects("commsHubPrivate", `${root}/claims/`)) {
+    const claim = JSON.parse(await getObjectAsText("commsHubPrivate", entry.key));
+    if (claim.leaseOwner === owner) return { ok: false, reconciliationRequired: true };
+  }
+  return { ok: true, status: "no-outstanding-editorial-brief" };
+}
+
+async function verifyPublicWeeklyArticle(url) {
+  try {
+    const response = await fetchWithTimeout(url, {
+      timeout: 10000, method: "GET", cache: "no-store", redirect: "error",
+      headers: { "Cache-Control": "no-cache, no-store, max-age=0" },
+    });
+    const body = response.ok ? await response.text() : "";
+    const canonical = body.includes(`href="${url}" rel="canonical"`) ||
+      body.includes(`rel="canonical" href="${url}"`);
+    return { ok: response.ok && canonical, status: response.status };
+  } catch { return { ok: false, status: null }; }
 }
 
 async function triggerWebsiteRebuild() {
@@ -497,6 +520,19 @@ async function buildWeeklyBlogPostImpl({ days, weekId } = {}) {
   let irreversiblePublicationReference = null;
 
   try {
+    const manifestKey = `${prefix}/posts.json`;
+    const committed = await loadExistingPostsManifest(outBucketKey, manifestKey);
+    const rssKey = String(process.env.BLOG_RSS_OBJECT_KEY || "feed.xml").trim().replace(/^\/+/, "") || "feed.xml";
+    const existing = await recoverExistingWeeklyPublication({
+      manifest: committed, week: window.week, prefix,
+      expectedUrl: (slug) => buildSiteBlogUrls(slug, prefix).postUrl,
+      readObject: getObjectAsText, rssKey,
+      feedUrl: String(process.env.BLOG_RSS_FEED_URL || "").trim() || buildPublicUrl("blogRss", rssKey),
+      verifyFeed: verifyPublicBlogRssFeed, publishFeed: publishBlogRssFeed,
+      verifyPage: verifyPublicWeeklyArticle, rebuild: triggerWebsiteRebuild, verifyBriefs: verifyExistingWeeklyBriefs,
+    });
+    if (existing) return existing;
+
     editorialBriefEntries = await claimPendingEditorialBriefs("blog", {
       limit: Number(process.env.COMMS_HUB_CONTENT_AUTOMATION_BRIEF_LIMIT || 3),
       consumerId: sessionId,
@@ -844,7 +880,7 @@ async function buildWeeklyBlogPostImpl({ days, weekId } = {}) {
 
     return {
       ok: true,
-      partialFailure: briefHandoff.ok === false || briefHandoff.reconciliationRequired === true,
+      partialFailure: !feedVerification.ok || !rebuild.ok || briefHandoff.ok === false || briefHandoff.reconciliationRequired === true,
       week: window.week,
       days: window.days,
       title,
