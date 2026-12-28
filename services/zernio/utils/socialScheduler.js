@@ -1860,7 +1860,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
       verifiedQuote,
       buildContext,
       performanceFeedback: await loadSocialEditorialFeedback("image"),
-      operationAttempt: options.operationAttempt,
+      operationAttempt: options.editorialRecoveryAttempt,
     });
 
     const sessionId = `ZERNIO-${lane.key.toUpperCase()}-${publishDate}`;
@@ -3605,7 +3605,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
         day: dayKey,
         publishDate,
         featuredBook,
-        operationAttempt: options.operationAttempt,
+        operationAttempt: options.editorialRecoveryAttempt,
       });
 
       const generated = await requestStructuredZernioJson({
@@ -3979,7 +3979,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
       answerDate: answerPublishDate,
       history: quizHistory.topics,
       format,
-      operationAttempt: options.operationAttempt,
+      operationAttempt: options.editorialRecoveryAttempt,
     });
 
     const sessionId = `ZERNIO-QUIZ-${questionPublishDate}`;
