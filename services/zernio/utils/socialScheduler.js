@@ -20,7 +20,7 @@ import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
 import { getLaneHistory, getWeeklyTopicLedger, recordLaneSchedule, getQuizHistory, recordQuizSchedule, claimScheduleSlot, resetScheduleSlotClaim, completeScheduleSlot,
    releaseScheduleSlot, clearScheduleSlotClaim, checkpointApprovedScheduleSubmission, isRecentSpotlightPerson, getRecentSpotlightPeople,
-   recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource, readZernioStateFresh, buildScheduleSlotKey } from "./state.js";
+   recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource, readZernioStateFresh, buildScheduleSlotKey, approvedSchedulePayloadHash } from "./state.js";
 import { resolveProfile, inspectZernioTargeting, listPosts, getPost, createPost, deletePost, getZernioApiKey } from "./zernioClient.js";
 import { assessZernioPostTargets } from "./postReceipts.js";
 import { appendDailyHashtags, dailyCaptionBody, normaliseDailyHashtagCandidates, selectDailyHashtags } from "./dailyHashtags.js";
@@ -764,11 +764,14 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
     let id = retained.scheduleVerification?.id || null;
     let verification = { ...retained.scheduleVerification, accepted: false };
     try {
+      if (!retained.approvedPayload || approvedSchedulePayloadHash(retained.approvedPayload) !== retained.approvedPayloadSha256) {
+        throw new Error("Original approved checkpoint is missing or does not match its digest.");
+      }
       // No ID after a lost POST response is not permission to create or render
       // another post. Search only for the exact original approved public copy.
       if (!id && retained.approvedPayload) {
         const candidates = (await getQueuedPosts(apiKey)).filter((record) => record?.content &&
-          contentHash(record.content) === contentHash(retained.approvedPayload.content) &&
+          record.content === retained.approvedPayload.content &&
           normaliseScheduledTimestamp(record.scheduledFor || record.scheduledAt) ===
           normaliseScheduledTimestamp(retained.scheduleVerification.expectedScheduledDateTime));
         if (candidates.length === 1) id = String(candidates[0]._id || candidates[0].id || candidates[0].postId || "") || null;
@@ -995,13 +998,13 @@ export function assessApprovedZernioPayload(response, payload, expectedScheduled
   const targetReceipt = assessZernioPostTargets(record, payload?.platforms || []);
   const expectedMedia = [...new Set((payload?.mediaItems || []).map((item) => String(item.url || "").trim()).filter(Boolean))].sort();
   const observedMedia = [...new Set(postMediaUrls(record))].sort();
-  const contentMatches = Boolean(payload?.content && record.content) && contentHash(record.content) === contentHash(payload.content);
+  const contentMatches = Boolean(payload?.content && record.content) && record.content === payload.content;
   const mediaMatches = expectedMedia.length === observedMedia.length && expectedMedia.every((url, index) => url === observedMedia[index]);
   const variantsMatch = (payload?.platforms || []).every((expected) => {
     if (!expected.customContent) return true;
-    const row = (record.platforms || []).find((part) => part.platform === expected.platform &&
+    const row = (Array.isArray(record.platforms) ? record.platforms : []).find((part) => part.platform === expected.platform &&
       String(part.accountId?._id || part.accountId?.id || part.accountId) === String(expected.accountId));
-    return Boolean(row?.customContent) && contentHash(row.customContent) === contentHash(expected.customContent);
+    return Boolean(row?.customContent) && row.customContent === expected.customContent;
   });
   return { ...lookup, targetReceipt, contentMatches, mediaMatches, variantsMatch,
     accepted: lookup.accepted && lookup.matchesOriginalTime && targetReceipt.scheduled && contentMatches && mediaMatches && variantsMatch };
@@ -1077,7 +1080,8 @@ async function retainUnverifiedZernioPost(slotClaim, verification, expectedTarge
     reconciliationRequired: true,
     scheduleVerification: { ...verification, accepted: false },
     expectedTargets,
-    ...(slotClaim.approvedPayload ? { approvedPayload: slotClaim.approvedPayload, submissionPending: true } : {}),
+    ...(slotClaim.approvedPayload ? { approvedPayload: slotClaim.approvedPayload,
+      approvedPayloadSha256: slotClaim.approvedPayloadSha256, submissionPending: true } : {}),
   });
 }
 
@@ -3175,7 +3179,7 @@ infrastructure grounded in this part's evidence.",
           ? appendSocialDisclosure(item.post.content, GENERATED_IMAGE_DISCLOSURE, ZERNIO_POST_MAX_CHARACTERS) : item.post.content;
         const recovered = slotClaim.reason === "same-slot-already-completed" && retained?.scheduleVerification?.accepted === true &&
           retained.scheduleVerification.targetReceipt?.scheduled === true && approved?.content &&
-          contentHash(approved.content) === contentHash(approvedContent) && approved.mediaItems?.some((media) => media.url === item.post.imageUrl);
+          approved.content === approvedContent && approved.mediaItems?.some((media) => media.url === item.post.imageUrl);
         if (slotClaim.reason === "same-slot-already-completed" && !recovered) retainedPartMismatch = true;
         resultByIndex.set(item.index, {
           ...item.slot,
