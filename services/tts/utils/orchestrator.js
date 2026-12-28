@@ -196,6 +196,8 @@ export async function orchestrateTTS(session) {
       ok: false,
       sessionId,
       error: err.message,
+      code: err.code || null,
+      ...(typeof err.retryable === "boolean" ? { retryable: err.retryable } : {}),
     };
   } finally {
     stopKeepAlive("ttsProcessor");
