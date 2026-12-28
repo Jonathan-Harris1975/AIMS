@@ -211,6 +211,7 @@ export const zernioDailyBodySchema = z
   .object({
     publishDate: optionalIsoDate,
     scheduledDateTime: optionalScheduledDateTime,
+    editorialRecoveryAttempt: z.number().int().min(1).max(8).optional(),
     dryRun: booleanish.optional(),
     profileName: z.string().trim().min(1).max(120).optional(),
     // Opt-in: when provided, buildAndScheduleDailyLaneAccountVariants schedules
@@ -296,6 +297,7 @@ export const zernioQuizBodySchema = z
     answerPublishDate: optionalIsoDate,
     questionScheduledDateTime: optionalScheduledDateTime,
     answerScheduledDateTime: optionalScheduledDateTime,
+    editorialRecoveryAttempt: z.number().int().min(1).max(8).optional(),
     dryRun: booleanish.optional(),
     profileName: z.string().trim().min(1).max(120).optional(),
     accountId: zernioAccountIdSchema,
@@ -335,6 +337,7 @@ const zernioEbookFeaturedBookSchema = z
 export const zernioEbookWeeklyBodySchema = z
   .object({
     weekStartDate: optionalIsoDate,
+    editorialRecoveryAttempt: z.number().int().min(1).max(8).optional(),
     dryRun: booleanish.optional(),
     profileName: z.string().trim().min(1).max(120).optional(),
     accountId: zernioAccountIdSchema,
