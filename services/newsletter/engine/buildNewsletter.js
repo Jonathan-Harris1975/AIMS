@@ -72,7 +72,8 @@ export async function buildNewsletter({ profileId = "ai-edge", sessionId: reques
   let { lead, stories } = selection;
   // Friday weekend editions reuse weekday source lists. They still need the
   // same original-article evidence as daily editions before editorial review.
-  if (lead && stories.length >= 2) {
+  const minimumStories = edition === "daily" ? 4 : 3;
+  if (lead && stories.length >= minimumStories - 1) {
     const enriched = await enrichArticleEvidence([lead, ...stories]);
     [lead, ...stories] = enriched;
   }
@@ -81,9 +82,10 @@ export async function buildNewsletter({ profileId = "ai-edge", sessionId: reques
     excludedPreviouslyPublished: droppedRecentlyCovered.length,
     historyIssues: recentHistory?.recentIssues.length || 0,
     articleEvidenceVerified: [lead, ...stories].filter((story) => story?.evidenceVerified).length });
-  if (!lead || stories.length < 2) return { ok: false, sessionId, profileId: profile.id,
+  if (!lead || stories.length < minimumStories - 1) return { ok: false, sessionId, profileId: profile.id,
     failureKind: "source-intake-unavailable", retryable: true, candidateCount: items.length, webFallback: fallback,
-    error: "At least three dated source stories are required before newsletter composition.", feedResults };
+    error: edition === "daily" ? "At least four distinct dated source stories are required for Big Three and Worth Using." :
+      "At least three dated source stories are required before newsletter composition.", feedResults };
 
   const issue = await composeIssueSections({ profile, lead, stories, sessionId });
   if (!issue.ok) return { ok: false, sessionId, profileId: profile.id, error: `Issue composition failed: ${issue.error}` };
