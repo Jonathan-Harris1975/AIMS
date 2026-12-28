@@ -157,6 +157,7 @@ function buildGateError(gate, label = "Zernio social gate") {
   const err = new Error(`${label} blocked by ${gate.defects.length} hard defect(s) (advisory quality score ${gate.score}/86): ${gate.defects.join(" | ")}`);
   err.statusCode = 422;
   err.zernioSocialGate = gate;
+  err.code = "zernio-editorial-gate-rejected";
   return err;
 }
 
@@ -588,6 +589,7 @@ async function reviewPhase5GateOrThrow({ gate, post, featuredBook, dayKey, label
   const err = new Error(`${label} failed after council review (advisory quality score ${review.gate.score}/88): ${review.gate.defects.join(" | ")}`);
   err.statusCode = 422;
   err.phase5Gate = review.gate;
+  err.code = "zernio-editorial-gate-rejected";
   throw err;
 }
 
@@ -805,6 +807,7 @@ function failedEbookPostResult({ dayKey, publishDate, scheduledDateTime, dryRun,
     warnings: [message, retryWarning].filter(Boolean),
     error: safeErrorMessage(error),
     retry: retrySummaryFromError(error),
+    errorCode: error?.code || null,
     post: null,
     zernioResponse: null,
     phase5Gate: error?.phase5Gate || null,
@@ -1876,6 +1879,7 @@ async function buildAndScheduleDailyLaneImpl(laneKey, options = {}) {
     if (!generated.content) {
       const err = new Error(`The ${lane.label} generator returned empty content.`);
       err.statusCode = 502;
+      err.code = "zernio-editorial-empty-output";
       throw err;
     }
 
@@ -3621,6 +3625,7 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
       if (!generated.content) {
         const err = new Error(`The ${dayKey} ebook generator returned empty content.`);
         err.statusCode = 502;
+        err.code = "zernio-editorial-empty-output";
         throw err;
       }
 
@@ -3995,6 +4000,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
     if (!generated.questionContent || !generated.answerContent) {
       const err = new Error("The quiz generator returned empty content.");
       err.statusCode = 502;
+      err.code = "zernio-editorial-empty-output";
       throw err;
     }
 
