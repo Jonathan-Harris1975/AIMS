@@ -1,7 +1,7 @@
 // services/artwork/createQuizArtwork.js
 
 import { info, warn, error, debug } from "../../logger.js";
-import { uploadBuffer } from "../shared/utils/r2-client.js";
+import { uploadApprovedSocialArtwork } from "./createSocialArtwork.js";
 import { generateQuizArtwork } from "./utils/artwork.js";
 import { detectImageFormat } from "./utils/imageFormat.js";
 import { runArtworkTask } from "./utils/artworkTask.js";
@@ -86,7 +86,7 @@ export async function createQuizArtwork({
     const key = source === "deterministic-renderer"
       ? `zernio/quiz/${safeSession}-${safeType}.png`
       : `zernio/quiz/${safeSession}-${safeType}.${image.extension}`;
-    const publicUrl = await uploadBuffer("blogImages", key, image.buffer, image.mimeType);
+    const publicUrl = await uploadApprovedSocialArtwork(key, image, safeSession, `quiz-${safeType}`);
 
     info("artwork.quiz.done", {
       sessionId: safeSession,
