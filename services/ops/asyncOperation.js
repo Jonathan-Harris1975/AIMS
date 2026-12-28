@@ -1,3 +1,4 @@
+import { confirmedPodcastRssReceipt } from "../podcast/pipelineOutcome.js";
 function normalise(value) {
   return value === undefined || value === null ? "" : String(value).trim();
 }
@@ -60,7 +61,8 @@ export function assessAsyncTaskOutcome(path, asyncJob = {}) {
     return { ok: true, warning: false, nonRetryablePartialPublication: false };
   }
 
-  if (normalise(path) !== "/podcast/run" || normalise(asyncJob?.status).toLowerCase() !== "completed") {
+  const terminalStatus = normalise(asyncJob?.status).toLowerCase();
+  if (normalise(path) !== "/podcast/run" || !["completed", "failed"].includes(terminalStatus)) {
     return { ok: false, warning: false, nonRetryablePartialPublication: false };
   }
 
@@ -72,11 +74,14 @@ export function assessAsyncTaskOutcome(path, asyncJob = {}) {
     && result?.rss?.result?.ok !== false
     && /^https:\/\//i.test(episodeUrl)
   );
+  // Actual route records partial publication as a failed job. Accept only
+  // exact episode identity in that case, never an arbitrary successful URL.
+  const receiptVerified = terminalStatus === "completed" || confirmedPodcastRssReceipt(result);
   const postPublicationOnly = issues.length > 0 && issues.every((issue) =>
     PODCAST_POST_PUBLICATION_ISSUES.has(normalise(issue?.stage).toLowerCase())
   );
 
-  if (rssPublished && result?.partialFailure === true && postPublicationOnly) {
+  if (rssPublished && receiptVerified && result?.partialFailure === true && postPublicationOnly) {
     return {
       // Once the RSS item is live the publication is irreversible. Re-running
       // the full Friday pipeline is the wrong recovery action for a failed site

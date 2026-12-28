@@ -6,7 +6,7 @@ import { getPublicJobFresh, beginJob, completeJob, failJob } from "../shared/uti
 import { validateBody, podcastRunBodySchema } from "../shared/utils/requestSchemas.js";
 import { info, error } from "../../logger.js";
 import { getPodcastRuntimeReadiness } from "./readiness.js";
-import { podcastPipelineSucceeded } from "./pipelineOutcome.js";
+import { confirmedPodcastRssReceipt, podcastPipelineSucceeded } from "./pipelineOutcome.js";
 
 const router = express.Router();
 
@@ -58,6 +58,18 @@ router.post("/run", requestDedupe("podcast:run"), async (req, res) => {
         statusUrl: `/podcast/status/${encodeURIComponent(sessionId)}`,
         message: "Podcast episode already completed; no new publication started.",
         job: existingJob,
+      });
+    }
+
+    // Never regenerate a previously published episode to repair its site or
+    // contribution hand-off. Unknown receipt identity requires reconciliation
+    // too; neither is permission to create a second paid audio/render.
+    if (existingJob?.result?.rss?.ok === true) {
+      const confirmed = confirmedPodcastRssReceipt(existingJob.result, sessionId);
+      return res.status(409).json({
+        ok: false, duplicateJob: true, alreadyPublished: confirmed, reconciliationRequired: true,
+        retryable: false, reason: confirmed ? "PODCAST_PUBLICATION_RECONCILIATION_REQUIRED" : "PODCAST_PUBLICATION_RECEIPT_UNVERIFIED",
+        sessionId, status: existingJob.status, statusUrl: `/podcast/status/${encodeURIComponent(sessionId)}`,
       });
     }
 
