@@ -14,7 +14,7 @@ import { buildDailyPrompt, buildQuizPrompt, buildEbookPostPrompt, buildPodcastPr
 import { addDays, nextWeekdayDateString, toScheduledDateTime, zonedDateString, zonedDateTimeString, zonedDateTimeToUtcDate } from "./date.js";
 import { loadRecentRssContext } from "./feedContext.js";
 import { independentMiniSeriesPublishers, loadMiniSeriesWebEvidence, miniSeriesPublicBriefCandidate, miniSeriesResearchCandidates, shouldSearchMiniSeriesPublicTopic } from "./miniSeriesResearch.js";
-import { loadWeeklyBookMiniSeriesEvidence } from "./weeklyBookMiniSeries.js";
+import { canUseWeeklyBookFallback, miniSeriesEvidenceCandidates } from "./weeklyBookMiniSeries.js";
 import { fetchBlogRssItems, fetchBlogRssOriginItems } from "./blogRssFeed.js";
 import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
@@ -2592,14 +2592,15 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
   const publicBriefCandidate = topicRequired && publicSearchQuery
     ? miniSeriesPublicBriefCandidate(effectiveTopicSeed, publicSearchQuery)
     : null;
-  let candidates = publicBriefCandidate
+  const candidates = publicBriefCandidate
     ? [publicBriefCandidate]
     : useWebSearch ? miniSeriesResearchCandidates(rssItems, weekStartDate) : [{ kind: "provided", topic: effectiveTopicSeed }];
   // Preserve explicit reader topics and supplied source evidence; the ordinary
   // unattended news-led run alone may fall back to the current weekly book.
-  const allowBookFallback = !topicRequired && !effectiveTopicSeed && !suppliedSources &&
-    process.env.ZERNIO_MINI_SERIES_BOOK_FALLBACK_ENABLED !== "false";
-  if (allowBookFallback) candidates = [...candidates, { kind: "weekly-book" }];
+  const allowBookFallback = canUseWeeklyBookFallback({
+    topicRequired, effectiveTopicSeed, suppliedSources,
+    enabled: process.env.ZERNIO_MINI_SERIES_BOOK_FALLBACK_ENABLED !== "false",
+  });
   let newsSearchFailure = null;
   let research = null;
   let researchSources = [];
@@ -2613,23 +2614,14 @@ async function buildAndScheduleWeeklyMiniSeriesImpl(options = {}) {
     });
   };
 
-  for (const candidate of candidates) {
-    const bookFallback = candidate.kind === "weekly-book";
-    if (newsSearchFailure && !bookFallback) continue;
-    let evidence;
-    if (bookFallback) {
-      try {
-        evidence = await loadWeeklyBookMiniSeriesEvidence(weekStartDate);
-        effectiveTopicSeed = evidence.topic;
-      } catch {
-        researchAttempts.push({ kind: candidate.kind, reason: "verified-weekly-manuscript-unavailable" });
-        continue;
-      }
-    } else {
-      evidence = useWebSearch ? await loadMiniSeriesWebEvidence(candidate, {
-        rssItems: candidate.kind === "topical" || candidate.kind === "public-brief" ? rssItems : [],
-      }) : { status: "not-requested", sourceItems: rssItems };
+  for await (const { candidate, evidence, bookFallback, unavailable } of miniSeriesEvidenceCandidates({
+    candidates, useWebSearch, rssItems, weekStartDate, allowBookFallback, loadWebEvidence: loadMiniSeriesWebEvidence,
+  })) {
+    if (unavailable) {
+      researchAttempts.push({ kind: candidate.kind, reason: "verified-weekly-manuscript-unavailable" });
+      continue;
     }
+    if (bookFallback) effectiveTopicSeed = evidence.topic;
     const { sourceItems } = evidence;
     const attempt = { kind: candidate.kind, searchStatus: evidence.status, sourceCount: sourceItems.length };
     if (evidence.corroboration && evidence.corroboration !== "not-needed") attempt.corroboration = evidence.corroboration;
