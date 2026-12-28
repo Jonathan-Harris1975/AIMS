@@ -27,24 +27,24 @@ test("publisher article provides exact date and original prose, not search snipp
   assert.equal(verifyNewsletterWebArticle(row, html().replace("article:published_time", "article:modified_time"), now), null);
 });
 test("RSS and 72-hour expansion sufficient: no Tavily calls", async () => {
-  const items = [rss("AI model A", "deepmind.google"), rss("AI model B", "anthropic.com"), rss("AI model C", "aihub.org")];
+  const items = [rss("AI model A", "deepmind.google"), rss("AI model B", "anthropic.com"), rss("AI model C", "aihub.org"), rss("AI model D", "oreilly.com")];
   const noSearch = async () => { assert.fail("unexpected paid or free search"); };
   let out = await selectNewsletterStories({ ...base, items, feedResults: feed(items), webFallback: noSearch });
-  assert.equal(out.selection.stories.length, 2);
+  assert.equal(out.selection.stories.length, 3);
   out = await selectNewsletterStories({ ...base, items: items.slice(0, 1), feedResults: feed(items), webFallback: noSearch });
-  assert.equal(out.selection.stories.length, 2);
-  out = await selectNewsletterStories({ ...base, edition: "saturday-debate", items: [], feedResults: [], webFallback: noSearch });
+  assert.equal(out.selection.stories.length, 3);
+  out = await selectNewsletterStories({ ...base, edition: "saturday", items: [], feedResults: [], webFallback: noSearch });
   assert.equal(out.selection.lead, null);
 });
-test("two RSS candidates plus one verified publisher fills existing three-story floor", async () => {
-  const items = [rss("AI model A", "deepmind.google"), rss("AI model B", "anthropic.com")];
+test("three RSS candidates require one verified fourth source for Worth Using", async () => {
+  const items = [rss("AI model A", "deepmind.google"), rss("AI model B", "anthropic.com"), rss("AI model C", "aihub.org")];
   const out = await selectNewsletterStories({ ...base, items, feedResults: feed(items),
     webFallback: async () => ({ status: "verified", sourceItems: [verified()] }) });
-  assert.equal(out.selection.stories.length, 2);
+  assert.equal(out.selection.stories.length, 3);
   assert.ok([out.selection.lead, ...out.selection.stories].some(s => s.provenance === "tavily-publisher-verified"));
   const rejected = await selectNewsletterStories({ ...base, items, feedResults: feed(items),
     webFallback: async () => ({ status: "insufficient", sourceItems: [{ ...verified(), evidenceVerified: false }, { ...verified(), publishedAt: "2026-12-24T00:00:00Z" }] }) });
-  assert.equal(rejected.selection.stories.length, 1);
+  assert.equal(rejected.selection.stories.length, 2);
 });
 test("one durable reservation controls search, retains receipt, and denies repeat provider calls", async () => {
   let calls = 0, saved, claimCount = 0;
@@ -90,4 +90,16 @@ test("comment and ordinary script contents cannot manufacture publication eviden
   assert.equal(verifyNewsletterWebArticle(row, hidden, now), null);
   const fakeScript = html().replace(/(<meta property="article:published_time"[^>]*>)/, "<script>const markup = '$1';</script>");
   assert.equal(verifyNewsletterWebArticle(row, fakeScript, now), null);
+});
+
+test("fourth story cannot be manufactured from an already-selected canonical URL or recent headline", async () => {
+  const items = [rss("AI model A", "deepmind.google"), rss("AI model B", "anthropic.com"),
+    rss("New AI evaluation research", "openai.com")];
+  const clone = { ...verified(), link: items[2].link + "?utm_source=repeat" };
+  const out = await selectNewsletterStories({ ...base, items, feedResults: feed(items),
+    webFallback: async () => ({ status: "verified", sourceItems: [clone] }) });
+  assert.equal(out.selection.stories.length, 2);
+  const weekend = await selectNewsletterStories({ ...base, edition: "sunday", items, feedResults: feed(items),
+    webFallback: async () => assert.fail("weekend intake unchanged") });
+  assert.equal(weekend.selection.stories.length, 2);
 });
