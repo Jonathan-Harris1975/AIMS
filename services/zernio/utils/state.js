@@ -216,10 +216,15 @@ export async function claimScheduleSlot(input = {}) {
   };
 }
 
-export async function completeScheduleSlot(slotClaim, result = {}) {
-  if (!slotClaim?.key) return;
+export async function completeScheduleSlot(slotClaim, result = {}, { requireOwnedLease = false } = {}) {
+  if (!slotClaim?.key) {
+    if (requireOwnedLease) throw new Error("A durable slot claim is required before provider submission.");
+    return;
+  }
+  if (requireOwnedLease && !slotClaim.durableLease) throw new Error("A durable slot lease is required before provider submission.");
   if (slotClaim.durableLease) {
-    await completeDurableLease(slotClaim.durableLease, result);
+    const completed = await completeDurableLease(slotClaim.durableLease, result);
+    if (requireOwnedLease && !completed?.updated) throw new Error("Could not durably checkpoint the approved provider payload.");
   }
   const now = Date.now();
   const state = await readZernioStateFresh();
@@ -245,6 +250,20 @@ export async function completeScheduleSlot(slotClaim, result = {}) {
   state.slotClaims = slotClaims.slice(-MAX_SLOT_CLAIMS);
   writeZernioState(state);
   await flushStateWrites({ throwOnError: process.env.NODE_ENV === "production" });
+}
+
+// This deliberately closes the ordinary create path before the provider POST.
+// A restart may read and reconcile only this exact approved public artifact.
+export async function checkpointApprovedScheduleSubmission(slotClaim, approvedPayload, expectedScheduledDateTime) {
+  await completeScheduleSlot(slotClaim, {
+    reconciliationRequired: true,
+    submissionPending: true,
+    approvedPayload,
+    expectedTargets: approvedPayload.platforms,
+    scheduleVerification: { accepted: false, expectedScheduledDateTime },
+  }, { requireOwnedLease: true });
+  slotClaim.approvedPayload = approvedPayload;
+  slotClaim.retainProviderHandoff = true;
 }
 
 export async function releaseScheduleSlot(slotClaim) {
