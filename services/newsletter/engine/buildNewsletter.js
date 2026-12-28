@@ -10,10 +10,10 @@ import { info, warn, error as logError } from "../../../logger.js";
 import { THRESHOLDS } from "../../../config/thresholds.js";
 import { sanitizeSessionId } from "../../shared/utils/sessionId.js";
 import { getNewsletterProfile } from "../config/profiles.js";
-import { collectCandidateStories, selectCandidateWindow } from "./rss.js";
+import { collectCandidateStories } from "./rss.js";
+import { selectNewsletterStories } from "./webFallback.js";
 import { loadRecentEditorialHistory } from "./editorialHistory.js";
 import { enrichArticleEvidence } from "./articleEvidence.js";
-import { rankAndSelectStories } from "./rank.js";
 import { composeIssueSections, composeSubjectAndPreview, composeFooter } from "./compose.js";
 import { resolveIssuePromotion, weekdayInLondon } from "./promotion.js";
 import { generateHeroImage, selectNewsletterArtLead } from "./heroImage.js";
@@ -38,7 +38,7 @@ export async function buildNewsletter({ profileId = "ai-edge", sessionId: reques
 
   const { items, feedResults } = sourceItems
     ? { items: sourceItems, feedResults: [] } : await collectCandidateStories(profile, { now });
-  if (items.length === 0) {
+  if (items.length === 0 && (edition !== "daily" || sourceItems)) {
     logError("newsletter.build.no_candidates", { sessionId, profileId: profile.id });
     return { ok: false, sessionId, profileId: profile.id, error: "No candidate stories found in the configured RSS window.", feedResults };
   }
@@ -66,27 +66,26 @@ export async function buildNewsletter({ profileId = "ai-edge", sessionId: reques
     }
   }
   const rankingOptions = { storyCount, now, recentLinks: recentHistory?.recentLinks, recentTitles: recentHistory?.recentTitles };
-  let selection = rankAndSelectStories(items, rankingOptions);
-  if (edition === "daily" && !sourceItems && 1 + selection.stories.length < 3) {
-    // Reuse already-fetched feeds, not yesterday\'s published article, when news is thin.
-    const expandedItems = selectCandidateWindow(feedResults, { now, windowHours: 72 });
-    selection = rankAndSelectStories(expandedItems, rankingOptions);
-  }
+  const { selection, fallback } = await selectNewsletterStories({ items, feedResults, edition,
+    sourceItems, profileId: profile.id, now, rankingOptions });
   const { droppedForDiversity, droppedRecentlyCovered } = selection;
   let { lead, stories } = selection;
   // Friday weekend editions reuse weekday source lists. They still need the
   // same original-article evidence as daily editions before editorial review.
-  if (lead && stories.length >= 2) {
+  const minimumStories = edition === "daily" ? 4 : 3;
+  if (lead && stories.length >= minimumStories - 1) {
     const enriched = await enrichArticleEvidence([lead, ...stories]);
     [lead, ...stories] = enriched;
   }
   info("newsletter.editorial_selection", { sessionId, profileId: profile.id,
+    webFallback: fallback,
     excludedPreviouslyPublished: droppedRecentlyCovered.length,
     historyIssues: recentHistory?.recentIssues.length || 0,
     articleEvidenceVerified: [lead, ...stories].filter((story) => story?.evidenceVerified).length });
-  if (!lead || stories.length < 2) return { ok: false, sessionId, profileId: profile.id,
-    failureKind: "source-intake-unavailable", retryable: true, candidateCount: items.length,
-    error: "At least three dated source stories are required before newsletter composition.", feedResults };
+  if (!lead || stories.length < minimumStories - 1) return { ok: false, sessionId, profileId: profile.id,
+    failureKind: "source-intake-unavailable", retryable: true, candidateCount: items.length, webFallback: fallback,
+    error: edition === "daily" ? "At least four distinct dated source stories are required for Big Three and Worth Using." :
+      "At least three dated source stories are required before newsletter composition.", feedResults };
 
   const issue = await composeIssueSections({ profile, lead, stories, sessionId });
   if (!issue.ok) return { ok: false, sessionId, profileId: profile.id, error: `Issue composition failed: ${issue.error}` };

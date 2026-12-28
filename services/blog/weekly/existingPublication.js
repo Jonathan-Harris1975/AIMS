@@ -13,7 +13,7 @@ export async function readWeeklyManifest(readObject, key) {
 }
 
 export async function recoverExistingWeeklyPublication({ manifest, week, prefix, expectedUrl,
-  readObject, feedUrl, rssKey, verifyFeed, publishFeed, verifyPage, rebuild }) {
+  readObject, feedUrl, rssKey, verifyFeed, publishFeed, verifyPage, rebuild, verifyBriefs }) {
   const matches = manifest.items.filter(item => item?.week === week || item?.id === week);
   if (!matches.length) return null;
   const existing = matches[0];
@@ -59,6 +59,12 @@ export async function recoverExistingWeeklyPublication({ manifest, week, prefix,
     if (rebuilt.ok) page = await verifyPage(existing.url);
   }
   if (!page.ok) return hold("weekly-website-public-unverified", { rss, feedVerification, page, rebuild: rebuilt });
+  // A previous publication could still have outstanding editorial contributions.
+  // A successful media handoff cannot silently close that separate disposition.
+  let briefHandoff;
+  try { briefHandoff = await verifyBriefs(week, existing.published_at); }
+  catch { return hold("weekly-brief-disposition-unverified", { rss, feedVerification, page, rebuild: rebuilt }); }
+  if (!briefHandoff?.ok) return hold("weekly-brief-reconciliation-required", { rss, feedVerification, page, rebuild: rebuilt, briefHandoff });
   return { ok: true, ready: true, skipped: true, reason: "weekly-existing-publication-confirmed",
-    week, existing, postUrl: existing.url, rss, feedVerification, page, rebuild: rebuilt };
+    week, existing, postUrl: existing.url, rss, feedVerification, page, rebuild: rebuilt, briefHandoff };
 }

@@ -1,7 +1,7 @@
 import { withTaskRepairBudget, claimRepairAction } from "../../shared/utils/taskRepairBudget.js";
 // services/blog/weekly/buildWeeklyBlogPost.js
 import { info, error, debug, warn } from "../../../logger.js";
-import { buildPublicUrl, getObjectAsText, putText, putJson } from "../../shared/utils/r2-client.js";
+import { buildPublicUrl, getObjectAsText, listObjects, putText, putJson } from "../../shared/utils/r2-client.js";
 import {
   claimPendingEditorialBriefs,
   editorialBriefFingerprint,
@@ -207,6 +207,23 @@ function buildSiteBlogUrls(slug, prefix = "blog") {
     postMetaUrl: joinUrl(baseUrls.siteBaseUrl, `${postPath}post.json`),
     postsManifestUrl: joinUrl(baseUrls.siteBaseUrl, `${baseUrls.blogBasePath}/posts.json`),
   };
+}
+
+async function verifyExistingWeeklyBriefs(week, publishedAt) {
+  const owner = `BLOG-${week}`;
+  const root = "content-automation/blog";
+  const months = [...new Set([publishedAt.slice(0, 7), new Date().toISOString().slice(0, 7)])];
+  for (const month of months) {
+    for (const entry of await listObjects("commsHubPrivate", `${root}/reconciliation/${month}/`)) {
+      const record = JSON.parse(await getObjectAsText("commsHubPrivate", entry.key));
+      if (record.consumerId === owner) return { ok: false, reconciliationRequired: true };
+    }
+  }
+  for (const entry of await listObjects("commsHubPrivate", `${root}/claims/`)) {
+    const claim = JSON.parse(await getObjectAsText("commsHubPrivate", entry.key));
+    if (claim.leaseOwner === owner) return { ok: false, reconciliationRequired: true };
+  }
+  return { ok: true, status: "no-outstanding-editorial-brief" };
 }
 
 async function verifyPublicWeeklyArticle(url) {
@@ -512,7 +529,7 @@ async function buildWeeklyBlogPostImpl({ days, weekId } = {}) {
       readObject: getObjectAsText, rssKey,
       feedUrl: String(process.env.BLOG_RSS_FEED_URL || "").trim() || buildPublicUrl("blogRss", rssKey),
       verifyFeed: verifyPublicBlogRssFeed, publishFeed: publishBlogRssFeed,
-      verifyPage: verifyPublicWeeklyArticle, rebuild: triggerWebsiteRebuild,
+      verifyPage: verifyPublicWeeklyArticle, rebuild: triggerWebsiteRebuild, verifyBriefs: verifyExistingWeeklyBriefs,
     });
     if (existing) return existing;
 

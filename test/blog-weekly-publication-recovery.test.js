@@ -22,6 +22,7 @@ function fixture(overrides = {}) {
     verifyFeed: async () => ({ ok: true }),
     publishFeed: async () => { events.push("rss"); return { feedUrl: "https://example.com/feed.xml" }; },
     verifyPage: async () => ({ ok: true, status: 200 }),
+    verifyBriefs: async () => ({ ok: true }),
     rebuild: async () => { events.push("rebuild"); return { ok: true }; },
     ...overrides,
   };
@@ -65,6 +66,13 @@ test("uncertain identity and page fetch failure must not create another article 
   const uncertain = fixture({ verifyPage: async () => ({ ok: false, status: 503 }) });
   assert.equal((await recoverExistingWeeklyPublication(uncertain.deps)).reason, "weekly-website-public-unverified");
   assert.ok(!uncertain.events.includes("rebuild"));
+});
+test("existing confirmed article keeps an outstanding editorial brief unresolved", async () => {
+  const { deps } = fixture({ verifyBriefs: async () => ({ ok: false, reconciliationRequired: true }) });
+  const result = await recoverExistingWeeklyPublication(deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.partialFailure, true);
+  assert.equal(result.reason, "weekly-brief-reconciliation-required");
 });
 test("missing manifest permitted; unreadable or malformed manifest fails closed", async () => {
   assert.deepEqual((await readWeeklyManifest(async () => { throw Object.assign(new Error("missing"), { name: "NoSuchKey" }); }, "posts")).items, []);
