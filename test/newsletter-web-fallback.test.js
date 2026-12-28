@@ -67,3 +67,14 @@ test("missing credentials, quota allocation, local lease and provider failure fa
     complete: async () => ({updated: true}), search: async () => { throw new Error("429"); } });
   assert.deepEqual(failed, { status: "search-unavailable", sourceItems: [] });
 });
+
+test("explicit linked Article JSON-LD and publication time are accepted; conflicting dates fail closed", () => {
+  const noMeta = html().replace(/<meta property="article:published_time"[^>]*>/, "");
+  const ld = value => '<script type="application/ld+json">' + JSON.stringify(value) + '</script>';
+  const article = { "@type": "NewsArticle", url: row.url, headline: "New AI evaluation research", datePublished: published };
+  assert.ok(verifyNewsletterWebArticle(row, noMeta.replace("</head>", ld(article) + "</head>"), now));
+  assert.ok(verifyNewsletterWebArticle(row, noMeta.replace("</body>", '<time itemprop="datePublished" datetime="' + published + '">published</time></body>'), now));
+  assert.equal(verifyNewsletterWebArticle(row, noMeta.replace("</head>", ld({...article, url: "https://openai.com/index/other"}) + "</head>"), now), null);
+  assert.equal(verifyNewsletterWebArticle(row, html().replace("</head>", ld({...article, datePublished: "2026-12-27T16:00:00Z"}) + "</head>"), now), null);
+  assert.equal(verifyNewsletterWebArticle(row, noMeta.replace("</body>", '<time datetime="' + published + '">unmarked</time></body>'), now), null);
+});
