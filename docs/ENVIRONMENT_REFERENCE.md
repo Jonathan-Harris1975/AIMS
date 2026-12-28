@@ -4,9 +4,9 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **557**
-- Present in curated templates: **420**
-- Not present in curated templates: **137**
+- Runtime variables referenced in production code: **560**
+- Present in curated templates: **422**
+- Not present in curated templates: **138**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
@@ -415,10 +415,12 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `R2_SECRET_ACCESS_KEY` | Yes | audits/utils/publishAuditArtifacts.js:66<br>scripts/startupCheck.js:77<br>services/brand-intelligence/nativeCollection.js:158 |
 | `R2_UPLOAD_RETRIES` | Yes | services/shared/utils/r2-client.js:118 |
 | `RAMS_API_KEY` | Yes | audits/utils/ramsContentDispatch.js:6<br>audits/utils/ramsWebsiteDispatch.js:25 |
+| `RAMS_BASE_URL` | Yes | audits/utils/ramsOrigin.js:6 |
 | `RAMS_COMPLETION_POLL_INTERVAL_MS` | Yes | audits/utils/ramsWebsiteDispatch.js:33 |
 | `RAMS_COMPLETION_TIMEOUT_MS` | Yes | audits/utils/ramsWebsiteDispatch.js:34 |
 | `RAMS_DISPATCH_MAX_ATTEMPTS` | Yes | audits/utils/ramsContentDispatch.js:7<br>audits/utils/ramsWebsiteDispatch.js:31 |
 | `RAMS_DISPATCH_TIMEOUT_MS` | Yes | audits/utils/ramsContentDispatch.js:7<br>audits/utils/ramsWebsiteDispatch.js:30 |
+| `RAMS_PRIVATE_MESH` | Yes | audits/utils/ramsOrigin.js:8 |
 | `RAPIDAPI_HOST` | Yes | services/script/utils/getWeatherSummary.js:12 |
 | `RAPIDAPI_KEY` | Yes | services/script/utils/getWeatherSummary.js:11 |
 | `RATE_LIMIT_ENABLED` | Yes | services/shared/middleware/rateLimit.js:55 |
@@ -429,6 +431,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `RETRY_BACKOFF_MULTIPLIER` | Yes | services/tts/utils/mergeProcessor.js:32<br>services/tts/utils/ttsProcessor.js:37 |
 | `REVIEW_COUNCIL_STAGNATION_LIMIT` | Yes | services/content-quality/reviewCouncil.js:621 |
 | `RMS_API_KEY` | Yes | audits/utils/ramsContentDispatch.js:6<br>audits/utils/ramsWebsiteDispatch.js:25 |
+| `RMS_BASE_URL` | No | audits/utils/ramsOrigin.js:7 |
 | `RSS_ABSOLUTE_SUMMARY_WORDS` | No | services/rss-feed-creator/utils/rss-prompts.js:35<br>services/rss-feed-creator/utils/rss-prompts.js:36 |
 | `RSS_FEED_DESCRIPTION` | Yes | services/rss-feed-creator/utils/feedGenerator.js:40 |
 | `RSS_FEED_TITLE` | Yes | services/rss-feed-creator/utils/feedGenerator.js:30 |

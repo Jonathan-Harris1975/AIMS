@@ -2,7 +2,11 @@
 // explicit private selection must never silently fall back to a public origin.
 export const DEFAULT_RAMS_BASE_URL = "https://static-helaina-jonathanharris-6df5d241.koyeb.app";
 
-export function ramsOrigin(env = process.env, {allowEmpty = false} = {}) {
+export function ramsOrigin(env = {
+  RAMS_BASE_URL: process.env.RAMS_BASE_URL,
+  RMS_BASE_URL: process.env.RMS_BASE_URL,
+  RAMS_PRIVATE_MESH: process.env.RAMS_PRIVATE_MESH,
+}, {allowEmpty = false} = {}) {
   const mesh = env.RAMS_PRIVATE_MESH === "true";
   const primary = String(env.RAMS_BASE_URL || "").trim().replace(/\/+$/, "");
   const legacy = String(env.RMS_BASE_URL || "").trim().replace(/\/+$/, "");
