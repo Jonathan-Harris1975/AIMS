@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { loadWeeklyBookMiniSeriesEvidence } from "../services/zernio/utils/weeklyBookMiniSeries.js";
+import { loadWeeklyBookMiniSeriesEvidence, canUseWeeklyBookFallback, miniSeriesEvidenceCandidates } from "../services/zernio/utils/weeklyBookMiniSeries.js";
 
 const week = "2026-12-28";
 const book = { ebookId: 1, title: "Practical automation", author: "Jonathan Harris",
@@ -44,10 +44,48 @@ test("fallback denies stale identity, nonowned book, invalid URL, insufficient e
 });
 test("book candidate follows primary research; existing schedule gate and news corroboration remain", () => {
   const source = readFileSync(new URL("../services/zernio/utils/socialScheduler.js", import.meta.url),"utf8");
-  assert.match(source, /!topicRequired && !effectiveTopicSeed && !suppliedSources/);
-  assert.match(source, /candidates = \[\.\.\.candidates, \{ kind: "weekly-book" \}\]/);
+  assert.match(source, /for await .*miniSeriesEvidenceCandidates/);
+  assert.match(source, /"mini-series-no-suitable-topic"/);
   assert.match(source, /research\.sourceUrls\.length >= \(bookFallback \? 1 : 2\)/);
   assert.match(source, /independentMiniSeriesPublishers\(researchSources\) >= 2/);
   assert.match(source, /research\.suitabilityScore >= minimumScore && research\.authorityScore >= 70/);
-  assert.ok(source.indexOf("if (seriesClaim.duplicatePrevented)") < source.indexOf("await loadWeeklyBookMiniSeriesEvidence"));
+  assert.ok(source.indexOf("if (seriesClaim.duplicatePrevented)") < source.indexOf("for await (const { candidate, evidence, bookFallback, unavailable }"));
+});
+
+test("ordinary success never reads the manuscript; failed web search skips extra queries and uses one book", async () => {
+  const calls = [];
+  const args = {
+    candidates: [{ kind: "topical" }, { kind: "evergreen" }],
+    useWebSearch: true, rssItems: [], weekStartDate: week, allowBookFallback: true,
+    loadWebEvidence: async (candidate) => { calls.push(candidate.kind); return { status: "available", sourceItems: [] }; },
+    loadBookEvidence: async (day) => { calls.push("book"); return loadWeeklyBookMiniSeriesEvidence(day, deps); },
+  };
+  for await (const item of miniSeriesEvidenceCandidates(args)) {
+    assert.equal(item.bookFallback, false);
+    break;
+  }
+  assert.deepEqual(calls, ["topical"]);
+  calls.length = 0;
+  const seen = [];
+  for await (const item of miniSeriesEvidenceCandidates({
+    ...args, loadWebEvidence: async (candidate) => { calls.push(candidate.kind); return { status: "failed", sourceItems: [] }; },
+  })) seen.push(item);
+  assert.deepEqual(calls, ["topical", "book"]);
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].evidence.sourceItems.length, 1);
+  assert.ok(seen[1].evidence.sourceItems[0].summary.length < 5600);
+  assert.equal(seen[1].evidence.sourceItems[0].link, book.bookUrl);
+});
+test("explicit topic or supplied evidence or disabled option prevents fallback; missing book produces safe unavailable result", async () => {
+  for (const params of [{ topicRequired: true }, { effectiveTopicSeed: "topic" }, { suppliedSources: true }, { enabled: false }]) {
+    assert.equal(canUseWeeklyBookFallback(params), false);
+  }
+  assert.equal(canUseWeeklyBookFallback({}), true);
+  const seen = [];
+  for await (const item of miniSeriesEvidenceCandidates({
+    candidates: [{ kind: "topical" }], useWebSearch: true, rssItems: [], weekStartDate: week, allowBookFallback: true,
+    loadWebEvidence: async () => ({ status: "available", sourceItems: [] }),
+    loadBookEvidence: async () => { throw Error("Private path not for logs"); },
+  })) seen.push(item);
+  assert.deepEqual(seen.at(-1), { candidate: { kind: "weekly-book" }, bookFallback: true, unavailable: true });
 });
