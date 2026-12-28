@@ -103,3 +103,14 @@ test("fourth story cannot be manufactured from an already-selected canonical URL
     webFallback: async () => assert.fail("weekend intake unchanged") });
   assert.equal(weekend.selection.stories.length, 2);
 });
+
+test("zero or failed searches consume the daily reservation without retry", async () => {
+  let calls = 0, saved, reservations = 0;
+  const deps = { now, env, claim: async () => ++reservations === 1 ? { claimed: true, lease: { backend: "r2" } }
+    : { claimed: false, backend: "r2", state: "completed", existing: { result: saved } },
+    search: async () => { calls++; return []; },
+    complete: async (_lease, receipt) => { saved = receipt; return { updated: true }; } };
+  assert.equal((await collectNewsletterWebFallback(deps)).status, "insufficient");
+  assert.deepEqual((await collectNewsletterWebFallback(deps)).sourceItems, []);
+  assert.equal(calls, 1);
+});
