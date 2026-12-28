@@ -24,7 +24,8 @@ import { storeNewsletterIssue } from "./storage.js";
 import { readEditorialCheckpoint, writeEditorialCheckpoint } from "./buildCheckpoint.js";
 
 export async function buildNewsletter({ profileId = "ai-edge", sessionId: requestedSessionId, now = new Date(),
-  edition = "daily", publicationDate = null, scheduledAt = null, sourceItems = null } = {}) {
+  edition = "daily", publicationDate = null, scheduledAt = null, sourceItems = null,
+  operationAttempt, recoveryKind, previousDefectCodes } = {}) {
   if (!EDITIONS.includes(edition)) throw new Error("Invalid newsletter edition");
   const profile = { ...getNewsletterProfile(profileId), edition, publicationDate, editorialDate: publicationDate || londonDate(now), scheduledAt };
   const sessionId = sanitizeSessionId(requestedSessionId || `newsletter-${profile.id}-${Date.now()}`, "NL");
@@ -87,7 +88,8 @@ export async function buildNewsletter({ profileId = "ai-edge", sessionId: reques
     error: edition === "daily" ? "At least four distinct dated source stories are required for Big Three and Worth Using." :
       "At least three dated source stories are required before newsletter composition.", feedResults };
 
-  const issue = await composeIssueSections({ profile, lead, stories, sessionId });
+  const issue = await composeIssueSections({ profile, lead, stories, sessionId,
+    recoveryContext: { operationAttempt, recoveryKind, previousDefectCodes } });
   if (!issue.ok) return { ok: false, sessionId, profileId: profile.id, error: `Issue composition failed: ${issue.error}` };
 
   const subject = await composeSubjectAndPreview({

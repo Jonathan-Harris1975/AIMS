@@ -28,8 +28,29 @@ function renderRssBlock(rssItems = []) {
 
 const BRAND_VOICE = buildZernioPersona();
 
+// Existing operation attempts can use a different editorial lens without
+// inventing source facts, altering the slot, or adding a model call.
+export function recoveryAngleGuidance(operationAttempt = 1, lane = "") {
+  if (!Number.isInteger(operationAttempt) || operationAttempt < 2 || operationAttempt > 8) return "";
+  const lenses = [
+    "Lead with a practical decision the reader faces, rather than a general explanation.",
+    "Lead with a concrete failure mode or overlooked limitation and the useful response.",
+    "Lead with a grounded contrast between two credible approaches or outcomes.",
+    "Lead with one observable checkpoint or practical consequence.",
+    "Lead with a realistic implementation constraint and a proportionate response.",
+    "Lead with a human review decision and why it matters in this setting.",
+    "Lead with the smallest credible action and the reason it is worth taking.",
+  ];
+  const identity = lane === "monday" ? "Keep the exact verified quote and attribution; vary only the commentary."
+    : lane === "friday" ? "Keep first-person facts inside the verified build context; otherwise remain neutral."
+    : lane === "ebook" ? "Keep the same featured book, day brief and verified catalogue facts."
+    : lane === "quiz" ? "Keep the specified quiz format and generate a single coherent question and answer pair."
+    : "Keep the named lane purpose and every applicable source and factual constraint.";
+  return `Recovery angle ${operationAttempt}: ${lenses[operationAttempt - 2]} ${identity} This is a fresh editorial angle, not a lower QA standard.`;
+}
+
 export function buildDailyPrompt({ lane, publishDate, history = [], rssItems = [], weeklyHistory = [], recentSpotlightPeople = [],
-  verifiedQuote = null, buildContext = "", performanceFeedback = "" }) {
+  verifiedQuote = null, buildContext = "", performanceFeedback = "", operationAttempt = 1 }) {
   const laneGuidance = {
     monday: `Write a Monday post built around the verified quote supplied below.
 Use the exact quote and author once only. Do not alter, British-localise, paraphrase, repeat, retype, modernise, or "correct" any word, punctuation, dash, spelling, or \
@@ -110,7 +131,7 @@ Do not add notes before or after the JSON.`,
 Publish date: ${publishDate}
 
 Task:
-${laneGuidance[lane.key]}
+${laneGuidance[lane.key]}${recoveryAngleGuidance(operationAttempt, lane.key) ? "\n" + recoveryAngleGuidance(operationAttempt, lane.key) : ""}
 
 Audience evidence for opening style only (never factual source material):
 ${performanceFeedback || "No eligible recent audience evidence."}
@@ -163,7 +184,7 @@ export function buildAccountVariant(canonicalContent = "") {
   return String(canonicalContent || "");
 }
 
-export function buildQuizPrompt({ questionDate, answerDate, history = [], format = "standard" }) {
+export function buildQuizPrompt({ questionDate, answerDate, history = [], format = "standard", operationAttempt = 1 }) {
   const formatInstructions = {
     standard: "Use the standard knowledge-check format: ask one direct practical question, then four parallel A)–D) options.",
     scenario: "Use a short workplace scenario: begin with a realistic AI decision or problem, then ask what the best interpretation or action is, followed by four parallel A)–D) options.",
@@ -188,7 +209,7 @@ ${renderHistoryBlock(history)}
 
 Requirements:
 - Quiz format for this week: ${format}
-- ${formatInstructions}
+- ${formatInstructions}${recoveryAngleGuidance(operationAttempt, "quiz") ? "\n" + recoveryAngleGuidance(operationAttempt, "quiz") : ""}
 - Topic must be AI, machine learning, or computing literacy
 - Make the question feel clean, quick to read, genuinely answerable, and interesting enough to stop a social scroll
 - Prefer questions that test practical AI understanding rather than obscure trivia
@@ -248,7 +269,7 @@ function normaliseEbookDay(day) {
   return key;
 }
 
-export function buildEbookPostPrompt({ day, publishDate, featuredBook }) {
+export function buildEbookPostPrompt({ day, publishDate, featuredBook, operationAttempt = 1 }) {
   const dayKey = normaliseEbookDay(day);
   const dayLabel = dayKey.charAt(0).toUpperCase() + dayKey.slice(1);
   const dayGuidance = EBOOK_DAY_GUIDANCE[dayKey];
@@ -295,7 +316,7 @@ Featured book:
 ${renderFeaturedBookBlock(featuredBook)}
 
 Day angle:
-${dayGuidance}
+${dayGuidance}${recoveryAngleGuidance(operationAttempt, "ebook") ? "\n" + recoveryAngleGuidance(operationAttempt, "ebook") : ""}
 
 Output rules:
 - title: short internal label, max 80 characters
