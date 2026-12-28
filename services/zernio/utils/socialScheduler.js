@@ -3689,17 +3689,25 @@ async function buildAndScheduleEbookWeeklyImpl(options = {}) {
     const publishDate = addDays(weekStartDate, dayConfig.offset);
     let scheduledDateTime = resolveEbookScheduledDateTime(options, dayKey, publishDate);
     const imageUrl = featuredBook.coverArtUrl;
-    const slotClaim = await claimZernioSlot({
-      scope: `ebooks:${dayKey}`,
-      scheduledDateTime,
-      profileName,
-      accountId,
-      imageUrl,
-      dryRun,
-      apiKey,
-      force: options.force,
-      sourceIntentHash: buildIntentHash({ audienceIntent: EBOOK_CONFIG.audienceIntent, angle: `${featuredBook.title}:${dayKey}` }),
-    });
+    let slotClaim;
+    try {
+      slotClaim = await claimZernioSlot({
+        scope: `ebooks:${dayKey}`,
+        scheduledDateTime,
+        profileName,
+        accountId,
+        imageUrl,
+        dryRun,
+        apiKey,
+        force: options.force,
+        sourceIntentHash: buildIntentHash({ audienceIntent: EBOOK_CONFIG.audienceIntent, angle: `${featuredBook.title}:${dayKey}` }),
+      });
+    } catch (error) {
+      const failedPost = failedEbookPostResult({ dayKey, publishDate, scheduledDateTime, dryRun, profileName, error });
+      posts[dayKey] = failedPost;
+      warnings.push(...failedPost.warnings);
+      continue;
+    }
     scheduledDateTime = slotClaim.scheduledDateTime || scheduledDateTime;
 
     if (slotClaim.duplicatePrevented) {
@@ -4032,17 +4040,23 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
     force: options.force,
     sourceIntentHash: buildIntentHash({ audienceIntent: QUIZ_CONFIG.audienceIntent, angle: questionPublishDate }),
   });
-  const answerSlotClaim = await claimZernioSlot({
-    scope: "quiz:answer",
-    scheduledDateTime: answerDateTime,
-    profileName,
-    accountId,
-    imageUrl: answerImageUrl,
-    dryRun,
-    apiKey,
-    force: options.force,
-    sourceIntentHash: buildIntentHash({ audienceIntent: QUIZ_CONFIG.audienceIntent, angle: answerPublishDate }),
-  });
+  let answerSlotClaim;
+  try {
+    answerSlotClaim = await claimZernioSlot({
+      scope: "quiz:answer",
+      scheduledDateTime: answerDateTime,
+      profileName,
+      accountId,
+      imageUrl: answerImageUrl,
+      dryRun,
+      apiKey,
+      force: options.force,
+      sourceIntentHash: buildIntentHash({ audienceIntent: QUIZ_CONFIG.audienceIntent, angle: answerPublishDate }),
+    });
+  } catch (error) {
+    await releaseScheduleSlot(questionSlotClaim);
+    throw error;
+  }
   questionDateTime = questionSlotClaim.scheduledDateTime || questionDateTime;
   answerDateTime = answerSlotClaim.scheduledDateTime || answerDateTime;
 
