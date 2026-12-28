@@ -9,7 +9,7 @@ import {
   getMainPrompt,
   getOutroPromptFull,
 } from "./promptTemplates.js";
-import fetchFeedArticles from "./fetchFeeds.js";
+import { selectPodcastSources } from "./sourceSelection.js";
 import { putText, putJson, uploadPrivateText, putPrivateJson, buildR2Reference } from "../../shared/utils/r2-client.js";
 import { cleanTranscript } from "./textHelpers.js";
 import { calculateDuration } from "./durationCalculator.js";
@@ -17,7 +17,7 @@ import { getWeatherSummary } from "./getWeatherSummary.js";
 import getTuringQuote from "./getTuringQuote.js";
 import editAndFormat from "./editAndFormat.js";
 import chunkText from "./chunkText.js";
-import { prepareArticleSources } from "./articleSources.js";
+
 import { loadMainCheckpoint } from "./mainChunker.js";
 import { generateMainLongform } from "./mainChunker.js";
 import * as sessionCache from "./sessionCache.js";
@@ -100,7 +100,7 @@ export async function generateMain(sessionIdLike) {
   const saved = await loadMainCheckpoint(sessionMeta);
   const prepared = saved?.version === 2 && saved.articles?.length
     ? { articles: saved.articles, stats: saved.sourceStats }
-    : await prepareArticleSources((await fetchFeedArticles()).items, { sessionId: sessionMeta.sessionId });
+    : await selectPodcastSources(sessionMeta);
   const { articles, stats } = prepared;
   sessionMeta.sourceStats = stats;
 
