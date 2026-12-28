@@ -43,22 +43,67 @@ function publishedTimestamp(value) {
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
+// Scan markup structurally; never attempt to sanitize HTML with tag filters.
+function publicationTags(html) {
+  const text = String(html || "").slice(0, 500000);
+  const lower = text.toLowerCase();
+  const meta = [], scripts = [], times = [], links = [];
+  let index = 0, inHead = false;
+  while (index < text.length) {
+    const open = text.indexOf("<", index);
+    if (open < 0) break;
+    if (text.startsWith("<!--", open)) {
+      const end = text.indexOf("-->", open + 4);
+      index = end < 0 ? text.length : end + 3;
+      continue;
+    }
+    let close = open + 1, quote = "";
+    for (; close < text.length; close += 1) {
+      const ch = text[close];
+      if (quote) { if (ch === quote) quote = ""; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ">") break;
+    }
+    if (close >= text.length) break;
+    const raw = text.slice(open + 1, close).trim();
+    const name = raw.match(/^\/?\s*([a-z][a-z0-9-]*)\b/i)?.[1]?.toLowerCase();
+    const closing = raw.startsWith("/");
+    index = close + 1;
+    if (name === "head") { inHead = !closing; continue; }
+    if (!name || closing) continue;
+    const attr = attributes(raw);
+    if (["script", "style", "textarea", "title", "noscript", "template"].includes(name)) {
+      // HTML raw-text blocks end at the corresponding closing tag. Treat
+      // contents as opaque; JSON-LD alone is data parsed below, never executed.
+      const closeStart = lower.indexOf("</" + name, index);
+      const closeEnd = closeStart >= 0 ? text.indexOf(">", closeStart) : -1;
+      if (closeEnd < 0) break;
+      if (inHead && name === "script" && attr.type?.toLowerCase() === "application/ld+json") {
+        scripts.push(text.slice(index, closeStart));
+      }
+      index = closeEnd + 1;
+      continue;
+    }
+    if (inHead && name === "meta") meta.push(attr);
+    if (inHead && name === "link") links.push(attr);
+    if (name === "time" && attr.itemprop === "datePublished") times.push(attr);
+  }
+  return { meta, scripts, times, links };
+}
+
 // Trust only original article publication metadata and readable original prose.
 // A search snippet, modified timestamp, crawl date or date guessed from URL is insufficient.
 export function verifyNewsletterWebArticle(row, html, now) {
   const url = publisherUrl(row?.url);
   if (!url) return null;
-  const head = String(html || "").slice(0, 200000).match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] || "";
-  const cleanHead = head.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
-  const metas = [...cleanHead.matchAll(/<meta\b[^>]*>/gi)].map(m => attributes(m[0]));
-  const articleTitle = metas.find(a => a.property === "og:title")?.content?.trim();
-  const values = metas.filter(a => [ "article:published_time", "datePublished" ].includes(a.property || a.name || a.itemprop)).map(a => publishedTimestamp(a.content));
+  const { meta, scripts, times, links } = publicationTags(html);
+  const articleTitle = meta.find(a => a.property === "og:title")?.content?.trim();
+  const values = meta.filter(a => [ "article:published_time", "datePublished" ].includes(a.property || a.name || a.itemprop)).map(a => publishedTimestamp(a.content));
   // Article-specific JSON-LD is accepted only for the exact publisher page or
   // exact publisher headline. Ignore unrelated widgets, WebSite and WebPage records.
-  for (const script of head.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
-    if (attributes(script[1]).type?.toLowerCase() !== "application/ld+json") continue;
+  for (const script of scripts) {
     try {
-      const json = JSON.parse(script[2]);
+      const json = JSON.parse(script);
       const nodes = (Array.isArray(json) ? json : [json]).flatMap(x => Array.isArray(x?.["@graph"]) ? x["@graph"] : [x]);
       for (const node of nodes) {
         const types = Array.isArray(node?.["@type"]) ? node["@type"] : [node?.["@type"]];
@@ -72,14 +117,10 @@ export function verifyNewsletterWebArticle(row, html, now) {
   }
   // A source-marked publication <time> is explicit; generic timestamps,
   // updated fields and byline text are not reliable publication metadata.
-  const body = String(html || "").slice(0, 500000).replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
-  for (const tag of body.matchAll(/<time\b[^>]*>/gi)) {
-    const a = attributes(tag[0]);
-    if (a.itemprop === "datePublished" && a.datetime) values.push(publishedTimestamp(a.datetime));
-  }
+  for (const a of times) if (a.datetime) values.push(publishedTimestamp(a.datetime));
   const dates = [...new Set(values)];
   if (dates.length !== 1 || !dates[0] || !articleTitle || articleTitle.length > 300) return null;
-  const canonical = [...cleanHead.matchAll(/<link\b[^>]*>/gi)].map(m => attributes(m[0])).find(a => a.rel?.toLowerCase() === "canonical");
+  const canonical = links.find(a => a.rel?.toLowerCase() === "canonical");
   if (canonical?.href) {
     const verified = publisherUrl(canonical.href);
     if (!verified || canonicalStoryUrl(verified.href) !== canonicalStoryUrl(url.href)) return null;
