@@ -1082,7 +1082,7 @@ async function retainUnverifiedZernioPost(slotClaim, verification, expectedTarge
     expectedTargets,
     ...(slotClaim.approvedPayload ? { approvedPayload: slotClaim.approvedPayload,
       approvedPayloadSha256: slotClaim.approvedPayloadSha256, submissionPending: true } : {}),
-  });
+  }, { requireOwnedLease: Boolean(slotClaim.approvedPayload) });
 }
 
 export async function scheduleToZernio({
@@ -1298,13 +1298,19 @@ export async function scheduleToZernio({
   try {
     zernioResponse = await createPost(payload, apiKey, { idempotencySeed });
   } catch (error) {
-    const reconciled = await reconcileZernioDuplicateConflict({
-      error,
-      post,
-      scheduledDateTime: effectiveScheduledDateTime,
-      targetedAccounts,
-      apiKey,
-    });
+    let reconciled;
+    try {
+      reconciled = await reconcileZernioDuplicateConflict({
+        error, post, scheduledDateTime: effectiveScheduledDateTime, targetedAccounts, apiKey,
+      });
+    } catch (readError) {
+      const existingId = duplicateConflictPostId(error);
+      if (existingId && slotClaim?.approvedPayload) {
+        await retainUnverifiedZernioPost(slotClaim, { id: existingId, accepted: false,
+          expectedScheduledDateTime: effectiveScheduledDateTime }, payload.platforms);
+      }
+      throw readError;
+    }
     if (!reconciled) {
       const existingId = duplicateConflictPostId(error);
       if (existingId && slotClaim?.approvedPayload) {
