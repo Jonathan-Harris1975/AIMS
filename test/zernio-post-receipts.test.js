@@ -54,6 +54,7 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   let submitted = null;
   let loseResponse = false;
   let queueVisible = false;
+  let failRead = false;
   const accounts = expected.map((row) => ({ _id: row.accountId, platform: row.platform, isActive: true, canPost: true }));
   let postId = "exact-provider-post";
   const providerPost = () => ({ post: {
@@ -80,7 +81,8 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
       data = replay ? { existingPost: providerPost().post } : providerPost();
     } else if (path === "/posts/" + postId) {
       reads += 1;
-      data = providerPost();
+      if (failRead) { res.statusCode = 503; data = {}; }
+      else data = providerPost();
     } else res.statusCode = 404;
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(data || {}));
@@ -102,6 +104,10 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   const input = { scope: "daily:friday", scheduledDateTime: "2027-01-01 12:00", profileName: "General", accountId: "ALL", apiKey: "fixture" };
   const claim = await claimZernioSlot(input);
   assert.equal(claim.claimed, true);
+  const duplicateClaim = await claimZernioSlot(input);
+  assert.equal(duplicateClaim.claimed, false);
+  await releaseScheduleSlot(duplicateClaim);
+  assert.equal((await claimZernioSlot(input)).claimed, false);
   await assert.rejects(scheduleToZernio({ ...input, post: { content: "Distinct fixture caption", imageUrl: "https://images.jonathan-harris.online/test.png" },
     idempotencySeed: claim.key, slotClaim: claim }), { code: "zernio-schedule-reconciliation-required" });
   await releaseScheduleSlot(claim);
@@ -115,13 +121,17 @@ test("partial Zernio submission is retained and reconciled by GET, never by crea
   await flushStateWrites();
   await assert.rejects(claimZernioSlot({ ...input, force: true }), { code: "zernio-schedule-reconciliation-required" });
   assert.equal(reads, 3);
+  failRead = true;
+  await assert.rejects(claimZernioSlot(input), { code: "zernio-schedule-reconciliation-required", statusCode: 503, nonRetryable: false });
+  assert.equal(creates, 1);
+  failRead = false;
   complete = true;
   const recovered = await claimZernioSlot(input);
   assert.equal(recovered.claimed, false);
   assert.equal(recovered.existing.result.scheduleVerification.accepted, true);
   assert.equal(recovered.existing.result.scheduleVerification.targetReceipt.accounts.length, 2);
   assert.equal(creates, 1);
-  assert.equal(reads, 4);
+  assert.equal(reads, 5);
   // The same provider ID on an idempotent acknowledgement is not a newly
   // created row. It must not enter a caller's rollback set.
   replay = true;

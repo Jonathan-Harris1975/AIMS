@@ -223,6 +223,12 @@ export async function completeScheduleSlot(slotClaim, result = {}, { requireOwne
     return;
   }
   if (requireOwnedLease && !slotClaim.durableLease) throw new Error("A durable slot lease is required before provider submission.");
+  if (slotClaim.approvedPayload && !result.approvedPayload) {
+    if (approvedSchedulePayloadHash(slotClaim.approvedPayload) !== slotClaim.approvedPayloadSha256) {
+      throw new Error("Original approved checkpoint digest could not be verified.");
+    }
+    result = { ...result, approvedPayload: slotClaim.approvedPayload, approvedPayloadSha256: slotClaim.approvedPayloadSha256 };
+  }
   if (slotClaim.durableLease) {
     const completed = await completeDurableLease(slotClaim.durableLease, result);
     if (requireOwnedLease && !completed?.updated) throw new Error("Could not durably checkpoint the approved provider payload.");
@@ -261,7 +267,7 @@ function publicMediaUrl(value) {
   try {
     const url = new URL(value);
     return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password &&
-      ![...url.searchParams.keys()].some((key) => /^(?:token|sig|signature|key|password|cookie|auth|secret|x-amz-.+)$/i.test(key));
+      ![...url.searchParams.keys()].some((key) => /token|signature|password|cookie|secret|credential|auth|session|api[-_.]?key|access[-_.]?key|x-amz-|^sig$|^key$|^code$/i.test(key));
   } catch { return false; }
 }
 
@@ -280,13 +286,17 @@ export function approvedSchedulePayloadHash(payload) {
         (row.customContent === undefined || (typeof row.customContent === "string" && row.customContent.length <= 4000)) &&
         (row.platformSpecificData === undefined || (hasOnlyKeys(row.platformSpecificData, ["isAiGenerated"]) &&
           typeof row.platformSpecificData.isAiGenerated === "boolean"))) ||
-      (payload.mediaItems !== undefined && (!Array.isArray(payload.mediaItems) || payload.mediaItems.length > 1 ||
+      (payload.mediaItems !== undefined && (!Array.isArray(payload.mediaItems) || payload.mediaItems.length !== 1 ||
         !payload.mediaItems.every((item) => hasOnlyKeys(item, ["type", "url"]) && item.type === "image" && publicMediaUrl(item.url))))) {
     throw new Error("Approved public provider payload does not match the bounded submission contract.");
   }
   const json = JSON.stringify(payload);
   if (Buffer.byteLength(json) > 64 * 1024) throw new Error("Approved provider payload exceeds checkpoint size limit.");
   return createHash("sha256").update(json).digest("hex");
+}
+
+export function approvedSchedulePayloadMatches(payload, digest) {
+  try { return typeof digest === "string" && approvedSchedulePayloadHash(payload) === digest; } catch { return false; }
 }
 
 // This deliberately closes the ordinary create path before the provider POST.
@@ -308,7 +318,7 @@ export async function checkpointApprovedScheduleSubmission(slotClaim, approvedPa
 }
 
 export async function releaseScheduleSlot(slotClaim) {
-  if (!slotClaim?.key || slotClaim.retainProviderHandoff) return;
+  if (!slotClaim?.claimed || !slotClaim.key || slotClaim.retainProviderHandoff) return;
   if (slotClaim.durableLease) {
     await releaseDurableLease(slotClaim.durableLease, { reason: "zernio-schedule-not-confirmed" });
   }

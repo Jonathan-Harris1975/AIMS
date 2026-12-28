@@ -20,7 +20,7 @@ import { fetchPodcastPromoEpisode } from "./podcastRssFeed.js";
 import { resolvePodcastPromoDestination } from "../../podcast-growth/campaignLinks.js";
 import { getLaneHistory, getWeeklyTopicLedger, recordLaneSchedule, getQuizHistory, recordQuizSchedule, claimScheduleSlot, resetScheduleSlotClaim, completeScheduleSlot,
    releaseScheduleSlot, clearScheduleSlotClaim, checkpointApprovedScheduleSubmission, isRecentSpotlightPerson, getRecentSpotlightPeople,
-   recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource, readZernioStateFresh, buildScheduleSlotKey, approvedSchedulePayloadHash } from "./state.js";
+   recordSpotlightPerson, hasRecentSocialSource, recordUsedSocialSource, readZernioStateFresh, buildScheduleSlotKey, approvedSchedulePayloadMatches } from "./state.js";
 import { resolveProfile, inspectZernioTargeting, listPosts, getPost, createPost, deletePost, getZernioApiKey } from "./zernioClient.js";
 import { assessZernioPostTargets } from "./postReceipts.js";
 import { appendDailyHashtags, dailyCaptionBody, normaliseDailyHashtagCandidates, selectDailyHashtags } from "./dailyHashtags.js";
@@ -763,9 +763,12 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
   if (retained?.reconciliationRequired) {
     let id = retained.scheduleVerification?.id || null;
     let verification = { ...retained.scheduleVerification, accepted: false };
+    let readFailed = false;
     try {
-      if (!retained.approvedPayload || approvedSchedulePayloadHash(retained.approvedPayload) !== retained.approvedPayloadSha256) {
-        throw new Error("Original approved checkpoint is missing or does not match its digest.");
+      if (!approvedSchedulePayloadMatches(retained.approvedPayload, retained.approvedPayloadSha256)) {
+        const invalid = new Error("Original approved checkpoint is missing or does not match its digest.");
+        invalid.code = "zernio-approved-checkpoint-invalid";
+        throw invalid;
       }
       // No ID after a lost POST response is not permission to create or render
       // another post. Search only for the exact original approved public copy.
@@ -782,13 +785,14 @@ export async function claimZernioSlot({ scope, scheduledDateTime, profileName, a
         if (lookup.id === id) verification = lookup;
       }
     } catch (error) {
+      readFailed = error?.code !== "zernio-approved-checkpoint-invalid";
       warn("zernio.schedule.retained_readback_unverified", { scope, postId: id, code: error?.statusCode || null });
     }
     if (!verification.accepted) {
       const err = new Error("A prior provider submission may own this slot; exact approved evidence is not verified. No replacement was submitted.");
       err.code = "zernio-schedule-reconciliation-required";
-      err.statusCode = 409;
-      err.nonRetryable = true;
+      err.statusCode = readFailed ? 503 : 409;
+      err.nonRetryable = !readFailed;
       err.scheduleVerification = verification;
       throw err;
     }
@@ -996,15 +1000,23 @@ export function assessApprovedZernioPayload(response, payload, expectedScheduled
   const record = zernioPostRecord(response);
   const lookup = verifyZernioScheduleResponse(response, expectedScheduledDateTime, { observedExisting: true });
   const targetReceipt = assessZernioPostTargets(record, payload?.platforms || []);
-  const expectedMedia = [...new Set((payload?.mediaItems || []).map((item) => String(item.url || "").trim()).filter(Boolean))].sort();
-  const observedMedia = [...new Set(postMediaUrls(record))].sort();
+  const expectedMedia = (payload?.mediaItems || []).map((item) => String(item.url || "").trim()).sort();
+  // Some provider projections expose the same media in multiple fields. Compare each projection independently,
+  // preserving multiplicity rather than concatenating or deduplicating the entries.
+  const mediaProjections = [
+    Array.isArray(record?.mediaItems) ? record.mediaItems.map((item) => item?.url || item?.mediaUrl) : null,
+    Array.isArray(record?.mediaUrls) ? record.mediaUrls : null,
+    Array.isArray(record?.media) ? record.media.map((item) => item?.url || item?.mediaUrl) : null,
+  ].filter((projection) => projection !== null);
   const contentMatches = Boolean(payload?.content && record.content) && record.content === payload.content;
-  const mediaMatches = expectedMedia.length === observedMedia.length && expectedMedia.every((url, index) => url === observedMedia[index]);
+  const mediaMatches = (mediaProjections.length > 0 || expectedMedia.length === 0) && mediaProjections.every((projection) => {
+    const observed = projection.map((url) => String(url || "").trim()).sort();
+    return observed.length === expectedMedia.length && expectedMedia.every((url, index) => url === observed[index]);
+  });
   const variantsMatch = (payload?.platforms || []).every((expected) => {
-    if (!expected.customContent) return true;
     const row = (Array.isArray(record.platforms) ? record.platforms : []).find((part) => part.platform === expected.platform &&
       String(part.accountId?._id || part.accountId?.id || part.accountId) === String(expected.accountId));
-    return Boolean(row?.customContent) && row.customContent === expected.customContent;
+    return Boolean(row) && (row.customContent || record.content) === (expected.customContent || payload.content);
   });
   return { ...lookup, targetReceipt, contentMatches, mediaMatches, variantsMatch,
     accepted: lookup.accepted && lookup.matchesOriginalTime && targetReceipt.scheduled && contentMatches && mediaMatches && variantsMatch };
@@ -1076,6 +1088,9 @@ async function reconcileZernioDuplicateConflict({ error, post, scheduledDateTime
 async function retainUnverifiedZernioPost(slotClaim, verification, expectedTargets) {
   if (!slotClaim?.claimed || !verification?.id) return;
   slotClaim.retainProviderHandoff = true;
+  if (slotClaim.approvedPayload && !approvedSchedulePayloadMatches(slotClaim.approvedPayload, slotClaim.approvedPayloadSha256)) {
+    throw new Error("Original approved checkpoint digest could not be verified.");
+  }
   await completeScheduleSlot(slotClaim, {
     reconciliationRequired: true,
     scheduleVerification: { ...verification, accepted: false },
@@ -3126,7 +3141,7 @@ infrastructure grounded in this part's evidence.",
 
   if (!dryRun && apiKey) {
     for (const item of prepared) {
-      await scheduleToZernio({
+      item.preflight = await scheduleToZernio({
         post: item.post,
         scheduledDateTime: item.slot.scheduledDateTime,
         profileName,
@@ -3173,7 +3188,7 @@ infrastructure grounded in this part's evidence.",
           retainedPartMismatch = true;
           break;
         }
-        if (round < maxScheduleRounds) nextPending.push(item);
+        if (!error?.nonRetryable && round < maxScheduleRounds) nextPending.push(item);
         continue;
       }
       effectiveScheduledDateTime = slotClaim.scheduledDateTime || effectiveScheduledDateTime;
@@ -3185,7 +3200,12 @@ infrastructure grounded in this part's evidence.",
           ? appendSocialDisclosure(item.post.content, GENERATED_IMAGE_DISCLOSURE, ZERNIO_POST_MAX_CHARACTERS) : item.post.content;
         const recovered = slotClaim.reason === "same-slot-already-completed" && retained?.scheduleVerification?.accepted === true &&
           retained.scheduleVerification.targetReceipt?.scheduled === true && approved?.content &&
-          approved.content === approvedContent && approved.mediaItems?.some((media) => media.url === item.post.imageUrl);
+          approved.content === approvedContent && approved.mediaItems?.length === 1 && approved.mediaItems[0].url === item.post.imageUrl &&
+          approved.mediaItems[0].type === "image" && approvedSchedulePayloadMatches(approved, retained.approvedPayloadSha256) &&
+          normaliseScheduledTimestamp(approved.scheduledFor) === normaliseScheduledTimestamp(effectiveScheduledDateTime) &&
+          assessZernioPostTargets({ status: "scheduled", platforms: approved.platforms.map((part) => ({ ...part, status: "pending" })) },
+            item.preflight?.targeting?.targetedAccounts || []).hasExactTargets && approved.platforms.every((part) =>
+            (part.customContent || approved.content) === adaptSocialCopy(approvedContent, { platform: part.platform, laneKey: "weekly-mini-series" }));
         if (slotClaim.reason === "same-slot-already-completed" && !recovered) retainedPartMismatch = true;
         resultByIndex.set(item.index, {
           ...item.slot,
@@ -3307,7 +3327,11 @@ infrastructure grounded in this part's evidence.",
           retry: failure.retry,
           scheduleVerification: failure.scheduleVerification,
         });
-        if (round < maxScheduleRounds) nextPending.push(item);
+        if (error?.code === "zernio-schedule-reconciliation-required") {
+          retainedPartMismatch = true;
+          break;
+        }
+        if (!error?.nonRetryable && round < maxScheduleRounds) nextPending.push(item);
       }
     }
 
@@ -4060,7 +4084,7 @@ async function buildAndScheduleQuizSeriesImpl(options = {}) {
       sourceIntentHash: buildIntentHash({ audienceIntent: QUIZ_CONFIG.audienceIntent, angle: answerPublishDate }),
     });
   } catch (error) {
-    await releaseScheduleSlot(questionSlotClaim);
+    if (questionSlotClaim.claimed) await releaseScheduleSlot(questionSlotClaim);
     throw error;
   }
   questionDateTime = questionSlotClaim.scheduledDateTime || questionDateTime;

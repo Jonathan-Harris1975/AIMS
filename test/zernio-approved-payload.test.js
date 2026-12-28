@@ -18,10 +18,13 @@ const verify = (post) => assessApprovedZernioPayload({ existingPost: post }, pay
 
 test("idempotent replay requires exact approved copy, media, target variant, accounts and slot", () => {
   assert.equal(verify(record()).accepted, true);
+  assert.equal(verify({ ...record(), mediaUrls: [payload.mediaItems[0].url] }).accepted, true);
   for (const patch of [
     { content: "New copy after retry" },
     { content: "" },
     { mediaItems: [] },
+    { mediaItems: [...payload.mediaItems, ...payload.mediaItems] },
+    { mediaUrls: ["https://images.example.org/other.png"] },
     { mediaItems: [{ type: "image", url: "https://images.example.org/other.png" }] },
     { scheduledFor: "2027-01-01T12:01:00Z" },
     { platforms: record().platforms.slice(0, 1) },
@@ -46,6 +49,10 @@ test("approved checkpoint rejects credentials, unknown fields, signed media and 
   for (const patch of [
     { authorization: "Bearer fixture" }, { headers: { Authorization: "Bearer fixture" } }, { content: "x".repeat(4001) },
     { mediaItems: [{ type: "image", url: "https://images.example.org/approved.png?token=fixture" }] },
+    { mediaItems: [{ type: "image", url: "https://images.example.org/approved.png?access_token=fixture" }] },
+    { mediaItems: [{ type: "image", url: "https://images.example.org/approved.png?api_key=fixture" }] },
+    { mediaItems: [{ type: "image", url: "https://images.example.org/approved.png?client_secret=fixture" }] },
+    { mediaItems: [] },
     { mediaItems: [{ type: "image", url: "https://fixture:fixture@images.example.org/approved.png" }] },
     { platforms: [{ ...payload.platforms[0], apiKey: "fixture" }] },
   ]) assert.throws(() => approvedSchedulePayloadHash({ ...payload, ...patch }), /submission contract/);
