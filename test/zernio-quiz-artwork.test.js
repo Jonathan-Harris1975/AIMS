@@ -21,7 +21,9 @@ test("quiz images are stored in blogImages under zernio quiz prefix", async () =
     "utf8",
   );
 
-  assert.match(source, /uploadBuffer\("blogImages"/);
+  assert.match(source, /uploadApprovedSocialArtwork\(key, image, safeSession/);
+  const helper = await readFile(new URL("../services/artwork/createSocialArtwork.js", import.meta.url), "utf8");
+  assert.match(helper, /upload\("blogImages", key, image\.buffer, image\.mimeType\)/);
   assert.match(source, /zernio\/quiz\/\$\{safeSession\}-\$\{safeType\}\.png/);
 });
 
