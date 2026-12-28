@@ -55,7 +55,9 @@ async function withRoute(t, options, run) {
     OPENROUTER_API_KEY: testCredential("openrouter"), OPENROUTER_API_BASE: "https://openrouter.example/api/v1",
     AI_MODEL_AUDIT: "anthropic/claude-sonnet-test", AI_MODEL_HIGH_QUALITY: "anthropic/claude-sonnet-test",
     OPENROUTER_CLAUDE_SONNET_5: "anthropic/claude-sonnet-test", HEADROOM_ENABLED: "false",
-    ZERNIO_API_KEY: "", ASYNC_SERVICE_ROUTES_ALWAYS: "false", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "" };
+    ZERNIO_API_KEY: "", ASYNC_SERVICE_ROUTES_ALWAYS: "false", R2_ACCESS_KEY_ID: "", R2_SECRET_ACCESS_KEY: "",
+    ZERNIO_MINI_SERIES_BOOK_FALLBACK_ENABLED: options.bookFallbackEnabled ? "true" : "false",
+    FEATURED_BOOK_API_URL: "https://featured-book.example/featured-book.json" };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   t.after(() => {
@@ -66,8 +68,13 @@ async function withRoute(t, options, run) {
   });
   const searches = [];
   const prompts = [];
+  const bookRequests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     const { hostname } = new URL(url);
+    if (hostname === "featured-book.example") {
+      bookRequests.push(hostname);
+      return Response.json({ selection: {}, book: {} });
+    }
     const body = JSON.parse(init.body);
     if (hostname === "api.tavily.com") {
       searches.push(body);
@@ -101,7 +108,7 @@ async function withRoute(t, options, run) {
   const { default: router } = await import("../services/zernio/routes/social.js");
   const app = express().use(express.json()).use("/zernio", router);
   const post = (body = {}) => request(app).post("/zernio/mini-series/weekly").send({ dryRun: true, weekStartDate: week, ...body });
-  await run({ post, searches, prompts });
+  await run({ post, searches, prompts, bookRequests });
 }
 
 test("weekly route dry run recovers once and drafts three distinct sourced parts without scheduling", async (t) => {
@@ -292,4 +299,18 @@ test("one bounded corroboration search can recover a single-publisher fallback",
   assert.equal(result.corroboration, "found");
   assert.equal(independentMiniSeriesPublishers(result.sourceItems), 2);
   assert.equal(result.sourceItems[1].link, "https://oecd.org/corroboration");
+});
+
+test("actual weekly route reports canonical no-work when book fallback identity is unavailable", async (t) => {
+  await withRoute(t, { rejectResearch: () => true, bookFallbackEnabled: true }, async ({ post, searches, prompts, bookRequests }) => {
+    const { body } = await post();
+    assert.equal(body.ok, false);
+    assert.equal(body.outcome, "no-suitable-topic");
+    assert.equal(body.reason, "mini-series-no-suitable-topic");
+    assert.equal(body.scheduledCount, 0);
+    assert.equal(searches.length, 2);
+    assert.equal(prompts.length, 2);
+    assert.equal(bookRequests.length, 1);
+    assert.equal(body.researchAttempts.at(-1).reason, "verified-weekly-manuscript-unavailable");
+  });
 });
