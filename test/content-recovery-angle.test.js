@@ -61,3 +61,21 @@ test("partial quiz cannot generate new question or answer before reconciliation"
   assert.match(body, /zernio-quiz-partial-pair-reconciliation-required/);
   assert.match(body, /err\.nonRetryable = true/);
 });
+
+test("interrupted recovery carries only untouched valid contexts, never uncertain or resumed work", () => {
+  const context = { "newsletter-generate": { kind: "repair-service-unavailable",
+    defectCodes: ["missing_actionable_takeaway", "unknown-private-code"] },
+    "zernio-monday": { kind: "editorial-rejection" }, "zernio-thursday": { kind: "editorial-rejection" },
+    "zernio-quiz": { kind: "editorial-rejection" }, "untrusted": { kind: "editorial-rejection" } };
+  const recovered = previousContentRecoveryContexts({
+    contentRecoveryContexts: context,
+    currentTask: { name: "zernio-monday" },
+    resumeResults: [{ name: "zernio-thursday", ok: true }],
+    results: [{ name: "zernio-quiz", ok: false, error: "dispatch timeout" }],
+  });
+  assert.deepEqual(recovered, { "newsletter-generate": { kind: "repair-service-unavailable",
+    defectCodes: ["missing_actionable_takeaway"] } });
+  assert.deepEqual(previousContentRecoveryContexts({
+    contentRecoveryContexts: context, results: [{ name: "newsletter-generate", ok: true }],
+  })["newsletter-generate"], undefined);
+});
