@@ -3,7 +3,7 @@ import { claimDurableLease, releaseDurableLease } from '../shared/utils/durableL
 import { listKdpEbooks } from './catalogue.js';
 import { readKdpMetadataSnapshot, persistKdpMetadata } from './storage.js';
 import { syncBookMetadata, syncAllBookMetadata } from './engine/kdpMetadata.ts';
-import { publishGuardedUkKindlePrice, KdpGuardedPricePreflightError } from './engine/kdpPricingUpdate.ts';
+import { publishGuardedMarketplaceKindlePrice, KdpGuardedPricePreflightError } from './engine/kdpPricingUpdate.ts';
 import { isCompleteKdpMetadataSnapshot } from './engine/metadataStore.ts';
 import { auditPublicCatalogue } from './publicListingAudit.js';
 import { currentKdpPrice } from './metadataValues.js';
@@ -112,7 +112,7 @@ export async function reconcileRoyaltyFloor({
   save = (key, record) => putPrivateJson('kdp', key, record),
   snapshot = readKdpMetadataSnapshot, catalogue = listKdpEbooks,
   refreshSnapshot = syncAllBookMetadata, persistSnapshot = persistKdpMetadata,
-  sync = syncBookMetadata, publish = publishGuardedUkKindlePrice, audit = auditPublicCatalogue,
+  sync = syncBookMetadata, publish = publishGuardedMarketplaceKindlePrice, audit = auditPublicCatalogue,
   claim = claimDurableLease, release = releaseDurableLease,
 } = {}) {
   let plan;
@@ -191,6 +191,16 @@ export async function reconcileRoyaltyFloor({
             actual === null || actual < price.floor || actual !== price.price) {
           results.push({ titleId: row.titleId, status: 'awaiting_public_price' }); continue;
         }
+        const usConversion = entry.linkedConversions?.find(row => row.marketplace === 'US');
+        if (usConversion) {
+          const us = (await audit([book], { marketplace: 'US' }))?.listings?.[0]?.publicListing;
+          const usPrice = us?.data?.price;
+          if (us?.status !== 'captured' || us.data?.asin !== row.asin ||
+              us.data?.priceSource !== 'kindle_price_element' || !/^\$\s*\d+(?:\.\d{1,2})?$/.test(usPrice || '') ||
+              parseKdpPriceMinorUnits(usPrice) !== usConversion.afterMinor) {
+            results.push({ titleId: row.titleId, status: 'awaiting_public_us_price' }); continue;
+          }
+        }
         entry.status = 'verified'; entry.verifiedAt = now().toISOString();
         entry.verifiedMinor = actual; await persist();
         results.push({ titleId: row.titleId, status: 'verified' });
@@ -257,7 +267,7 @@ export async function reconcileRoyaltyFloor({
             ledger.lastSubmissionAt = now().toISOString();
             await persist();
             try {
-              const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title,
+              const outcome = await publish({ titleId: row.titleId, asin: row.asin, title: current.title, homeMarketplace: current.homeMarketplace,
                 previousMinor: price.price, targetMinor: price.floor,
                 recordLinkedConversions: async conversions => {
                   ledger.entries[row.titleId].linkedConversions = conversions;
