@@ -661,3 +661,49 @@ test('ambiguous US publication never falls back or submits twice', async () => {
     error => error.code === 'pricing_submission_uncertain')
   assert.deepEqual(f.events, ['navigate', 'USD', 'durable', 'publish'])
 })
+
+test('US primary and UK linked labels are recognised from exact visible provider DOM rows', async () => {
+  const f = dualFixture()
+  const originalUsePage = f.deps.usePage
+  f.deps.usePage = fn => originalUsePage(page => {
+    const evaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script !== 'function') return evaluate(script)
+      const control = (market, label) => {
+        const node = { innerText: label, getClientRects: () => [{}], contains: () => false }
+        const field = { name: `data[digital][channels][amazon][${market}][price_vat_inclusive]`,
+          type: 'text', getClientRects: () => [{}], matches: () => false, readOnly: false,
+          closest: () => ({ innerText: 'Currency ' + label,
+            querySelectorAll: selector => selector === '*' ? [node] : [field] }) }
+        return field
+      }
+      const controls = [
+        control('US', 'All marketplaces are based on this price.'),
+        control('UK', 'Based on Amazon.com'),
+      ]
+      return vm.runInNewContext(`(${script})()`, {
+        document: { querySelectorAll: () => controls },
+        getComputedStyle: () => ({ visibility: 'visible' }),
+      })
+    }
+    return fn(page)
+  })
+  assert.equal((await publishGuardedMarketplaceKindlePrice(f.intent, f.deps)).published, true)
+  assert.deepEqual(f.events, ['navigate', 'USD', 'durable', 'publish'])
+})
+
+test('alternate route refuses a changed persisted baseline even if the UK price is unchanged', async () => {
+  const f = dualFixture({ linked: false })
+  const originalUsePage = f.deps.usePage
+  f.deps.usePage = fn => originalUsePage(page => {
+    const evaluate = page.evaluate
+    page.evaluate = async script => {
+      const result = await evaluate(script)
+      if (typeof script !== 'function' && f.events.filter(x => x === 'navigate').length === 2) result.prices.DE = '7.49'
+      return result
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedMarketplaceKindlePrice(f.intent, f.deps), error => error.code === 'pricing_basis_changed')
+  assert.deepEqual(f.events, ['navigate', 'navigate'])
+})
