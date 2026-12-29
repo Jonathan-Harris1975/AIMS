@@ -20,6 +20,19 @@ Use the latest API version. Store the two values as Koyeb secrets and bind
 credentials or paste them into issue comments, logs, or chat. Confirm the partner
 API has no account-specific fee before binding credentials.
 
+The existing AIMS Koyeb secret references are:
+
+```env
+IMPACT_ACCOUNT_SID={{ secret.Impact_Account_SID }}
+IMPACT_AUTH_TOKEN={{ secret.Impact_Auth_Token }}
+```
+
+The owner-authorised activation release binds only these references via the protected
+Koyeb deployment watch. Its runtime probe reports configuration and catalogue counts,
+not credentials or tracking URLs. Successful programme and link creation receipts
+provide separate API authentication evidence; the scheduled worker drains the queue
+in bounded batches.
+
 `AFFILIATE_SYNC_ENABLED=true` enables the bounded periodic worker. AIMS can
 reconcile new KDP book records once per day without Impact credentials. With
 credentials, each run discovers the active Udemy programme, verifies deep-link
