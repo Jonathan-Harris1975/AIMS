@@ -339,3 +339,29 @@ test('Monday royalty preflight cap is three and unknown publish outcomes stop fu
     assert.equal(report.kdpWritesPerformed, false);
   }
 });
+
+test('a USD-primary correction requires durable USD evidence and verified public prices in both currencies', async () => {
+  const h = harness({ current: book({ homeMarketplace: 'Amazon.com' }), publishResult: async request => {
+    assert.equal(request.homeMarketplace, 'Amazon.com');
+    await request.recordLinkedConversions([{ marketplace: 'US', beforeMinor: 712, afterMinor: 899, providerPricingMode: 'primary' }]);
+    return { published: true, errors: [] };
+  } });
+  await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(h.saved.get('pricing/royalty-floor/ledger.json').entries[titleId].linkedConversions[0].afterMinor, 899);
+  h.advance(5 * 3600000);
+  h.setSync(book({ prices: { UK: '6.47', US: '8.99' }, listPriceUsd: '8.99' }));
+  let usPrice = '$7.12';
+  const markets = [];
+  h.deps.audit = async (_, { marketplace }) => {
+    markets.push(marketplace);
+    return { listings: [{ publicListing: { status: 'captured', data: { asin, priceSource: 'kindle_price_element',
+      price: marketplace === 'US' ? usPrice : '£6.47' } } }] };
+  };
+  const pending = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(pending.results[0].status, 'awaiting_public_us_price');
+  assert.deepEqual(markets, ['UK', 'US']);
+  usPrice = '$8.99';
+  const accepted = await reconcileRoyaltyFloor({ ...h.deps, dryRun: false });
+  assert.equal(accepted.results[0].status, 'verified');
+  assert.equal(h.events.filter(event => event === 'publish').length, 1);
+});
