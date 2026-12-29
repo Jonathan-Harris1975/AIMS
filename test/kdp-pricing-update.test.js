@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
-import { KdpGuardedPricePreflightError, pricingApplied, publishGuardedUkKindlePrice } from '../services/kdp/engine/kdpPricingUpdate.ts'
+import { KdpGuardedPricePreflightError, pricingApplied, publishGuardedMarketplaceKindlePrice, publishGuardedUkKindlePrice } from '../services/kdp/engine/kdpPricingUpdate.ts'
 import { normalizeBookMetadata } from '../services/kdp/engine/metadataStore.ts'
 
 function book(overrides = {}) {
@@ -590,4 +590,120 @@ test('visible exact mode labels in a unique semantic row permit only documented 
       assert.equal(p.clicks(), 0)
     }
   }
+})
+
+function dualFixture({ homeMarketplace = 'Amazon.com', linked = true, foreignDrift = false, lostResponse = false } = {}) {
+  const intent = { titleId: 'A123456789012', asin: 'B012345678', previousMinor: 499, targetMinor: 647, homeMarketplace }
+  const events = []
+  const baseline = { asin: intent.asin, royaltyPlan: '70_PERCENT', fileSizeKb: '400',
+    prices: { UK: '4.99', US: '5.99', USD: '5.99', DE: '6.49', AU: '9.99', BR: '29.99', CA: '9.99',
+      ES: '6.49', FR: '6.49', IN: '499', IT: '6.49', JP: '1000', MX: '129.00', NL: '6.49' } }
+  const controls = [
+    { marketplace: 'US', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: linked ? 'primary' : 'unverified' },
+    { marketplace: 'UK', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: linked ? 'linked_us' : 'unverified' },
+    { marketplace: 'DE', count: 1, visible: true, editable: true, disabled: false, providerPricingMode: 'unverified' },
+  ]
+  let state, url
+  const page = { url: () => url, waitForFunction: async () => {}, waitForTimeout: async () => {},
+    evaluate: async script => structuredClone(typeof script === 'function' ? controls : state) }
+  intent.recordLinkedConversions = async rows => {
+    assert.equal(events.includes('publish'), false)
+    events.push('durable')
+    assert.equal(rows.find(row => row.marketplace === 'US')?.afterMinor, Math.round(Number(state.prices.US) * 100))
+  }
+  const deps = { usePage: fn => fn(page), navigate: async (_, dest) => {
+    events.push('navigate'); state = structuredClone(baseline); url = dest; return { ok: () => true }
+  }, fill: async (_, format, changes) => {
+    const currency = Object.keys(changes.prices)[0]
+    events.push(currency)
+    if (currency === 'USD') {
+      state.prices.US = state.prices.USD = changes.prices.USD
+      state.prices.UK = (Math.round(Number(changes.prices.USD) * 100 * 499 / 599) / 100).toFixed(2)
+      if (foreignDrift) state.prices.DE = '7.99'
+    } else state.prices.UK = changes.prices.GBP
+    return { filled: ['prices'], skipped: [] }
+  }, prepareSubmit: async () => async () => {
+    events.push('publish')
+    if (lostResponse) throw new Error('lost response')
+  }, pageErrors: async () => [] }
+  return { intent, deps, events }
+}
+
+test('US-primary route verifies converted UK floor and records exact USD before one publish', async () => {
+  const f = dualFixture()
+  const result = await publishGuardedMarketplaceKindlePrice(f.intent, f.deps)
+  assert.equal(result.published, true)
+  assert.deepEqual(f.events, ['navigate', 'USD', 'durable', 'publish'])
+  assert.equal(result.linkedConversions[0].marketplace, 'US')
+})
+
+test('unverified US linkage falls back to a fresh GBP route without USD edits', async () => {
+  const f = dualFixture({ linked: false })
+  assert.equal((await publishGuardedMarketplaceKindlePrice(f.intent, f.deps)).published, true)
+  assert.deepEqual(f.events, ['navigate', 'navigate', 'GBP', 'publish'])
+})
+
+test('UK-first hint falls back to US only after explicit linked UK detection', async () => {
+  const f = dualFixture({ homeMarketplace: 'Amazon.co.uk' })
+  assert.equal((await publishGuardedMarketplaceKindlePrice(f.intent, f.deps)).published, true)
+  assert.deepEqual(f.events, ['navigate', 'navigate', 'USD', 'durable', 'publish'])
+})
+
+test('US preview refuses unverified foreign drift and never overrides explicitly linked UK', async () => {
+  const f = dualFixture({ foreignDrift: true })
+  await assert.rejects(publishGuardedMarketplaceKindlePrice(f.intent, f.deps), KdpGuardedPricePreflightError)
+  assert.deepEqual(f.events, ['navigate', 'USD', 'navigate'])
+})
+
+test('ambiguous US publication never falls back or submits twice', async () => {
+  const f = dualFixture({ lostResponse: true })
+  await assert.rejects(publishGuardedMarketplaceKindlePrice(f.intent, f.deps),
+    error => error.code === 'pricing_submission_uncertain')
+  assert.deepEqual(f.events, ['navigate', 'USD', 'durable', 'publish'])
+})
+
+test('US primary and UK linked labels are recognised from exact visible provider DOM rows', async () => {
+  const f = dualFixture()
+  const originalUsePage = f.deps.usePage
+  f.deps.usePage = fn => originalUsePage(page => {
+    const evaluate = page.evaluate
+    page.evaluate = async script => {
+      if (typeof script !== 'function') return evaluate(script)
+      const control = (market, label) => {
+        const node = { innerText: label, getClientRects: () => [{}], contains: () => false }
+        const field = { name: `data[digital][channels][amazon][${market}][price_vat_inclusive]`,
+          type: 'text', getClientRects: () => [{}], matches: () => false, readOnly: false,
+          closest: () => ({ innerText: 'Currency ' + label,
+            querySelectorAll: selector => selector === '*' ? [node] : [field] }) }
+        return field
+      }
+      const controls = [
+        control('US', 'All marketplaces are based on this price.'),
+        control('UK', 'Based on Amazon.com'),
+      ]
+      return vm.runInNewContext(`(${script})()`, {
+        document: { querySelectorAll: () => controls },
+        getComputedStyle: () => ({ visibility: 'visible' }),
+      })
+    }
+    return fn(page)
+  })
+  assert.equal((await publishGuardedMarketplaceKindlePrice(f.intent, f.deps)).published, true)
+  assert.deepEqual(f.events, ['navigate', 'USD', 'durable', 'publish'])
+})
+
+test('alternate route refuses a changed persisted baseline even if the UK price is unchanged', async () => {
+  const f = dualFixture({ linked: false })
+  const originalUsePage = f.deps.usePage
+  f.deps.usePage = fn => originalUsePage(page => {
+    const evaluate = page.evaluate
+    page.evaluate = async script => {
+      const result = await evaluate(script)
+      if (typeof script !== 'function' && f.events.filter(x => x === 'navigate').length === 2) result.prices.DE = '7.49'
+      return result
+    }
+    return fn(page)
+  })
+  await assert.rejects(publishGuardedMarketplaceKindlePrice(f.intent, f.deps), error => error.code === 'pricing_basis_changed')
+  assert.deepEqual(f.events, ['navigate', 'navigate'])
 })
