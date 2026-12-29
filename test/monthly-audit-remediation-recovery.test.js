@@ -16,7 +16,7 @@ test.afterEach(()=>{globalThis.fetch=originalFetch;
 });
 
 test('a 202 payload cannot overwrite the locally controlled pending status',async()=>{
-  Object.assign(process.env,{CONTENT_AUDIT_TRIGGER_RAMS:'true',RAMS_API_KEY:'test-key',RAMS_BASE_URL:'https://rams.test'});
+  Object.assign(process.env,{CONTENT_AUDIT_TRIGGER_RAMS:'true',RAMS_API_KEY:'test-key',RAMS_BASE_URL:'http://rams.static-helaina.internal:8000',RAMS_PRIVATE_MESH:'true'});
   globalThis.fetch=async()=>new Response(JSON.stringify({status:'accepted',ok:true,runId:'run-1'}),{status:202});
   const result=await dispatch.dispatchContentAuditToRams({sessionId:'source-1',auditJsonKey:'audits/content-master/2026-11/source-1/content-audit.json'});
   assert.equal(result.status,'awaiting-remediation');
@@ -34,6 +34,7 @@ test('unresolved audit parents survive TTL while ordinary completed jobs expire'
 });
 
 test('website retry retains evidence while remediation is pending and child callbacks cannot restart reports',async()=>{
+  Object.assign(process.env,{RAMS_BASE_URL:'http://rams.static-helaina.internal:8000',RAMS_PRIVATE_MESH:'true'});
   const sessionId='website-pending-retry';
   store.beginJob(website.WEBSITE_PIPELINE_JOB_TYPE,sessionId,{
     phase:'awaiting-remediation',sourceStageHealth:{ok:true},synthesisState:'Complete',
@@ -52,7 +53,7 @@ test('website retry retains evidence while remediation is pending and child call
 });
 
 test('permanent completion probe errors fail content parent and cannot resurrect it',async()=>{
-  Object.assign(process.env,{RAMS_API_KEY:'test-key',RAMS_BASE_URL:'https://rams.test'});
+  Object.assign(process.env,{RAMS_API_KEY:'test-key',RAMS_BASE_URL:'http://rams.static-helaina.internal:8000',RAMS_PRIVATE_MESH:'true'});
   const type=content.asyncAuditJobType('content-master');
   store.beginJob(type,'content-probe-failure',{phase:'awaiting-remediation',
     result:{ok:true,remediationPending:true,ramsDispatch:{runId:'run-1'}}});
