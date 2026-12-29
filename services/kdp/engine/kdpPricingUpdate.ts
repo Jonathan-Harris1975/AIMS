@@ -147,7 +147,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       const isLinkedUk = (label: string) => /^Based on Amazon\.co\.uk$/i.test(label)
       const isLinkedUs = (label: string) => /^Based on Amazon\.com$/i.test(label)
       const isLinkedOther = (label: string) => /^Based on Amazon\.(?:com(?:\.au|\.br|\.mx)?|ca|de|es|fr|in|it|co\.jp|nl)$/i.test(label)
-      const knownLabel = (label: string) => isPrimary(label) || isLinkedUk(label) || isLinkedOther(label)
+      const knownLabel = (label: string) => isPrimary(label) || isLinkedUk(label) || isLinkedUs(label) || isLinkedOther(label)
       // Read an exact visible label even when an adjacent inline element
       // joins its rendered line to the price text. Only the smallest matching
       // visible node counts; multiple sibling labels remain ambiguous.
