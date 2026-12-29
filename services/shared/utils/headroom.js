@@ -4,6 +4,7 @@
 // ============================================================
 
 import { info, warn } from "../../../logger.js";
+import { headroomConfigurationIssue } from "./headroomOrigin.js";
 
 const DEFAULT_ROUTES = Object.freeze([
   "intro",
@@ -292,6 +293,8 @@ export async function compressForOpenRouter({ routeName, routeKey, model, messag
   const targetRatio = finiteNumber(process.env.HEADROOM_TARGET_RATIO, 0.70, { min: 0.05, max: 1 });
   const protectRecent = Math.floor(finiteNumber(process.env.HEADROOM_PROTECT_RECENT, 1, { min: 0 }));
   const token = getBearerToken();
+  const configurationIssue = headroomConfigurationIssue(process.env, endpoint, token);
+  if (configurationIssue) return skip(configurationIssue, original, { inputChars });
   const headers = { "Content-Type": "application/json" };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -315,7 +318,7 @@ export async function compressForOpenRouter({ routeName, routeKey, model, messag
   try {
     const response = await fetchWithTimeout(
       endpoint,
-      { method: "POST", headers, body: JSON.stringify(body) },
+      { method: "POST", headers, body: JSON.stringify(body), redirect: "error" },
       { timeoutMs, signal }
     );
 

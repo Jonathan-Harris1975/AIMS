@@ -112,6 +112,21 @@ jobs:
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify trusted CA selection with and without a runner secret
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cp /etc/ssl/certs/ca-certificates.crt "$work/pinned"
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 -subj '/CN=synthetic-runner-ca' \
+            -keyout "$work/fixture.key" -out "$work/runner" 2>/dev/null
+          sh headroom/select-build-ca.sh "$work/selected" "$work/pinned" "$work/absent"
+          cmp "$work/pinned" "$work/selected"
+          sh headroom/select-build-ca.sh "$work/selected" "$work/pinned" "$work/runner"
+          cmp "$work/runner" "$work/selected"
+          printf 'invalid CA' > "$work/invalid"
+          if sh headroom/select-build-ca.sh "$work/selected" "$work/pinned" "$work/invalid"; then exit 1; fi
+          test ! -e "$work/absent"
       - name: Build Headroom companion image
         # Isolate package retrieval from the host network interception path;
         # retain signed apt metadata and the hardened runtime checks.
