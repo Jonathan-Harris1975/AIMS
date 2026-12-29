@@ -429,7 +429,11 @@ function malformedPollFixture() {
     async putBuffer() { assert.fail("Malformed record must never create raw object storage"); },
   }};
   context.quarantineService = new CommsHubQuarantineService({ context });
-  const malformed = { id: "broken-share", direction: "incoming", message: "", attachments: [{ id: "share-id", type: "share", diagnostic: "private-raw-value", url: {} }], createdAt: "2026-12-28T23:40:00.000Z" };
+  const malformed = {
+    id: "broken-share", direction: "incoming", message: "",
+    attachments: [{ id: "share-id", type: "share", diagnostic: "private-raw-value", url: {} }],
+    createdAt: "2026-12-28T23:40:00.000Z",
+  };
   const common = { family: "meta", platform: "instagram", conversation: { id: "thread", accountId: "account", participantId: "person" }, context, freshSince: "2026-12-28T23:31:00.000Z" };
   return { d1, context, malformed, common };
 }
