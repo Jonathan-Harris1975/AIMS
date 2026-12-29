@@ -5,6 +5,9 @@
 # receives the current signed security repository packages at build time.
 # The final image contains no build toolchain and runs as an unprivileged user.
 ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+# The same pinned official Node/Alpine image already used by AIMS supplies the
+# public CA bundle for builders without an explicit trusted runner CA.
+ARG CA_BUNDLE_IMAGE=node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 ARG PYTHON_VERSION=3.14.8
 ARG PYTHON_SHA256=c2215904f02b175596dc49351585104f4bc20341e1c47378b26a2c274360ce73
 ARG PIP_VERSION=26.2.1
@@ -15,7 +18,18 @@ ARG FILELOCK_VERSION=4.2.1
 # FastAPI 0.165.1 telemetry passes readiness with OpenTelemetry 1.45.3;
 # 1.46.0 breaks get_logger at runtime. Retain the known-good pin until verified.
 
-FROM ${UBUNTU_IMAGE} AS python-build
+FROM ${CA_BUNDLE_IMAGE} AS ca-bundle
+
+FROM ${UBUNTU_IMAGE} AS apt-trust
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /tmp/headroom-pinned-ca.crt
+COPY headroom/select-build-ca.sh /tmp/select-build-ca.sh
+# Verify the no-secret branch before any network operation. This exact same
+# selector is used in both the build and runtime signed-package installation.
+RUN /bin/sh /tmp/select-build-ca.sh /tmp/headroom-fallback-test.crt /tmp/headroom-pinned-ca.crt /nonexistent-runner-ca \
+ && cmp /tmp/headroom-pinned-ca.crt /tmp/headroom-fallback-test.crt \
+ && rm /tmp/headroom-fallback-test.crt
+
+FROM apt-trust AS python-build
 ARG PYTHON_VERSION
 ARG PYTHON_SHA256
 ARG PIP_VERSION
@@ -27,16 +41,15 @@ ARG FILELOCK_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 # Bounded retries absorb transient archive connection failures; fail closed
 # if any signed index cannot be fetched rather than using stale metadata.
-RUN --mount=type=secret,id=runner_ca,required=true \
- cp /run/secrets/runner_ca /tmp/headroom-runner-ca.crt \
- && chmod 0644 /tmp/headroom-runner-ca.crt \
+RUN --mount=type=secret,id=runner_ca,required=false \
+ /bin/sh /tmp/select-build-ca.sh /tmp/headroom-runner-ca.crt /tmp/headroom-pinned-ca.crt /run/secrets/runner_ca \
  && sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources \
  && apt-get -o Acquire::https::CaInfo=/tmp/headroom-runner-ca.crt -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update \
  && apt-get -o Acquire::https::CaInfo=/tmp/headroom-runner-ca.crt install -y --no-install-recommends \
       build-essential ca-certificates curl pkg-config \
       libbz2-dev libffi-dev libexpat1-dev liblzma-dev libncursesw6 \
       libreadline-dev libsqlite3-dev libssl-dev uuid-dev zlib1g-dev \
- && rm -f /tmp/headroom-runner-ca.crt \
+ && rm -f /tmp/headroom-runner-ca.crt /tmp/headroom-pinned-ca.crt /tmp/select-build-ca.sh \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
@@ -73,13 +86,12 @@ RUN /usr/local/bin/python3.14 -m venv /opt/headroom \
  && rm -f /usr/local/bin/pip /usr/local/bin/pip3 /usr/local/bin/pip3.14 /usr/local/bin/python3.14-config \
  && rm -rf /usr/local/include /usr/local/share /usr/local/lib/pkgconfig
 
-FROM ${UBUNTU_IMAGE} AS headroom-runtime
+FROM apt-trust AS headroom-runtime
 ENV DEBIAN_FRONTEND=noninteractive
 # Bounded retries absorb transient archive connection failures; fail closed
 # if any signed index cannot be fetched rather than using stale metadata.
-RUN --mount=type=secret,id=runner_ca,required=true \
- cp /run/secrets/runner_ca /tmp/headroom-runner-ca.crt \
- && chmod 0644 /tmp/headroom-runner-ca.crt \
+RUN --mount=type=secret,id=runner_ca,required=false \
+ /bin/sh /tmp/select-build-ca.sh /tmp/headroom-runner-ca.crt /tmp/headroom-pinned-ca.crt /run/secrets/runner_ca \
  && sed -i 's|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources \
  && apt-get -o Acquire::https::CaInfo=/tmp/headroom-runner-ca.crt -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update \
   && apt-get -o Acquire::https::CaInfo=/tmp/headroom-runner-ca.crt upgrade -y --no-install-recommends \
@@ -88,7 +100,7 @@ RUN --mount=type=secret,id=runner_ca,required=true \
       ca-certificates passwd libbz2-1.0 libexpat1 libffi8 libgcc-s1 \
       libgomp1 liblzma5 libncursesw6 libreadline8 libsqlite3-0 \
       libssl3t64 libstdc++6 libuuid1 zlib1g \
- && rm -f /tmp/headroom-runner-ca.crt \
+ && rm -f /tmp/headroom-runner-ca.crt /tmp/headroom-pinned-ca.crt /tmp/select-build-ca.sh \
  && rm -rf /var/lib/apt/lists/* \
  && rm -f /usr/bin/pebble \
  && groupadd --gid 10001 nonroot \

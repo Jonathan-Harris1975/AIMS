@@ -1,5 +1,6 @@
 import { ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { getDurableStateBucketName } from "../utils/durableStateEnv.js";
+import { headroomConfigurationIssue } from "../utils/headroomOrigin.js";
 
 const cache = new Map();
 
@@ -72,7 +73,9 @@ export async function probeHeadroom({ env = process.env, fetchImpl = globalThis.
     .replace(/\/+$/, "")
     .replace(/\/v1\/compress$/i, "")
     .replace(/\/v1$/i, "");
-  const token = clean(env.HEADROOM_API_KEY) || clean(env.HEADROOM_PROXY_TOKEN);
+  const token = clean(env.HEADROOM_PROXY_TOKEN) || clean(env.HEADROOM_API_KEY);
+  const configurationIssue = headroomConfigurationIssue(env, configuredBase, token);
+  if (configurationIssue) return { ok: false, configured: true, detail: configurationIssue };
 
   return withCache(`headroom:${root}`, ttlMs, force, async () => {
     const controller = new AbortController();
@@ -85,7 +88,7 @@ export async function probeHeadroom({ env = process.env, fetchImpl = globalThis.
     }
     try {
       const response = await fetchImpl(`${root}/readyz`, {
-        method: "GET",
+        method: "GET", redirect: "error",
         headers,
         signal: controller.signal,
       });

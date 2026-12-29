@@ -118,11 +118,6 @@ jobs:
           koyeb services update "$KOYEB_SERVICE" \
             --env 'OPENROUTER_MASTER_KEY={{secret.OPENROUTER_MASTER_KEY}}' \
             --env OPENROUTER_DAILY_SPEND_ENABLED=true > /dev/null
-      - name: Restore authorised Headroom production wiring
-        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Restore Headroom production') }}
-        env:
-          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
-        run: node scripts/restoreHeadroomProduction.js
       - name: Verify Koyeb minimum instances before deployment watch
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
