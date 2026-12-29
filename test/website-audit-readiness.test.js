@@ -15,7 +15,9 @@ function readyEnv() {
     AUDIT_WEBSITE_REPO_OWNER: "Jonathan-Harris1975",
     AUDIT_WEBSITE_REPO_NAME: "jonathan-harris-website",
     WEBSITE_AUDIT_TRIGGER_RAMS: "true",
-    RAMS_BASE_URL: "https://static-helaina-jonathanharris-6df5d241.koyeb.app",
+    NODE_ENV: "production",
+    RAMS_BASE_URL: "http://rams.static-helaina.internal:8000",
+    RAMS_PRIVATE_MESH: "true",
     RMS_API_KEY: "shared-secret",
     RAMS_WAIT_FOR_COMPLETION: "true",
   };
