@@ -58,6 +58,7 @@ type ExactUkPriceIntent = {
   titleId: string
   asin: string
   title?: string
+  homeMarketplace?: string
   previousMinor: number
   targetMinor: number
   recordLinkedConversions?: (rows: StorefrontPriceProbe[]) => Promise<void>
@@ -66,7 +67,7 @@ type ExactUkPriceIntent = {
 type PricingFieldDrift = { marketFields: string[]; nonPriceFields: string[] }
 type StorefrontPriceControl = {
   marketplace: string; count: number; visible: boolean; editable: boolean; disabled: boolean
-  providerPricingMode?: 'primary' | 'linked_uk' | 'linked_other' | 'unverified'
+  providerPricingMode?: 'primary' | 'linked_uk' | 'linked_us' | 'linked_other' | 'unverified'
 }
 type StorefrontPriceProbe = StorefrontPriceControl & {
   beforeMinor: number | null; afterMinor: number | null
@@ -103,6 +104,7 @@ const GUARDED_KINDLE_MARKETS = ['AU', 'BR', 'CA', 'DE', 'ES', 'FR', 'IN', 'IT', 
 const PRICE_STABILITY_SAMPLES = 7
 const PRICE_STABILITY_REQUIRED = 3
 const PRICE_STABILITY_INTERVAL_MS = 750
+const GUARDED_US_PRICE_FIELD = 'input[name="data[digital][channels][amazon][US][price_vat_inclusive]"]'
 const GUARDED_UK_PRICE_FIELD = 'input[name="data[digital][channels][amazon][UK][price_vat_inclusive]"]'
 
 function readComparablePriceMinor(value: string | undefined): number | null {
@@ -143,6 +145,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       const normalize = (text: string) => text.trim().replace(/\s+/g, ' ')
       const isPrimary = (label: string) => /^All marketplaces are based on this price\.?$/i.test(label)
       const isLinkedUk = (label: string) => /^Based on Amazon\.co\.uk$/i.test(label)
+      const isLinkedUs = (label: string) => /^Based on Amazon\.com$/i.test(label)
       const isLinkedOther = (label: string) => /^Based on Amazon\.(?:com(?:\.au|\.br|\.mx)?|ca|de|es|fr|in|it|co\.jp|nl)$/i.test(label)
       const knownLabel = (label: string) => isPrimary(label) || isLinkedUk(label) || isLinkedOther(label)
       // Read an exact visible label even when an adjacent inline element
@@ -158,6 +161,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
       if (labels.length !== 1 || lineLabels.length > 1 || (lineLabels.length === 1 && lineLabels[0].toLowerCase() !== labels[0].toLowerCase())) continue
       if (isPrimary(labels[0])) row.providerPricingMode = 'primary'
       else if (isLinkedUk(labels[0]) && marketplace !== 'UK') row.providerPricingMode = 'linked_uk'
+      else if (isLinkedUs(labels[0]) && marketplace !== 'US') row.providerPricingMode = 'linked_us'
       else if (isLinkedOther(labels[0])) row.providerPricingMode = 'linked_other'
     }
     return Object.values(found)
@@ -167,7 +171,7 @@ async function inspectStorefrontPriceControls(page: Page): Promise<StorefrontPri
     .sort((a, b) => a.marketplace.localeCompare(b.marketplace)).slice(0, 32)
     .map(row => ({ marketplace: row.marketplace, count: row.count, visible: row.visible === true,
       editable: row.count === 1 && row.editable === true, disabled: row.disabled === true,
-      providerPricingMode: row.count === 1 && row.visible && (row.providerPricingMode === 'primary' || row.providerPricingMode === 'linked_uk' || row.providerPricingMode === 'linked_other') ? row.providerPricingMode : 'unverified' }))
+      providerPricingMode: row.count === 1 && row.visible && (row.providerPricingMode === 'primary' || row.providerPricingMode === 'linked_uk' || row.providerPricingMode === 'linked_us' || row.providerPricingMode === 'linked_other') ? row.providerPricingMode : 'unverified' }))
 }
 
 function changedGuardedPricingFields(before: GuardedPricingPage, after: GuardedPricingPage): PricingFieldDrift {
@@ -179,12 +183,14 @@ function changedGuardedPricingFields(before: GuardedPricingPage, after: GuardedP
   return { marketFields: [...new Set(marketFields)], nonPriceFields }
 }
 
-async function fillGuardedUkPrice(page: Page, _format: KdpBookFormat, changes: KdpPricingChanges): Promise<FillResult> {
+async function fillGuardedMarketplacePrice(page: Page, _format: KdpBookFormat, changes: KdpPricingChanges): Promise<FillResult> {
   // Use only the exact existing Kindle storefront field, not the generic
   // currency-ID fallback (also used for print). Let normal form events run.
-  const value = changes.prices?.GBP
-  if (!value) return { filled: [], skipped: ['prices'] }
-  const field = page.locator(GUARDED_UK_PRICE_FIELD)
+  const keys = Object.keys(changes.prices ?? {})
+  const currency = keys[0]
+  const value = changes.prices?.[currency]
+  if (keys.length !== 1 || !value || !['GBP', 'USD'].includes(currency)) return { filled: [], skipped: ['prices'] }
+  const field = page.locator(currency === 'USD' ? GUARDED_US_PRICE_FIELD : GUARDED_UK_PRICE_FIELD)
   if (await field.count() !== 1 || !await field.isVisible() || !await field.isEditable({ timeout: 6_000 })) {
     return { filled: [], skipped: ['prices'] }
   }
@@ -252,14 +258,14 @@ async function readStableGuardedPricingPage(page: Page, titleId: string): Promis
   )
 }
 
-async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number,
+async function readGuardedPricingPage(page: Page, intent: ExactUkPriceIntent, expectedMinor: number | null,
   allowVerifiedBookshelf: () => Promise<void>) {
   const pricing = await readStableGuardedPricingPage(page, intent.titleId)
   if (pricing.asin) requireFreshPricingAsin(pricing.asin, intent.asin)
   else await allowVerifiedBookshelf()
   const amounts = Object.entries(pricing.prices ?? {})
     .filter(([key]) => UK_PRICE_KEYS.has(key)).map(([, value]) => parseKdpUkPriceMinor(value))
-  if (!isKdp70RoyaltyPlan(pricing.royaltyPlan) || !amounts.length || amounts.some(value => value !== expectedMinor)) {
+  if (!isKdp70RoyaltyPlan(pricing.royaltyPlan) || !amounts.length || amounts.some(value => value === null || value !== amounts[0] || (expectedMinor !== null && value !== expectedMinor))) {
     throw new KdpGuardedPricePreflightError('Signed-in UK price or 70% plan no longer matches the guarded title.', 'pricing_basis_changed')
   }
   return pricing
@@ -275,11 +281,11 @@ function guardedSubmissionUncertain(): KdpClientError {
  * once, without changing metadata, release settings or other marketplace fields.
  * All pre-click rejections are distinguishable from an uncertain submission.
  */
-export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
-  usePage = withKdpPage, navigate = kdpGoto, fill = fillGuardedUkPrice,
+async function publishGuardedKindlePriceRoute(intent: ExactUkPriceIntent, source: 'UK' | 'US', {
+  usePage = withKdpPage, navigate = kdpGoto, fill = fillGuardedMarketplacePrice,
   prepareSubmit = prepareGuardedKindlePublish, pageErrors = collectPageErrors,
   verifyBookshelf = verifyKindleBookshelfIdentity, verifyForm = requireKindlePricingFormIdentity,
-} = {}) {
+} = {}, verifyBaseline?: (fingerprint: string) => void) {
   if (!/^[A-Z0-9]{10,20}$/.test(intent.titleId) || !/^B0[A-Z0-9]{8}$/.test(intent.asin) ||
       !Number.isSafeInteger(intent.previousMinor) || !Number.isSafeInteger(intent.targetMinor) ||
       intent.previousMinor < 0 || intent.targetMinor <= intent.previousMinor) {
@@ -319,45 +325,103 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
         }
       }
       const signedIn = await readGuardedPricingPage(page, intent, intent.previousMinor, verifyWithoutFormAsin)
-      const changes = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
-      const errors = validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb)
+      if (verifyBaseline) {
+        const fingerprint = guardedPricingFingerprint(signedIn)
+        if (!fingerprint) throw new KdpGuardedPricePreflightError('Pricing baseline is incomplete.', 'pricing_storefront_snapshot_incomplete')
+        verifyBaseline(fingerprint)
+      }
+      const ukChanges = { prices: { GBP: (intent.targetMinor / 100).toFixed(2) } }
+      const errors = validateKdpPriceChanges('kindle', ukChanges, signedIn.royaltyPlan, signedIn.fileSizeKb)
       if (errors.length) throw new KdpGuardedPricePreflightError(errors.join(' '), 'pricing_rules_invalid')
       const beforeControls = await inspectStorefrontPriceControls(page).catch(() => [])
-      const filled = await fill(page, 'kindle', changes)
-      if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
-        throw new KdpGuardedPricePreflightError('The exact UK pricing field could not be filled.', 'pricing_field_fill_failed')
-      }
-      const submit = await prepareSubmit(page)
-      const afterFill = await readGuardedPricingPage(page, intent, intent.targetMinor, async () => {
+      const mode = (rows: StorefrontPriceControl[], market: string) =>
+        rows.find(row => row.marketplace === market && row.count === 1 && row.visible)?.providerPricingMode
+      const hasPrimary = (rows: StorefrontPriceControl[]) =>
+        mode(rows, source) === 'primary' && rows.filter(row => row.providerPricingMode === 'primary').length === 1
+      const verifyAfter = async (expected: number | null) => readGuardedPricingPage(page, intent, expected, async () => {
         if (!freshlyBound) requireFreshPricingAsin('', intent.asin)
         await verifyWithoutFormAsin()
       })
+      const fillExact = async (changes: KdpPricingChanges) => {
+        const filled = await fill(page, 'kindle', changes)
+        if (!filled.filled.includes('prices') || filled.skipped.length > 0) {
+          throw new KdpGuardedPricePreflightError('The exact marketplace pricing field could not be filled.', 'pricing_field_fill_failed')
+        }
+      }
+      let afterFill: GuardedPricingPage
+      let submit: () => Promise<void>
+      if (source === 'US') {
+        // Home marketplace is only a routing hint. Require positive, visible
+        // provider evidence of US-primary / UK-linked pricing before a USD trial.
+        if (!hasPrimary(beforeControls) || mode(beforeControls, 'UK') !== 'linked_us') {
+          throw new KdpGuardedPricePreflightError('US-primary and UK-linked pricing are not verified.', 'pricing_us_linkage_unverified')
+        }
+        const previousUsd = readComparablePriceMinor(signedIn.prices.US)
+        if (previousUsd === null || previousUsd <= 0 || intent.previousMinor <= 0) {
+          throw new KdpGuardedPricePreflightError('USD conversion basis is unavailable.', 'pricing_us_linkage_unverified')
+        }
+        // Use the observed ratio only to seed a bounded, UNSUBMITTED preview.
+        // The actual provider-calculated UK amount, not this estimate, is the gate.
+        let usd = Math.max(previousUsd + 1, Math.ceil(previousUsd * intent.targetMinor / intent.previousMinor))
+        const tried = new Set<number>()
+        let matched: GuardedPricingPage | null = null
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const changes = { prices: { USD: (usd / 100).toFixed(2) } }
+          if (tried.has(usd) || usd <= previousUsd || validateKdpPriceChanges('kindle', changes, signedIn.royaltyPlan, signedIn.fileSizeKb).length) break
+          tried.add(usd)
+          await fillExact(changes)
+          const preview = await verifyAfter(null)
+          const uk = readComparablePriceMinor(preview.prices.UK)
+          const actualUsd = readComparablePriceMinor(preview.prices.US)
+          if (actualUsd !== usd || uk === null || uk <= 0) break
+          if (uk === intent.targetMinor) { matched = preview; break }
+          const next = Math.round(usd * intent.targetMinor / uk)
+          usd = next === usd ? usd + (uk < intent.targetMinor ? 1 : -1) : next
+        }
+        if (!matched) throw new KdpGuardedPricePreflightError('USD preview did not produce the exact required GBP price.', 'pricing_us_target_unmatched')
+        afterFill = matched
+        submit = await prepareSubmit(page)
+      } else {
+        // Never silently turn an explicitly linked UK price into a manual override.
+        if (mode(beforeControls, 'UK') === 'linked_us') {
+          throw new KdpGuardedPricePreflightError('UK price is explicitly linked to the US primary.', 'pricing_uk_linked_us')
+        }
+        await fillExact(ukChanges)
+        submit = await prepareSubmit(page)
+        afterFill = await verifyAfter(intent.targetMinor)
+      }
+      // Re-read after the actionability trial: no changed field or stale price
+      // may slip between the final preview and the real publication action.
+      if (source === 'US') {
+        const finalPreview = await verifyAfter(intent.targetMinor)
+        if (guardedPricingFingerprint(afterFill) !== guardedPricingFingerprint(finalPreview)) {
+          throw new KdpGuardedPricePreflightError('Pricing changed after final preview.', 'pricing_storefront_snapshot_unstable')
+        }
+        afterFill = finalPreview
+      }
       const drift = changedGuardedPricingFields(signedIn, afterFill)
       let linkedConversions: StorefrontPriceProbe[] = []
-      if (drift.marketFields.length || drift.nonPriceFields.length) {
+      if (source === 'US' || drift.marketFields.length || drift.nonPriceFields.length) {
         const controls = exactPricingUrl(page.url(), intent.titleId)
           ? await inspectStorefrontPriceControls(page).catch(() => []) : []
         const probe = controls.map(row => ({ ...row,
           beforeMinor: readComparablePriceMinor(signedIn.prices[row.marketplace]),
           afterMinor: readComparablePriceMinor(afterFill.prices[row.marketplace]) }))
-        const mode = (rows: StorefrontPriceControl[], market: string) =>
-          rows.find(row => row.marketplace === market && row.count === 1 && row.visible)?.providerPricingMode
-        const linked = !drift.nonPriceFields.length &&
-          mode(beforeControls, 'UK') === 'primary' && mode(controls, 'UK') === 'primary' &&
-          beforeControls.filter(row => row.providerPricingMode === 'primary').length === 1 &&
-          controls.filter(row => row.providerPricingMode === 'primary').length === 1 &&
+        const linkMode = source === 'US' ? 'linked_us' : 'linked_uk'
+        const linked = !drift.nonPriceFields.length && hasPrimary(beforeControls) && hasPrimary(controls) &&
+          (source !== 'US' || (mode(beforeControls, 'UK') === 'linked_us' && mode(controls, 'UK') === 'linked_us')) &&
           drift.marketFields.every(key => {
             const market = key === 'USD' ? 'US' : key
             if (key === 'USD' && (!priceFieldEqual(signedIn.prices.USD, signedIn.prices.US) ||
               !priceFieldEqual(afterFill.prices.USD, afterFill.prices.US))) return false
             const row = probe.find(item => item.marketplace === market)
-            return mode(beforeControls, market) === 'linked_uk' && mode(controls, market) === 'linked_uk' &&
+            return (market === source || (mode(beforeControls, market) === linkMode && mode(controls, market) === linkMode)) &&
               row?.beforeMinor != null && row.afterMinor != null &&
               validateKdpPriceChanges('kindle', { prices: { [market]: afterFill.prices[market] } },
                 signedIn.royaltyPlan, signedIn.fileSizeKb).length === 0
           })
         if (!linked) throw new KdpGuardedPricePreflightError(
-          'UK price entry changed pricing fields outside the intended marketplace.',
+          'Price entry changed pricing fields outside the intended marketplace.',
           'pricing_other_marketplace_changed', drift, probe.length ? probe : undefined,
         )
         linkedConversions = probe.filter(row => drift.marketFields.includes(row.marketplace) ||
@@ -409,6 +473,41 @@ export async function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, {
       'Exact-title pricing preflight could not be verified.',
       code,
     )
+  }
+}
+
+
+// Compatibility entry point for explicit UK-only callers and the original
+// regression fixtures. The scheduled royalty worker uses the dual route.
+export function publishGuardedUkKindlePrice(intent: ExactUkPriceIntent, deps?: Parameters<typeof publishGuardedKindlePriceRoute>[2]) {
+  return publishGuardedKindlePriceRoute(intent, 'UK', deps)
+}
+
+const ALTERNATE_PRICE_ROUTE_CODES = new Set([
+  'pricing_us_linkage_unverified', 'pricing_us_target_unmatched',
+  'pricing_uk_linked_us', 'pricing_field_fill_failed',
+  'pricing_other_marketplace_changed',
+])
+
+export async function publishGuardedMarketplaceKindlePrice(intent: ExactUkPriceIntent,
+  deps?: Parameters<typeof publishGuardedKindlePriceRoute>[2]) {
+  const primary = /^Amazon\.com$/i.test(intent.homeMarketplace?.trim() || '') ? 'US' : 'UK'
+  let baseline: string | undefined
+  const verifyBaseline = (fingerprint: string) => {
+    if (baseline !== undefined && baseline !== fingerprint) {
+      throw new KdpGuardedPricePreflightError('Persisted pricing changed before the alternate preview.', 'pricing_basis_changed')
+    }
+    baseline = fingerprint
+  }
+  try {
+    return await publishGuardedKindlePriceRoute(intent, primary, deps, verifyBaseline)
+  } catch (error) {
+    // Only a proven pre-click, currency-specific failure permits an alternate
+    // route. The new browser invocation reopens and revalidates the exact
+    // persisted baseline; no preview edits or uncertain clicks are replayed.
+    if (!(error instanceof KdpGuardedPricePreflightError) || !ALTERNATE_PRICE_ROUTE_CODES.has(error.code) ||
+        error.fieldDrift?.nonPriceFields?.length) throw error
+    return publishGuardedKindlePriceRoute(intent, primary === 'US' ? 'UK' : 'US', deps, verifyBaseline)
   }
 }
 
