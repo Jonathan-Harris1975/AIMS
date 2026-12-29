@@ -267,6 +267,58 @@ export async function processZernioWebhook({ envelope, correlationId, context })
   return { test: false, ...persistence, event };
 }
 
+// Only the poll adapter may isolate an individual malformed record. Keep the
+// signed webhook validator strict. Evidence comes before cursor advancement.
+async function retainMalformedPolledMessage({ family, platform, accountId, conversationId, message, context }) {
+  if (!context.operationsRepository?.getQuarantineItem || !context.quarantineService?.quarantine) {
+    throw new CommsHubError(503, "zernio_poll_evidence_unavailable", "Malformed-message disposition storage is unavailable.", {
+      failureClass: "temporary", retryable: true,
+    });
+  }
+  const raw = Buffer.from(JSON.stringify(message), "utf8");
+  const digest = sha256Hex(raw);
+  const sourceType = "social_poll_message";
+  // Exact content identity deduplicates overlaps and restart. Never retain
+  // untrusted provider fields, raw bodies, URLs, identifiers or credentials.
+  const sourceId = stableId("spm", family, platform, accountId, conversationId, message.id, digest);
+  const id = stableId("qua", sourceType, sourceId);
+  const shape = value => value == null ? "absent" : Array.isArray(value) ? "array" : typeof value;
+  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+  const metadata = {
+    family, platform, sha256: digest, byteLength: raw.length, disposition: "no_send_manual_review",
+    contentFields: [message.message, message.text, message.body, message.caption].map(shape),
+    attachmentsShape: shape(message.attachments), attachmentCount: attachments.length,
+    attachmentShapes: attachments.slice(0, 8).map(value => ({
+      shape: shape(value), url: shape(value?.url), imageUrl: shape(value?.imageUrl), mediaUrl: shape(value?.mediaUrl),
+    })),
+  };
+  const prior = await context.operationsRepository.getQuarantineItem(id);
+  if (!prior) {
+    const receipt = await context.quarantineService.quarantine({
+      sourceType, sourceId, failureClass: "permanent",
+      errorCode: "zernio_message_content_missing",
+      errorMessage: "Polled message has unusable content; redacted structural evidence retained; no reply sent.",
+      attempts: 1, metadata,
+    });
+    if (receipt?.id !== id) {
+      throw new CommsHubError(503, "zernio_poll_quarantine_unconfirmed", "Malformed-message quarantine was not confirmed.", {
+        failureClass: "temporary", retryable: true,
+      });
+    }
+  }
+  // Preserve the existing operator disposition on overlap or restart and
+  // use existing quarantine retention, without creating private raw objects.
+  const confirmed = await context.operationsRepository.getQuarantineItem(id);
+  if (confirmed?.source_type !== sourceType || confirmed.source_id !== sourceId
+    || confirmed.payload_reference !== null || confirmed.metadata?.sha256 !== digest
+    || confirmed.metadata?.byteLength !== raw.length
+    || confirmed.metadata?.disposition !== "no_send_manual_review") {
+    throw new CommsHubError(503, "zernio_poll_quarantine_unconfirmed", "Malformed-message quarantine readback failed.", {
+      failureClass: "temporary", retryable: true,
+    });
+  }
+}
+
 export async function persistPolledConversation({ family, platform, conversation, messages, context, freshSince = "" }) {
   const accountId = text(conversation?.accountId);
   const conversationId = text(conversation?.id);
@@ -274,14 +326,25 @@ export async function persistPolledConversation({ family, platform, conversation
 
   let processed = 0;
   let duplicates = 0;
+  let noMessageRecords = 0;
+  let quarantinedRecords = 0;
   for (const message of messages || []) {
     const providerMessageId = text(message?.id);
     if (!providerMessageId) continue;
     const activityAt = polledMessageActivityAt(message);
     if (!isFreshAtOrAfter(activityAt, freshSince)) continue;
     const direction = text(message?.direction).toLowerCase();
-    const messageText = text(message?.message);
-    const messageAttachments = Array.isArray(message?.attachments) ? message.attachments : [];
+    // The inbox endpoint uses message; the normalizer already supports these
+    // alternate string fields. Never coerce structured content into fake text.
+    const textCandidates = [message?.message, message?.text, message?.body, message?.caption];
+    const messageText = textCandidates.find(value => typeof value === "string" && value.trim())?.trim() || "";
+    const rawAttachments = Array.isArray(message?.attachments) ? message.attachments : [];
+    // Match the domain's supported URL fields, but refuse object-to-string
+    // coercion. Keep the original nonempty shape for quarantine decisions.
+    const messageAttachments = rawAttachments.filter(attachment => attachment && typeof attachment === "object"
+      && [attachment.url, attachment.imageUrl, attachment.mediaUrl].some(value => typeof value === "string" && value.trim()))
+      .map(attachment => Object.fromEntries(Object.entries(attachment).filter(([key, value]) =>
+        !["url", "imageUrl", "mediaUrl"].includes(key) || typeof value === "string")));
     const eventType = message?.isDeleted
       ? "message.deleted"
       : message?.isEdited
@@ -291,10 +354,15 @@ export async function persistPolledConversation({ family, platform, conversation
     // lifecycle metadata but no user-visible text or attachment. They are not
     // actionable messages and must not abort the entire Facebook/Instagram
     // polling job.
-    if (!message?.isDeleted && !message?.isEdited && !messageText && messageAttachments.length === 0) continue;
+    if (!message?.isDeleted && !message?.isEdited && !messageText && rawAttachments.length === 0
+      && textCandidates.every(value => value == null || typeof value === "string")
+      && (message?.attachments == null || Array.isArray(message.attachments))) {
+      noMessageRecords += 1;
+      continue;
+    }
     const fingerprint = stablePayloadHash({
       message: messageText,
-      attachments: messageAttachments,
+      attachments: rawAttachments,
       isEdited: Boolean(message?.isEdited),
       isDeleted: Boolean(message?.isDeleted),
       deliveryStatus: message?.deliveryStatus || null,
@@ -351,7 +419,17 @@ export async function persistPolledConversation({ family, platform, conversation
       timestamp: payload.timestamp,
       payload,
     });
-    const event = normaliseZernioEvent(envelope, { correlationId: newCorrelationId(), source: "poll" });
+    let event;
+    try {
+      event = normaliseZernioEvent(envelope, { correlationId: newCorrelationId(), source: "poll" });
+    } catch (error) {
+      // Only this exact known content-validation error is record-local.
+      // Identity, authentication, R2 and D1 errors still stop the job.
+      if (error?.code !== "zernio_message_content_missing" || error.statusCode !== 422) throw error;
+      await retainMalformedPolledMessage({ family, platform, accountId, conversationId, message, context });
+      quarantinedRecords += 1;
+      continue;
+    }
     const result = await context.repository.persistZernioEvent(event);
     if (result.outboundEcho) continue;
     await scheduleAttachmentIngestion(event, context);
@@ -361,7 +439,9 @@ export async function persistPolledConversation({ family, platform, conversation
     processed += result.duplicate ? 0 : 1;
     duplicates += result.duplicate ? 1 : 0;
   }
-  return { processed, duplicates };
+  return { processed, duplicates,
+    ...(noMessageRecords ? { noMessageRecords } : {}),
+    ...(quarantinedRecords ? { quarantinedRecords } : {}) };
 }
 
 function flattenComments(comments) {

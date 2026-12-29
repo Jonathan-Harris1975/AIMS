@@ -8,6 +8,10 @@ import { getCommsHubReadiness, loadCommsHubConfig } from "../services/comms-hub/
 import { ZernioInboxClient } from "../services/comms-hub/clients/zernioInboxClient.js";
 import { readZernioWebhookEnvelope, normaliseZernioEvent, verifyZernioSignature } from "../services/comms-hub/domain/zernioWebhook.js";
 import { CommsHubRepository } from "../services/comms-hub/repositories/commsRepository.js";
+import { CommsOperationsRepository } from "../services/comms-hub/repositories/commsOperationsRepository.js";
+import { CommsHubQuarantineService } from "../services/comms-hub/quarantineService.js";
+import { sha256Hex } from "../services/comms-hub/domain/ids.js";
+import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../services/comms-hub/migrations/manifest.js";
 import { executeSocialAction } from "../services/comms-hub/socialActionsService.js";
 import { persistPolledComments, persistPolledConversation, reconcileZernioWebhook, withZernioAcceptanceDeadline } from "../services/comms-hub/socialService.js";
 import { CommsHubSocialPollWorker } from "../services/comms-hub/workers/socialPollWorker.js";
@@ -408,11 +412,108 @@ test("Polling ignores Zernio historical records with no visible message content"
     }],
     context: { repository },
   });
-  assert.deepEqual(result, { processed: 0, duplicates: 0 });
+  assert.deepEqual(result, { processed: 0, duplicates: 0, noMessageRecords: 1 });
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_messages").results[0].count, 0);
   assert.equal(d1.query("SELECT COUNT(*) AS count FROM comms_hub_social_events").results[0].count, 0);
 });
 
+
+function malformedPollFixture() {
+  const d1 = new SqliteD1();
+  for (const migration of COMMS_HUB_REQUIRED_MIGRATIONS.slice(7)) {
+    d1.db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${migration}.sql`, import.meta.url), "utf8"));
+  }
+  const repository = new CommsHubRepository(d1);
+  const operationsRepository = new CommsOperationsRepository(d1);
+  const context = { repository, operationsRepository, privateR2: {
+    async putBuffer() { assert.fail("Malformed record must never create raw object storage"); },
+  }};
+  context.quarantineService = new CommsHubQuarantineService({ context });
+  const malformed = { id: "broken-share", direction: "incoming", message: "", attachments: [{ id: "share-id", type: "share", diagnostic: "private-raw-value", url: {} }], createdAt: "2026-12-28T23:40:00.000Z" };
+  const common = { family: "meta", platform: "instagram", conversation: { id: "thread", accountId: "account", participantId: "person" }, context, freshSince: "2026-12-28T23:31:00.000Z" };
+  return { d1, context, malformed, common };
+}
+
+test("Instagram poison record has redacted evidence; later text, attachment and mutation persist without fabricated content", async () => {
+  const fixture = malformedPollFixture();
+  const { d1, malformed, common } = fixture;
+  const make = (id, values) => ({ id, direction: "incoming", createdAt: "2026-12-28T23:45:00.000Z", ...values });
+  const messages = [
+    malformed,
+    make("known-lifecycle", { message: "", attachments: [] }),
+    make("actual-text", { text: "Real alternate text field" }),
+    make("actual-attachment", { message: "", attachments: [{ type: "image", url: "https://example.test/image.png" }] }),
+    make("actual-delete", { isDeleted: true, deletedAt: "2026-12-28T23:46:00.000Z" }),
+    make("object-message", { message: { unexpected: "structure" } }),
+  ];
+  const result = await persistPolledConversation({ ...common, messages });
+  assert.deepEqual(result, { processed: 3, duplicates: 0, noMessageRecords: 1, quarantinedRecords: 2 });
+  const persisted = d1.query("SELECT body_text FROM comms_hub_messages").results.map(row => row.body_text);
+  assert.equal(persisted.length, 3);
+  assert.ok(persisted.includes("Real alternate text field"));
+  assert.ok(persisted.includes("[message deleted]"));
+  assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_attachments").results[0].n, 1);
+  const rows = d1.query("SELECT id, source_id, payload_reference, status, metadata_json FROM comms_hub_quarantine_items ORDER BY id").results;
+  assert.equal(rows.length, 2);
+  const digest = sha256Hex(Buffer.from(JSON.stringify(malformed)));
+  const original = rows.find(row => JSON.parse(row.metadata_json).sha256 === digest);
+  assert.ok(original);
+  for (const row of rows) {
+    const metadata = JSON.parse(row.metadata_json);
+    assert.equal(row.status, "quarantined");
+    assert.equal(metadata.disposition, "no_send_manual_review");
+    assert.equal(row.payload_reference, null);
+    assert.match(metadata.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(!row.metadata_json.includes("private-raw-value"));
+    assert.ok(!row.metadata_json.includes(malformed.id));
+  }
+  assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_social_events WHERE payload_json LIKE '%broken-share%'").results[0].n, 0);
+  d1.query("UPDATE comms_hub_quarantine_items SET status='dismissed' WHERE id=?", [original.id]);
+  const overlap = await persistPolledConversation({ ...common, messages: [malformed] });
+  assert.equal(overlap.quarantinedRecords, 1);
+  assert.equal(d1.query("SELECT count(*) AS n FROM comms_hub_quarantine_items").results[0].n, 2);
+  assert.equal(d1.query("SELECT status FROM comms_hub_quarantine_items WHERE id=?", [original.id]).results[0].status, "dismissed");
+});
+
+test("Malformed poll evidence failure does not advance the cursor; normal worker success waits for quarantine readback", async () => {
+  for (const failure of ["storage", "readback", "receipt", "none"]) {
+    const fixture = malformedPollFixture();
+    const { context, malformed, common, d1 } = fixture;
+    if (failure === "storage") context.quarantineService.quarantine = async () => { throw new Error("Storage unavailable"); };
+    if (failure === "readback") context.operationsRepository.getQuarantineItem = async () => null;
+    if (failure === "receipt") context.quarantineService.quarantine = async () => ({ id: "incorrect" });
+    const completed = [], failed = [];
+    let claimed = false;
+    const repository = context.repository;
+    repository.ensureSocialPollJobs = async () => 0;
+    repository.claimSocialPollJob = async () => claimed ? null : (claimed = true, {
+      id: "poll_meta_instagram_conversations", credential_family: "meta", platform: "instagram", resource: "conversations",
+      cursor: "existing-cursor", last_success_at: common.freshSince, fresh_since_at: common.freshSince, attempts: 8,
+    });
+    repository.completeSocialPollJob = async data => completed.push(data);
+    repository.failSocialPollJob = async data => failed.push(data);
+    const worker = new CommsHubSocialPollWorker({ context, repository, config: {
+      zernioFamilies: { meta: { enabled: true, family: "meta", platforms: ["instagram"] } },
+      socialPollLeaseMs: 60000, socialPollOverlapMs: 0, socialPollBatchSize: 10,
+      socialPollMaxMessagePages: 1, socialPollMs: 900000,
+    }, zernio: { meta: {
+      async listConversations(input) {
+        assert.equal(input.cursor, "existing-cursor");
+        return { data: [common.conversation], pagination: { hasMore: false } };
+      },
+      async listMessages() { return { messages: [malformed, { id: "following", message: "real text", createdAt: "2026-12-28T23:45:00.000Z" }] }; },
+    }}, writeLog: async () => {} });
+    const result = await worker.runOnce({ limit: 1 });
+    if (failure === "none") {
+      assert.equal(completed.length, 1); assert.equal(failed.length, 0);
+      assert.ok(completed[0].lastSuccessAt); assert.equal(result.ingested, 1);
+      assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_quarantine_items").results[0].n, 1);
+    } else {
+      assert.equal(completed.length, 0); assert.equal(failed.length, 1);
+      assert.equal(d1.query("SELECT COUNT(*) AS n FROM comms_hub_messages").results[0].n, 0);
+    }
+  }
+});
 
 test("Social migration prevents cross-family poll job collisions", () => {
   const d1 = new SqliteD1();

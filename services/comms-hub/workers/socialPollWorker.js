@@ -156,6 +156,8 @@ export class CommsHubSocialPollWorker {
     let messagePages = 0;
     let messagesSeen = 0;
     let staleBoundaryReached = false;
+    let noMessageRecords = 0;
+    let quarantinedRecords = 0;
     for (const conversation of conversations) {
       const conversationActivityAt = itemActivityAt(conversation);
       if (isOlderThan(conversationActivityAt, freshSince)) {
@@ -194,6 +196,8 @@ export class CommsHubSocialPollWorker {
         });
         processed += result.processed;
         duplicates += result.duplicates;
+        noMessageRecords += result.noMessageRecords || 0;
+        quarantinedRecords += result.quarantinedRecords || 0;
         const containsOlderKnownMessage = messages.some((message) => isOlderThan(messageActivityAt(message), freshSince));
         if (containsOlderKnownMessage || !response?.pagination?.hasMore || !response?.pagination?.nextCursor) break;
         cursor = response.pagination.nextCursor;
@@ -203,6 +207,8 @@ export class CommsHubSocialPollWorker {
       processed,
       duplicates,
       conversationsScanned: conversations.length,
+      noMessageRecords,
+      quarantinedRecords,
       messagePages,
       messagesSeen,
       postsScanned: 0,
@@ -404,6 +410,8 @@ export class CommsHubSocialPollWorker {
             ingested: result.processed,
             duplicates: result.duplicates,
             conversationsScanned: result.conversationsScanned,
+            noMessageRecords: result.noMessageRecords || 0,
+            quarantinedRecords: result.quarantinedRecords || 0,
             messagePages: result.messagePages,
             messagesSeen: result.messagesSeen,
             postsScanned: result.postsScanned,
