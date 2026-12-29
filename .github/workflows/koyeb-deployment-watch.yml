@@ -118,6 +118,24 @@ jobs:
           koyeb services update "$KOYEB_SERVICE" \
             --env 'OPENROUTER_MASTER_KEY={{secret.OPENROUTER_MASTER_KEY}}' \
             --env OPENROUTER_DAILY_SPEND_ENABLED=true > /dev/null
+      - name: Bind the authorised Impact affiliate secrets for this activation release
+        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Activate Impact affiliate secrets') }}
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+          EXPECTED_RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          # Never rebind from a stale historical release; only the current approved main SHA.
+          test "$(git rev-parse HEAD)" = "$EXPECTED_RELEASE_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$EXPECTED_RELEASE_SHA"
+          # Only additive secret references. Neither value is read, printed or copied.
+          if ! koyeb services update "$KOYEB_SERVICE" \
+            --env 'IMPACT_ACCOUNT_SID={{secret.Impact_Account_SID}}' \
+            --env 'IMPACT_AUTH_TOKEN={{secret.Impact_Auth_Token}}' >/dev/null 2>&1; then
+            echo '::error::Impact secret reference update failed; check the existing Koyeb secret names and service configuration.'
+            exit 1
+          fi
+          echo 'Impact secret references submitted to the AIMS service.'
       - name: Verify Koyeb minimum instances before deployment watch
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
@@ -149,6 +167,16 @@ jobs:
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
         run: npm run koyeb:min-instances:check
+      - name: Verify Impact credential bindings and affiliate D1 in the deployed runtime
+        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Activate Impact affiliate secrets') }}
+        timeout-minutes: 3
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf -v exec_command 'koyeb services exec %q node -- scripts/verifyAffiliateProduction.js' "$KOYEB_SERVICE"
+          # Read-only: no link creation or artificial tracking clicks from CI.
+          script -q -e -c "$exec_command" /dev/null < /dev/null
       - name: Verify live Headroom compression with synthetic context
         timeout-minutes: 3
         env:
