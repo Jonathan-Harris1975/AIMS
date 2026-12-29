@@ -54,7 +54,11 @@ test("website and content dispatch use the exact production private origin, and 
   const content={sessionId:"fixture-content",auditJsonKey:"audits/content-master/2026-12/fixture-content/content-audit.json"};
   assert.equal((await dispatchWebsiteAuditToRams(website)).status,"awaiting-remediation");
   assert.equal((await dispatchContentAuditToRams(content)).status,"awaiting-remediation");
-  assert.deepEqual(calls,[[DEFAULT_RAMS_BASE_URL,"/rebuild/website/run","POST"],[DEFAULT_RAMS_BASE_URL,"/remediation/website/fixture-run","GET"],[DEFAULT_RAMS_BASE_URL,"/rebuild/content/run","POST"]]);
+  assert.deepEqual(calls,[
+    [DEFAULT_RAMS_BASE_URL,"/rebuild/website/run","POST"],
+    [DEFAULT_RAMS_BASE_URL,"/remediation/website/fixture-run","GET"],
+    [DEFAULT_RAMS_BASE_URL,"/rebuild/content/run","POST"],
+  ]);
   // A deliberate exact rollback is still supported while the public hold remains.
   process.env.RAMS_PRIVATE_MESH="false";process.env.RAMS_BASE_URL=ROLLBACK_RAMS_BASE_URL;
   assert.equal((await dispatchContentAuditToRams(content)).status,"awaiting-remediation");
