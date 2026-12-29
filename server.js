@@ -23,6 +23,7 @@ import {
 import { getCommsHubReadiness } from "./services/comms-hub/config.js";
 import { describeCommsHubRuntimeReadiness, getCommsHubRuntimeReadiness, startCommsHubRuntime, stopCommsHubRuntime } from "./services/comms-hub/runtime.js";
 import { startPageCountSyncWorker, stopPageCountSyncWorker } from "./services/kdp/pageCountSync.js";
+import { startAffiliateSyncWorker, stopAffiliateSyncWorker } from "./services/affiliate/runtime.js";
 import { restorePinnedModelDefaults } from "./services/shared/utils/pinnedModelDefaults.js";
 import { probeCriticalDependencies } from "./services/shared/readiness/dependencyProbes.js";
 import { startRedactedMeshProbe } from "./services/redacted-analysis/meshProbe.js";
@@ -552,6 +553,7 @@ export function startServer(port = PORT, host = "0.0.0.0") {
     .catch((err) => error("model-defaults.startup-restore", { error: err?.message || String(err) }));
   void startCommsHubRuntime();
   startPageCountSyncWorker();
+  startAffiliateSyncWorker();
   startOpenRouterSpendWorker();
   startKoyebMonitor();
 
@@ -589,6 +591,7 @@ async function stopPrivateRedactedListeners() {
 export async function stopServer() {
   if (!server) return;
   stopPageCountSyncWorker();
+  stopAffiliateSyncWorker();
   stopOpenRouterSpendWorker();
   stopKoyebMonitor();
   const meshStop = stopPrivateRedactedListeners();
@@ -609,6 +612,7 @@ function shutdown(signal) {
   info("server.shutdown.start", { signal });
   const meshStop = stopPrivateRedactedListeners();
   stopPageCountSyncWorker();
+  stopAffiliateSyncWorker();
   stopKoyebMonitor();
 
   if (!server) {

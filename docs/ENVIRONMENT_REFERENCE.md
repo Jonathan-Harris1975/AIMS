@@ -4,14 +4,16 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **561**
-- Present in curated templates: **422**
+- Runtime variables referenced in production code: **565**
+- Present in curated templates: **426**
 - Not present in curated templates: **139**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
+| `AFFILIATE_D1_DATABASE_ID` | Yes | services/affiliate/runtime.js:21 |
+| `AFFILIATE_SYNC_ENABLED` | Yes | services/affiliate/runtime.js:20 |
 | `AIMS_ALLOW_UNAUTHENTICATED_DEV` | Yes | services/shared/middleware/suiteAuth.js:91 |
-| `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:208<br>services/ops/index.js:467<br>+1 more |
+| `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:209<br>services/ops/index.js:467<br>+1 more |
 | `AIMS_BUSY_CONCURRENCY_THRESHOLD` | No | services/shared/utils/lifecycle.js:15 |
 | `AIMS_FAILURE_ALERT_THRESHOLD` | Yes | services/shared/utils/operationalExcellence.js:5 |
 | `AIMS_INTERNAL_BASE_URL` | Yes | services/ops/index.js:466 |
@@ -31,11 +33,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AI_MODEL_DEFAULT` | No | scripts/verifyHeadroomProduction.js:17 |
 | `AI_RETRY_BASE_MS` | Yes | audits/utils/seoAeoGeoAnalysis.js:2051 |
 | `AI_STICKY_PROVIDER_ROUTING` | Yes | services/shared/utils/ai-service.js:83<br>services/shared/utils/ai-service.js:592<br>services/shared/utils/ai-service.js:881 |
-| `AI_SUITE_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:208<br>server.js:209<br>+1 more |
+| `AI_SUITE_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:209<br>server.js:210<br>+1 more |
 | `AI_SUITE_AUDIT_CALLBACK_TOKEN` | Yes | audits/utils/callbackAuth.js:9<br>audits/utils/orchestrator.js:152<br>services/shared/middleware/suiteAuth.js:64 |
 | `AI_TIMEOUT` | Yes | services/artwork/createPodcastArtwork.js:14<br>services/artwork/createQuizArtwork.js:11<br>services/blotato/utils/newsShortsService.js:1474<br>services/script/utils/getSponsor.js:38<br>services/tts/utils/mergeProcessor.js:26 |
 | `AI_USAGE_LOG_ENABLED` | Yes | services/shared/utils/ai-service.js:285 |
-| `ALLOW_EPHEMERAL_STATE` | Yes | scripts/performanceGate.js:10<br>scripts/startupCheck.js:40<br>server.js:194<br>services/outreach/services/batchService.js:49<br>services/shared/utils/stateFile.js:76 |
+| `ALLOW_EPHEMERAL_STATE` | Yes | scripts/performanceGate.js:10<br>scripts/startupCheck.js:40<br>server.js:195<br>services/outreach/services/batchService.js:49<br>services/shared/utils/stateFile.js:76 |
 | `API_HUNTER_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:28 |
 | `API_KEY_PODCAST_INDEX` | Yes | services/shared/utils/podcastIndexClient.js:31 |
 | `API_OPENPAGERANK_KEY` | Yes | services/shared/utils/sharedDiscoveryProviders.js:123 |
@@ -43,12 +45,12 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `API_SERP_KEY` | Yes | services/outreach/services/outreachCore.js:25<br>services/shared/utils/sharedDiscoveryProviders.js:108 |
 | `API_URLSCAN_KEY` | Yes | services/outreach/services/outreachCore.js:27 |
 | `API_ZERO_KEY` | Yes | services/outreach/services/zeroBounceBatch.js:21 |
-| `APP_ENV` | No | scripts/performanceGate.js:6<br>server.js:424 |
+| `APP_ENV` | No | scripts/performanceGate.js:6<br>server.js:425 |
 | `APP_STATE_DIR` | Yes | services/shared/utils/stateFile.js:10 |
 | `APP_TITLE` | Yes | ai-config.js:386<br>services/artwork/artwork.js:291<br>services/artwork/utils/artwork.js:387 |
 | `APP_TMP_DIR` | Yes | scripts/tempStorage.js:10<br>services/blotato/utils/renderedVideoQa.js:408<br>services/shared/utils/stateFile.js:11<br>services/tts/utils/editingProcessor.js:22<br>services/tts/utils/mergeProcessor.js:14<br>services/tts/utils/podcastProcessor.js:57 |
 | `APP_URL` | Yes | ai-config.js:385<br>audits/utils/orchestrator.js:148<br>services/artwork/artwork.js:290<br>services/artwork/utils/artwork.js:386<br>services/rss-feed-creator/utils/feedGenerator.js:32 |
-| `APP_VERSION` | No | server.js:423<br>server.js:442<br>services/shared/utils/operationalExcellence.js:221 |
+| `APP_VERSION` | No | server.js:424<br>server.js:443<br>services/shared/utils/operationalExcellence.js:221 |
 | `ARTWORK_CAPABILITY_CACHE_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:21 |
 | `ARTWORK_CAPABILITY_DISCOVERY_ENABLED` | No | services/artwork/utils/openrouterImageCapabilities.js:55 |
 | `ARTWORK_CAPABILITY_TIMEOUT_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:67 |
@@ -236,14 +238,14 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_FORM_ORCHESTRATION_ENABLED` | Yes | services/comms-hub/routes/index.js:183 |
 | `COMMS_HUB_FORM_SMART_PROCESSING_ENABLED` | Yes | services/comms-hub/routes/index.js:184 |
 | `COMMS_HUB_HOUSEKEEPING_ENABLED` | Yes | services/comms-hub/routes/index.js:195 |
-| `COMMS_HUB_MAX_WEBHOOK_BYTES` | Yes | server.js:270<br>server.js:375 |
+| `COMMS_HUB_MAX_WEBHOOK_BYTES` | Yes | server.js:271<br>server.js:376 |
 | `COMMS_HUB_MONTH_END_ARCHIVE_ENABLED` | Yes | services/comms-hub/routes/index.js:196 |
 | `COMMS_HUB_OPENROUTER_DATA_COLLECTION` | Yes | services/shared/utils/ai-service.js:217 |
 | `COMMS_HUB_OPENROUTER_ZDR_ONLY` | Yes | services/shared/utils/ai-service.js:224 |
 | `COMMS_HUB_PUBLIC_BASE_URL` | Yes | scripts/contentDeliveryDiagnostics.js:156<br>services/newsletter/delivery/aimsDelivery.js:32<br>services/newsletter/jotformIntake.js:108<br>services/newsletter/routes/subscriptions.js:53 |
 | `COMMS_HUB_RETENTION_WORKER_ENABLED` | Yes | services/comms-hub/routes/index.js:194 |
 | `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:182 |
-| `CORS_ORIGINS` | Yes | server.js:243 |
+| `CORS_ORIGINS` | Yes | server.js:244 |
 | `CRAWGRAPH_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:324 |
 | `D1_API_KEY` | Yes | services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
 | `DEBUG_ROUTES` | Yes | logger.js:114 |
@@ -270,23 +272,25 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `HEADROOM_BASE_URL` | Yes | services/shared/utils/headroom.js:106 |
 | `HEADROOM_CIRCUIT_OPEN_MS` | Yes | services/shared/utils/headroom.js:239 |
 | `HEADROOM_COMPRESS_USER_MESSAGES` | Yes | services/shared/utils/headroom.js:308 |
-| `HEADROOM_ENABLED` | Yes | scripts/verifyHeadroomProduction.js:6<br>server.js:197<br>services/shared/utils/headroom.js:258 |
+| `HEADROOM_ENABLED` | Yes | scripts/verifyHeadroomProduction.js:6<br>server.js:198<br>services/shared/utils/headroom.js:258 |
 | `HEADROOM_FAILURE_THRESHOLD` | Yes | services/shared/utils/headroom.js:235 |
 | `HEADROOM_LOG_SAVINGS` | Yes | services/shared/utils/headroom.js:408 |
 | `HEADROOM_MIN_INPUT_CHARS` | Yes | services/shared/utils/headroom.js:278 |
 | `HEADROOM_PROTECT_RECENT` | Yes | services/shared/utils/headroom.js:294 |
 | `HEADROOM_PROXY_TOKEN` | Yes | services/shared/utils/headroom.js:121 |
-| `HEADROOM_REQUIRED` | Yes | server.js:198 |
+| `HEADROOM_REQUIRED` | Yes | server.js:199 |
 | `HEADROOM_ROUTES` | Yes | services/shared/utils/headroom.js:101 |
 | `HEADROOM_TARGET_RATIO` | Yes | services/shared/utils/headroom.js:293 |
 | `HEADROOM_TIMEOUT_MS` | Yes | services/shared/utils/headroom.js:292 |
 | `HUNTER_API_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:28 |
 | `HUNTER_DELAY_MS` | Yes | services/outreach/services/zeroBounceBatch.js:18 |
+| `IMPACT_ACCOUNT_SID` | Yes | services/affiliate/runtime.js:24 |
+| `IMPACT_AUTH_TOKEN` | Yes | services/affiliate/runtime.js:25 |
 | `INTERNAL_BASE_HOST` | Yes | routes/podcast-pipeline.js:15 |
 | `INTERNAL_BASE_PROTO` | Yes | routes/podcast-pipeline.js:16 |
 | `INTERNAL_ROUTE_TIMEOUT_MS` | Yes | routes/podcast-pipeline.js:11 |
 | `JOB_STATUS_TTL_MS` | Yes | services/shared/utils/jobStore.js:6<br>services/shared/utils/stateFile.js:198 |
-| `JSON_BODY_LIMIT` | Yes | server.js:407 |
+| `JSON_BODY_LIMIT` | Yes | server.js:408 |
 | `KDP_CONTENT_MAX_BYTES` | Yes | services/kdp/storage.js:9 |
 | `KDP_D1_DATABASE_ID` | Yes | services/kdp/catalogue.js:6<br>services/kdp/catalogue.js:142<br>services/kdp/catalogue.js:143 |
 | `KDP_D1_TIMEOUT_MS` | No | services/kdp/catalogue.js:20 |
@@ -323,7 +327,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `ON_BRAND_AUDIT_TIMEOUT_MS` | No | audits/utils/onBrandAudit.js:551<br>audits/utils/onBrandAudit.js:566<br>audits/utils/onBrandAudit.js:611 |
 | `OPENPAGERANK_API_BASE` | No | services/shared/utils/sharedDiscoveryProviders.js:124 |
 | `OPENROUTER_API_BASE` | Yes | services/artwork/artwork.js:30<br>services/artwork/utils/artwork.js:43<br>services/shared/utils/ai-service.js:17 |
-| `OPENROUTER_API_KEY` | Yes | scripts/redactedInferencePreflight.js:7<br>server.js:196 |
+| `OPENROUTER_API_KEY` | Yes | scripts/redactedInferencePreflight.js:7<br>server.js:197 |
 | `OPENROUTER_API_KEY_ART` | Yes | scripts/redactedInferencePreflight.js:7 |
 | `OPENROUTER_API_KEY_ART_BACKUP` | Yes | scripts/redactedInferencePreflight.js:8 |
 | `OPENROUTER_APP_NAME` | Yes | ai-config.js:386<br>services/artwork/artwork.js:291<br>services/artwork/utils/artwork.js:387 |
@@ -454,7 +458,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `SHARED_DISCOVERY_OPENPAGERANK_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:27 |
 | `SHARED_DISCOVERY_PROVIDER_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:25 |
 | `SHARED_DISCOVERY_SERPAPI_QUOTA_ENABLED` | Yes | services/shared/utils/sharedDiscoveryProviderQuota.js:26 |
-| `SHUTDOWN_TIMEOUT_MS` | Yes | server.js:640 |
+| `SHUTDOWN_TIMEOUT_MS` | Yes | server.js:644 |
 | `SITE_BASE_URL` | Yes | scripts/backfill-blog-main-site-links.js:63<br>scripts/backfill-transcript-html.js:77<br>scripts/backfill-transcript-html.js:133<br>services/blog/rss/publishBlogRssFeed.js:10<br>services/blog/utils/mainSiteLinks.js:20<br>services/blog/utils/mainSiteLinks.js:24<br>+5 more |
 | `SITE_SHELL_ALLOWED_HOSTS` | Yes | services/shared/utils/siteShell.js:30 |
 | `SITE_SHELL_MANIFEST_URL` | Yes | services/shared/utils/siteShell.js:120 |
@@ -472,8 +476,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `STATE_BACKEND` | Yes | scripts/startupCheck.js:35<br>services/blotato/utils/creditGuard.js:9<br>services/shared/utils/durableLease.js:17<br>services/shared/utils/stateFile.js:27 |
 | `STATE_REMOTE_PREFIX` | Yes | services/shared/utils/stateFile.js:13 |
 | `TAVILY_SEARCH_API` | No | services/outreach/bookFeature/organizationResearch.js:51<br>services/zernio/utils/miniSeriesResearch.js:88 |
-| `TRUST_PROXY` | Yes | server.js:121 |
-| `URLENCODED_BODY_LIMIT` | Yes | server.js:412 |
+| `TRUST_PROXY` | Yes | server.js:122 |
+| `URLENCODED_BODY_LIMIT` | Yes | server.js:413 |
 | `URLSCAN_API_KEY` | Yes | services/outreach/services/outreachCore.js:27 |
 | `WEBHOOK_TIMEOUT_MS` | Yes | services/podcast/runPodcastPipeline.js:22 |
 | `WEBSITE_AUDIT_CHILD_RECONCILE_AFTER_MS` | No | audits/utils/websiteAuditPipeline.js:62 |

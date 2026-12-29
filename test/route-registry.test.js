@@ -12,6 +12,7 @@ test("central route registry mounts each service base path once", () => {
 
   assert.deepEqual(duplicates, []);
   assert.ok(paths.includes("/kdp"));
+  assert.ok(paths.includes("/affiliate"));
 });
 
 
