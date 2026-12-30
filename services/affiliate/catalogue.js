@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { AffiliateError, canonicalUdemyCourse, selectUdemyProgramme, checkCourseAvailability } from "./impact.js";
 
+import { discoverAffiliateCatalogue } from "./discovery.js";
+
 const LEASE_MS = 12 * 60 * 1000;
 const LINK_BATCH = 12;
 const CHECK_BATCH = 8;
@@ -103,7 +105,7 @@ export async function affiliateStatus(db) {
   return { ...rows(result)[0], programmes, lastRun, websiteReleaseEnabled: false };
 }
 
-export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID }) {
+export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID, discoveryEnabled = false }) {
   const started = now();
   const runId = id();
   const lease = iso(started + LEASE_MS) + "|" + runId;
@@ -138,7 +140,23 @@ export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetc
       return result;
     }
     let programme;
-    try { programme = selectUdemyProgramme(await impact.listActiveProgrammes()); } catch (error) {
+    try {
+      const programmes = await impact.listActiveProgrammes();
+      if (discoveryEnabled && !pendingLinks) {
+        // Never replay an unresolved POST, but keep independent read-only monitoring.
+        if (rows(await db.query("SELECT course_id FROM affiliate_courses WHERE link_status='uncertain' LIMIT 1")).length) {
+          result.linkGeneration = "held_uncertain_reconciliation";
+        }
+        result.discovery = await discoverAffiliateCatalogue({ db, impact, programmes, started, runId, now,
+          deadline: started + LEASE_MS - 120000 });
+        if (Date.parse(await state(db, "impact_paused_until")) > now()) {
+          result.status = "blocked";
+          result.reason = "impact_cooldown";
+          return result;
+        }
+      }
+      programme = selectUdemyProgramme(programmes);
+    } catch (error) {
       result.status = "blocked";
       result.reason = error instanceof AffiliateError ? error.code : "impact_programme_check_failed";
       if ([401, 403, 429].includes(error.status)) {

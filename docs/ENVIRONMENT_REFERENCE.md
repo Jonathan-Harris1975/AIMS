@@ -4,14 +4,15 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **566**
-- Present in curated templates: **427**
+- Runtime variables referenced in production code: **567**
+- Present in curated templates: **428**
 - Not present in curated templates: **139**
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
-| `AFFILIATE_D1_DATABASE_ID` | Yes | services/affiliate/runtime.js:21 |
-| `AFFILIATE_SYNC_ENABLED` | Yes | services/affiliate/runtime.js:20 |
+| `AFFILIATE_D1_DATABASE_ID` | Yes | services/affiliate/runtime.js:23 |
+| `AFFILIATE_DISCOVERY_ENABLED` | Yes | services/affiliate/runtime.js:22 |
+| `AFFILIATE_SYNC_ENABLED` | Yes | services/affiliate/runtime.js:21 |
 | `AIMS_ALLOW_UNAUTHENTICATED_DEV` | Yes | services/shared/middleware/suiteAuth.js:91 |
 | `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:209<br>services/ops/index.js:467<br>+1 more |
 | `AIMS_BUSY_CONCURRENCY_THRESHOLD` | No | services/shared/utils/lifecycle.js:15 |
@@ -285,8 +286,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `HEADROOM_TIMEOUT_MS` | Yes | services/shared/utils/headroom.js:292 |
 | `HUNTER_API_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:28 |
 | `HUNTER_DELAY_MS` | Yes | services/outreach/services/zeroBounceBatch.js:18 |
-| `IMPACT_ACCOUNT_SID` | Yes | services/affiliate/runtime.js:24 |
-| `IMPACT_AUTH_TOKEN` | Yes | services/affiliate/runtime.js:25 |
+| `IMPACT_ACCOUNT_SID` | Yes | services/affiliate/runtime.js:26 |
+| `IMPACT_AUTH_TOKEN` | Yes | services/affiliate/runtime.js:27 |
 | `INTERNAL_BASE_HOST` | Yes | routes/podcast-pipeline.js:15 |
 | `INTERNAL_BASE_PROTO` | Yes | routes/podcast-pipeline.js:16 |
 | `INTERNAL_ROUTE_TIMEOUT_MS` | Yes | routes/podcast-pipeline.js:11 |
