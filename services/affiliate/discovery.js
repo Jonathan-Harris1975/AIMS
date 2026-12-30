@@ -25,6 +25,13 @@ async function save(db, key, value) {
   await db.query(`INSERT INTO affiliate_sync_state(state_key,state_value) VALUES (?,?)
     ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP`, [key, value]);
 }
+// Persist a terminal discovery result alongside the result itself, so a
+// cooldown path can distinguish a stuck in-flight 'running' state from a
+// completed run and restore the last terminal outcome.
+async function saveTerminal(db, value) {
+  await save(db, "discovery_result", value);
+  await save(db, "discovery_last_terminal_result", value);
+}
 
 function programmeInventory(programmes) {
   if (!Array.isArray(programmes) || programmes.length > MAX_PROGRAMMES) throw new AffiliateError("impact_discovery_programme_limit");
@@ -125,7 +132,17 @@ export async function discoveryStatus(db) {
 // All API methods used here are GETs. Existing shared sync lease covers this
 // function. Record attempts before network activity to bound retry/cost after crash.
 export async function discoverAffiliateCatalogue({ db, impact, programmes, started, runId, now = Date.now, deadline }) {
-  if (Date.parse(await state(db, "discovery_last_attempt")) > started - DAY) return { status: "cooldown" };
+  if (Date.parse(await state(db, "discovery_last_attempt")) > started - DAY) {
+    // A prior run may have died after marking discovery_result='running'.
+    // Restore the last terminal result so status never reports a stuck
+    // in-flight run that will not restart within the cooldown window.
+    const current = await state(db, "discovery_result");
+    if (current === "running") {
+      const terminal = await state(db, "discovery_last_terminal_result");
+      await save(db, "discovery_result", terminal || "discovery_stale");
+    }
+    return { status: "cooldown" };
+  }
   await save(db, "discovery_last_attempt", iso(started));
   await save(db, "discovery_result", "running");
   try {
@@ -144,13 +161,13 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
       WHERE snapshot_id!=? AND observation_status='observed_active'`, [runId]);
     await save(db, "discovery_programmes_last_checked", iso(started));
     if (Date.parse(await state(db, "discovery_catalogue_hold_until")) > now()) {
-      await save(db, "discovery_result", "catalogue_access_hold");
+      await saveTerminal(db, "catalogue_access_hold");
       return { status: "catalogue_access_hold" };
     }
     if (now() >= deadline) throw new AffiliateError("impact_discovery_time_limit");
     const allowed = catalogueInventory(await impact.listCatalogues(), joined);
     if (!allowed.size) {
-      await save(db, "discovery_result", "no_active_catalogues_observed");
+      await saveTerminal(db, "no_active_catalogues_observed");
       await save(db, "discovery_last_success", iso(started));
       return { status: "no_active_catalogues_observed" };
     }
@@ -189,12 +206,12 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
     }
     const status = !searches ? "bounded_observation_no_search_terms" :
       matched ? "bounded_observation_candidates" : "bounded_observation_no_matches";
-    await save(db, "discovery_result", status);
+    await saveTerminal(db, status);
     await save(db, "discovery_last_success", iso(started));
     return { status, matched, searches };
   } catch (error) {
     const code = error instanceof AffiliateError ? error.code : "impact_discovery_failed";
-    await save(db, "discovery_result", code);
+    await saveTerminal(db, code);
     // Catalogue permission failures do not disable the original link flow.
     // Account throttling still protects both.
     if ([401,403].includes(error.status)) {

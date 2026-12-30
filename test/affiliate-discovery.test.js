@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { createImpactClient } from "../services/affiliate/impact.js";
 import { runAffiliateSync } from "../services/affiliate/catalogue.js";
-import { discoveryStatus } from "../services/affiliate/discovery.js";
+import { discoveryStatus, discoverAffiliateCatalogue } from "../services/affiliate/discovery.js";
 
 const DAY = 86400000;
 const NOW = Date.parse("2026-12-30T00:00:00Z");
@@ -296,4 +296,23 @@ test("joined programme 403 retains the original shared account hold",async()=>{
   assert.equal(requests.length,1);
   assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='impact_paused_until'").get().state_value,new Date(NOW+DAY).toISOString());
   assert.equal((await discoveryStatus(db)).catalogueHoldUntil,"");
+});
+
+test("cooldown restores last terminal result instead of leaving stuck running",async()=>{
+  const db=fixture();
+  db.sqlite.prepare("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('discovery_last_attempt',?)").run(new Date(NOW).toISOString());
+  db.sqlite.prepare("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('discovery_result','running')").run();
+  const result=await discoverAffiliateCatalogue({db,impact:null,programmes:[],started:NOW,runId:"r1",now:()=>NOW});
+  assert.equal(result.status,"cooldown");
+  assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='discovery_result'").get().state_value,"discovery_stale");
+});
+
+test("cooldown restores the last terminal result when one was recorded",async()=>{
+  const db=fixture();
+  db.sqlite.prepare("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('discovery_last_attempt',?)").run(new Date(NOW).toISOString());
+  db.sqlite.prepare("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('discovery_result','running')").run();
+  db.sqlite.prepare("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('discovery_last_terminal_result','bounded_observation_candidates')").run();
+  const result=await discoverAffiliateCatalogue({db,impact:null,programmes:[],started:NOW,runId:"r1",now:()=>NOW});
+  assert.equal(result.status,"cooldown");
+  assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='discovery_result'").get().state_value,"bounded_observation_candidates");
 });
