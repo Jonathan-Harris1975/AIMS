@@ -66,3 +66,47 @@ creation becomes uncertain, not automatically replayed.
 - https://integrations.impact.com/partner-api-reference/reference/programs/programs
 - https://integrations.impact.com/partner-api-reference/reference/tracking-links/tracking-links
 - https://integrations.impact.com/partner-api-reference/readme/rate-limits
+
+## Phase 2 (staged, disabled by default)
+
+Apply `migrations/002_discovery.sql` to the existing private affiliate D1 only
+after exact release approval. `AFFILIATE_DISCOVERY_ENABLED=false` leaves phase 1
+unchanged; enable only after the existing link queue is drained/reconciled,
+Impact account-specific no-fee access for Catalogs/Products is confirmed and
+an independently authorised read-only catalogue response has been checked.
+
+The existing 15-minute worker and shared D1 lease are reused. No extra worker,
+cron, subscription, model, credential, or HTTP write. An attempted discovery
+is recorded before network access (at most daily); it defers during the existing
+Impact pause and while the original link queue is pending/generating/uncertain.
+Complete active programme snapshots record newly joined partners, including
+unsupported ones, and distinguish absence from explicit cancellation. Discovery
+never applies to a programme. Only a unique active Udemy programme with
+approved deep-link domain is marked as having observed destination permission;
+this does not establish course-level quality or promotional-property permission.
+
+After a complete catalogue inventory (at most 200, no unverified pagination),
+six oldest/unsearched active eBooks are searched per daily attempt. A non-generic
+title token rotates each time a book is checked. Each search reads one page of
+20 items. Results must belong to an observed active campaign and its catalogue.
+Course-like metadata and a shared non-generic title term produce up to three
+research leads per book, capped at 20 retained leads per book; reviewed/dismissed
+records stay unchanged. The first-page observation is deliberately incomplete,
+not a guarantee of exhaustive availability. An empty feed/search does not
+prove absence, invalidate curated matches, or remove any course. New KDP books
+are included via the existing daily reconciliation; no new D1 access needed.
+
+Impact v16 Catalog Items exposes generic product metadata and **tracking** URLs,
+not reliable instructor identity, independent curriculum verification, course
+ratings/reviews, or canonical landing-page evidence. Discovery retains only
+campaign/catalogue/item IDs, title and shared terms, not supplied tracking links,
+manufacturer/custom-field inference, or raw provider payloads. Never navigate
+tracking URLs, invent course URLs, mark a candidate verified, copy it into
+affiliate_courses, generate its links, or publish it without independent
+course-specific evidence and partner terms/approved property validation.
+The existing reviewed records, original link queue, and website/branded release
+hold are unchanged. Provider rejection/rate limiting preserves the protective
+pause. Authenticated /affiliate/status exposes only aggregate discovery state,
+not provider credentials or individual candidate content.
+
+- https://integrations.impact.com/partner-api-reference/reference/catalogs/catalogs

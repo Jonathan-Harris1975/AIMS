@@ -3,6 +3,7 @@ import { listKdpEbooks } from "../kdp/catalogue.js";
 import { log } from "../../logger.js";
 import { createImpactClient } from "./impact.js";
 import { affiliateStatus, runAffiliateSync } from "./catalogue.js";
+import { discoveryStatus } from "./discovery.js";
 
 const INTERVAL_MS = 15 * 60 * 1000;
 let timer;
@@ -18,6 +19,7 @@ function config() {
   const env = process.env;
   return {
     enabled: String(process.env.AFFILIATE_SYNC_ENABLED || "").toLowerCase() === "true",
+    discoveryEnabled: String(process.env.AFFILIATE_DISCOVERY_ENABLED || "").toLowerCase() === "true",
     databaseId: usable(process.env.AFFILIATE_D1_DATABASE_ID),
     dbToken: usable(env.D1_API_KEY),
     accountId: usable(env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID),
@@ -49,6 +51,7 @@ export async function readAffiliateStatus() {
   return {
     configured: true, impactConfigured: configured, enabled: settings.enabled,
     ...await affiliateStatus(storage),
+    discovery: settings.discoveryEnabled ? await discoveryStatus(storage).catch(() => ({ status: "schema_or_storage_unavailable" })) : { status: "disabled" },
   };
 }
 
@@ -60,7 +63,7 @@ export async function syncAffiliateCatalogue() {
   if (running) return running;
   let impact = null;
   if (settings.sid && settings.token) impact = createImpactClient({ sid: settings.sid, token: settings.token });
-  running = runAffiliateSync({ db: storage, impact, listBooks: listKdpEbooks })
+  running = runAffiliateSync({ db: storage, impact, listBooks: listKdpEbooks, discoveryEnabled: settings.discoveryEnabled })
     .finally(() => { running = undefined; });
   return running;
 }

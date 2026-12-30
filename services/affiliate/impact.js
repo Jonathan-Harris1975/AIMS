@@ -103,6 +103,23 @@ export function createImpactClient({ sid, token, fetchImpl = fetch }) {
       }
       throw new AffiliateError("impact_pagination_limit");
     },
+    async listCatalogues() {
+      const body = await request(basePath + "/Catalogs");
+      if (!Array.isArray(body.Catalogs) || body.Catalogs.length > 200 ||
+          body["@nextpageuri"] || body["@nextPageUri"] || body.NextPageUri) {
+        throw new AffiliateError("impact_catalogue_inventory_incomplete");
+      }
+      return body.Catalogs;
+    },
+    async searchCatalogue(keyword) {
+      if (typeof keyword !== "string" || !/^[a-z0-9]{3,40}$/.test(keyword)) {
+        throw new AffiliateError("impact_invalid_search_keyword");
+      }
+      const params = new URLSearchParams({ Keyword: keyword, PageSize: "20", Page: "1" });
+      const body = await request(basePath + "/Catalogs/ItemSearch?" + params);
+      if (!Array.isArray(body.Items) || body.Items.length > 20) throw new AffiliateError("impact_invalid_catalogue_items");
+      return body.Items;
+    },
     async createCourseLink(programme, courseUrl) {
       const destination = canonicalUdemyCourse(courseUrl);
       if (!/^\d+$/.test(String(programme.CampaignId))) throw new AffiliateError("invalid_programme_id");
