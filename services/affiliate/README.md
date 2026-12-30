@@ -90,8 +90,13 @@ six oldest/unsearched active eBooks are searched per daily attempt. A non-generi
 title token rotates each time a book is checked. Each search reads one page of
 20 items. Results must belong to an observed active campaign and its catalogue.
 Course-like metadata and a shared non-generic title term produce up to three
-research leads per book, capped at 20 retained leads per book; reviewed/dismissed
-records stay unchanged. The first-page observation is deliberately incomplete,
+research leads per book, capped at 20 pending leads per book in addition to
+reviewed/dismissed records, which stay unchanged. When full, a genuinely new
+candidate atomically rotates the least-recently-seen pending observation, never
+a reviewed/dismissed record. D1 retains the last 20 expiry records per book
+(including original identity, evidence and reason) plus the lifetime expiry
+count and latest time. This is a bounded research queue, not a permanent
+archive of all unreviewed search results. The first-page observation is deliberately incomplete,
 not a guarantee of exhaustive availability. An empty feed/search does not
 prove absence, invalidate curated matches, or remove any course. New KDP books
 are included via the existing daily reconciliation; no new D1 access needed.

@@ -2,7 +2,6 @@ import { AffiliateError, selectUdemyProgramme } from "./impact.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const BOOK_BATCH = 6;
-const RETENTION_PER_BOOK = 20;
 const MAX_PROGRAMMES = 100;
 const STOP = new Set(("a an and are as at be book complete comprehensive for from guide how in into is it of on or practical " +
   "the to using with your introduction modern mastering understanding artificial intelligence").split(" "));
@@ -81,7 +80,8 @@ export async function discoveryStatus(db) {
     (SELECT COUNT(*) FROM affiliate_discovery_programmes WHERE observation_status='observed_active') AS observed_active_programmes,
     (SELECT COUNT(*) FROM affiliate_discovery_programmes WHERE destination_status='review_required' AND observation_status='observed_active') AS programme_review_pending,
     (SELECT COUNT(*) FROM affiliate_discovery_books) AS books_observed,
-    (SELECT COUNT(*) FROM affiliate_discovery_candidates WHERE review_status='pending') AS research_candidates`))[0];
+    (SELECT COUNT(*) FROM affiliate_discovery_candidates WHERE review_status='pending') AS research_candidates,
+    (SELECT COALESCE(SUM(expired_pending_count),0) FROM affiliate_discovery_retention) AS expired_pending_candidates`))[0];
   return { ...counts, lastAttempt: await state(db, "discovery_last_attempt"),
     lastSuccess: await state(db, "discovery_last_success"), result: await state(db, "discovery_result") };
 }
@@ -126,16 +126,16 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
       for (const item of ranked) {
         if (now() >= deadline) throw new AffiliateError("impact_discovery_time_limit");
         const key = [book.ebook_id,item.campaign,item.catalog,item.id];
-        // Keep manually reviewed observations unchanged and retain at most 20 rows
-        // per ebook; existing pending rows may refresh, never reset their review state.
+        // Existing pending rows may refresh; reviewed/dismissed rows never change.
+        // The atomic schema trigger rotates oldest pending only on a genuinely new
+        // insert when the 20-pending cap is exceeded, retaining expiry evidence.
         const changed = await db.query(`INSERT INTO affiliate_discovery_candidates(ebook_id,campaign_id,catalog_id,item_id,title,evidence_terms,first_seen_at,last_seen_at)
-          SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM affiliate_discovery_candidates WHERE ebook_id=? AND campaign_id=? AND catalog_id=? AND item_id=?)
-          OR (SELECT COUNT(*) FROM affiliate_discovery_candidates WHERE ebook_id=?) < ?
+          VALUES (?,?,?,?,?,?,?,?)
           ON CONFLICT(ebook_id,campaign_id,catalog_id,item_id) DO UPDATE SET
           title=excluded.title,evidence_terms=excluded.evidence_terms,last_seen_at=excluded.last_seen_at
           WHERE affiliate_discovery_candidates.review_status='pending'`,
-        [...key,item.title,JSON.stringify(item.overlap),iso(started),iso(started),...key,book.ebook_id,RETENTION_PER_BOOK]);
-        count += Number(changed.meta?.changes) === 1 ? 1 : 0;
+        [...key,item.title,JSON.stringify(item.overlap),iso(started),iso(started)]);
+        count += Number(changed.meta?.changes) > 0 ? 1 : 0;
       }
       await db.query(`INSERT INTO affiliate_discovery_books(ebook_id,checked_at,attempts,search_term,visible_items,candidate_count,coverage)
         VALUES (?,?,1,?,?,?,?) ON CONFLICT(ebook_id) DO UPDATE SET checked_at=excluded.checked_at,

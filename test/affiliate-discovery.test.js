@@ -120,18 +120,53 @@ test("malformed programme snapshot does not mark previous partner absent",async(
   assert.equal(db.sqlite.prepare("SELECT observation_status FROM affiliate_discovery_programmes WHERE campaign_id='2'").get().observation_status,"observed_active");
 });
 
-test("full candidate retention does not overwrite reviewed records or add new rows", async()=>{
+test("new leads rotate oldest pending at capacity and retain evidence, never reviewed/dismissed", async()=>{
   const db=fixture(); let {impact}=simulatedClient();
   await run(db,impact,NOW,{discoveryEnabled:true});
   const add=db.sqlite.prepare(`INSERT INTO affiliate_discovery_candidates
     (ebook_id,campaign_id,catalog_id,item_id,title,evidence_terms,first_seen_at,last_seen_at,review_status)
-    VALUES (1,'1','10',?,'Reviewed evidence','[]',?,?,'reviewed')`);
-  for(let i=0;i<19;i++) add.run("retained-"+i,new Date(NOW).toISOString(),new Date(NOW).toISOString());
+    VALUES (1,'1','10',?,'Retained evidence','[]',?,?,?)`);
+  const older=new Date(NOW-DAY*30).toISOString();
+  for(let i=0;i<19;i++) add.run("stale-"+String(i).padStart(2,"0"),older,older,"pending");
+  for(let i=0;i<20;i++) add.run("reviewed-"+i,older,older,"reviewed");
+  add.run("dismissed",older,older,"dismissed");
   ({impact}=simulatedClient({items:[{...item,Id:"new-item"}]}));
   await run(db,impact,NOW+DAY,{discoveryEnabled:true});
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1").get().n,20);
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND review_status='reviewed'").get().n,19);
-  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='new-item'").get().n,0);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND review_status='pending'").get().n,20);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND review_status='reviewed'").get().n,20);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND review_status='dismissed'").get().n,1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='new-item'").get().n,1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='stale-00'").get().n,0);
+  const expired=db.sqlite.prepare("SELECT * FROM affiliate_discovery_expirations WHERE ebook_id=1").get();
+  assert.equal(expired.item_id,"stale-00");
+  assert.equal(expired.title,"Retained evidence");
+  assert.equal(expired.reason,"pending_capacity_rotation");
+  assert.equal((await discoveryStatus(db)).expired_pending_candidates,1);
+  // Duplicate pending refresh should not rotate again; reviewed duplicate must not mutate.
+  ({impact}=simulatedClient({items:[{...item,Id:"new-item"}, {...item,Id:"reviewed-1",Name:"Python course changed"}]}));
+  await run(db,impact,NOW+2*DAY,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT expired_pending_count FROM affiliate_discovery_retention WHERE ebook_id=1").get().expired_pending_count,1);
+  assert.equal(db.sqlite.prepare("SELECT title FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='reviewed-1'").get().title,"Retained evidence");
+  // Explicit recent evidence retention remains bounded while lifetime counter persists.
+  for(let i=0;i<25;i++) add.run("fresh-"+i,new Date(NOW+3*DAY).toISOString(),new Date(NOW+3*DAY).toISOString(),"pending");
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_expirations WHERE ebook_id=1").get().n,20);
+  assert.equal(db.sqlite.prepare("SELECT expired_pending_count FROM affiliate_discovery_retention WHERE ebook_id=1").get().expired_pending_count,26);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND review_status!='pending'").get().n,21);
+});
+
+test("a book with all reviewed/dismissed prior records still accepts new discoveries",async()=>{
+  const db=fixture(); let {impact}=simulatedClient();
+  await run(db,impact,NOW,{discoveryEnabled:true});
+  db.sqlite.exec("UPDATE affiliate_discovery_candidates SET review_status='dismissed' WHERE ebook_id=1");
+  const add=db.sqlite.prepare(`INSERT INTO affiliate_discovery_candidates
+    (ebook_id,campaign_id,catalog_id,item_id,title,evidence_terms,first_seen_at,last_seen_at,review_status)
+    VALUES (1,'1','10',?,'Reviewed evidence','[]',?,?,'reviewed')`);
+  for(let i=0;i<20;i++) add.run("retained-"+i,new Date(NOW).toISOString(),new Date(NOW).toISOString());
+  ({impact}=simulatedClient({items:[{...item,Id:"new-item"}]}));
+  await run(db,impact,NOW+DAY,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1").get().n,22);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='new-item'").get().n,1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_expirations WHERE ebook_id=1").get().n,0);
 });
 
 test("partial active-programme pagination must not remove observed partner", async()=>{
