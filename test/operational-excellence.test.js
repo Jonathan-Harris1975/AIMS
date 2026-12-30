@@ -82,3 +82,83 @@ test("failed HIVE delivery stays in the durable outbox and is retried with the s
     globalThis.fetch = originalFetch;
   }
 });
+
+test("SAGE generic outbox retains an unverified 202 until exact durable persistence", async t => {
+  const oldFetch = globalThis.fetch;
+  const keys = ["AIMS_SAGE_OPS_EVENTS_ENABLED", "OPS_EVENT_AIMS_TOKEN"];
+  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  t.after(() => {
+    globalThis.fetch = oldFetch;
+    for (const key of keys) {
+      if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
+    }
+  });
+  process.env.AIMS_SAGE_OPS_EVENTS_ENABLED = "true";
+  process.env.OPS_EVENT_AIMS_TOKEN = "a".repeat(43);
+  const sent = [];
+  globalThis.fetch = async (_url, options) => {
+    const event = JSON.parse(options.body);
+    sent.push(event);
+    return Response.json({ ok: true, accepted: true, persisted: sent.length > 1,
+      event: { event_id: event.event_id } }, { status: 202 });
+  };
+  const occurred = new Date().toISOString();
+  recordJobTransition(null, {
+    type: "sage_fixture", sessionId: "synthetic", status: "failed", finishedAt: occurred,
+  });
+  for (let attempt = 0; attempt < 20 && sent.length === 0; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(sent.length, 1);
+  await flushOperationalEventOutbox();
+  assert.equal(getOperationalExcellenceSnapshot().jobs.pendingOperationalEvents.length, 1);
+  await flushOperationalEventOutbox({ now: new Date(Date.now() + 120_000) });
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(sent[0].occurred_at, occurred);
+  assert.equal(getOperationalExcellenceSnapshot().jobs.pendingOperationalEvents.length, 0);
+});
+
+test("SAGE exact acknowledgement cannot overwrite concurrent new job and provider records", async t => {
+  const oldFetch = globalThis.fetch;
+  const keys = ["AIMS_SAGE_OPS_EVENTS_ENABLED", "OPS_EVENT_AIMS_TOKEN"];
+  const old = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  t.after(() => {
+    globalThis.fetch = oldFetch;
+    for (const key of keys) {
+      if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
+    }
+  });
+  process.env.AIMS_SAGE_OPS_EVENTS_ENABLED = "true";
+  process.env.OPS_EVENT_AIMS_TOKEN = "a".repeat(43);
+  let received, release;
+  const serverEntered = new Promise(resolve => { received = resolve; });
+  const pendingAck = new Promise(resolve => { release = resolve; });
+  const sent = [];
+  globalThis.fetch = async (_url, options) => {
+    const event = JSON.parse(options.body);
+    sent.push(event);
+    if (sent.length === 1) { received(); await pendingAck; }
+    return Response.json({ ok: true, accepted: true, persisted: true,
+      event: { event_id: event.event_id } }, { status: 202 });
+  };
+  const job = { type: "sage_race", status: "failed", finishedAt: new Date().toISOString() };
+  recordJobTransition(null, { ...job, sessionId: "concurrent-first" });
+  await serverEntered;
+  const before = getOperationalExcellenceSnapshot();
+  recordJobTransition(null, { ...job, sessionId: "concurrent-second" });
+  recordProviderOutcome({ routeKey: "sage-race", provider: "synthetic", ok: true });
+  const inFlight = flushOperationalEventOutbox();
+  release();
+  await inFlight;
+  const after = getOperationalExcellenceSnapshot();
+  assert.equal(after.jobs.failed, before.jobs.failed + 1);
+  assert.equal(after.providers["sage-race:synthetic"].calls, 1);
+  assert.equal(after.jobs.pendingOperationalEvents.length, 1);
+  assert.match(after.jobs.pendingOperationalEvents[0].event.event_id, /concurrent-second/);
+  await flushOperationalEventOutbox();
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].event_id, /concurrent-first/);
+  assert.match(sent[1].event_id, /concurrent-second/);
+  assert.equal(getOperationalExcellenceSnapshot().jobs.pendingOperationalEvents.length, 0);
+});

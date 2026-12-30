@@ -4,8 +4,8 @@
 
 This inventory makes the runtime configuration contract auditable without duplicating secret values. `.env.example` and `env.template` remain the curated operator templates; this file records every production `process.env` dependency and its source locations.
 
-- Runtime variables referenced in production code: **565**
-- Present in curated templates: **426**
+- Runtime variables referenced in production code: **566**
+- Present in curated templates: **427**
 - Not present in curated templates: **139**
 
 | Variable | Curated template | Production references |
@@ -28,6 +28,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `AIMS_OPERATION_OUTREACH_ENABLED` | Yes | services/outreach/services/batchService.js:250 |
 | `AIMS_OPERATION_STALE_AFTER_MS` | Yes | audits/utils/brandSocialPublishingEvidence.js:387<br>audits/utils/brandSocialPublishingEvidence.js:405 |
 | `AIMS_OPERATION_TASK_TIMEOUT_MS` | Yes | services/ops/index.js:501 |
+| `AIMS_SAGE_OPS_EVENTS_ENABLED` | Yes | services/shared/utils/operationalExcellence.js:14 |
 | `AIMS_STARTUP_GRACE_MS` | No | services/shared/utils/lifecycle.js:14 |
 | `AI_MODEL_BLOCKLIST` | Yes | services/shared/utils/ai-service.js:91 |
 | `AI_MODEL_DEFAULT` | No | scripts/verifyHeadroomProduction.js:17 |
@@ -50,7 +51,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `APP_TITLE` | Yes | ai-config.js:386<br>services/artwork/artwork.js:291<br>services/artwork/utils/artwork.js:387 |
 | `APP_TMP_DIR` | Yes | scripts/tempStorage.js:10<br>services/blotato/utils/renderedVideoQa.js:408<br>services/shared/utils/stateFile.js:11<br>services/tts/utils/editingProcessor.js:22<br>services/tts/utils/mergeProcessor.js:14<br>services/tts/utils/podcastProcessor.js:57 |
 | `APP_URL` | Yes | ai-config.js:385<br>audits/utils/orchestrator.js:148<br>services/artwork/artwork.js:290<br>services/artwork/utils/artwork.js:386<br>services/rss-feed-creator/utils/feedGenerator.js:32 |
-| `APP_VERSION` | No | server.js:424<br>server.js:443<br>services/shared/utils/operationalExcellence.js:221 |
+| `APP_VERSION` | No | server.js:424<br>server.js:443<br>services/shared/utils/operationalExcellence.js:291 |
 | `ARTWORK_CAPABILITY_CACHE_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:21 |
 | `ARTWORK_CAPABILITY_DISCOVERY_ENABLED` | No | services/artwork/utils/openrouterImageCapabilities.js:55 |
 | `ARTWORK_CAPABILITY_TIMEOUT_MS` | No | services/artwork/utils/openrouterImageCapabilities.js:67 |
@@ -303,11 +304,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `KDP_UPDATE_DELAY_MINUTES` | No | services/kdp/optimisationUpdates.js:16 |
 | `KDP_USERNAME` | Yes | services/kdp/index.js:15 |
 | `KOYEB_GIT_SHA` | No | scripts/collectPublishingOutcomeEvidence.js:87<br>scripts/recoverWebsiteSeo.js:67<br>scripts/startupCheck.js:54<br>services/comms-hub/routes/index.js:1935<br>services/ops/index.js:878<br>services/ops/koyebMonitor.js:32<br>+2 more |
-| `KOYEB_MONITOR_INTERVAL_MS` | No | services/ops/koyebMonitor.js:234 |
+| `KOYEB_MONITOR_INTERVAL_MS` | No | services/ops/koyebMonitor.js:237 |
 | `KOYEB_SERVICE` | No | services/ops/koyebMonitor.js:101 |
 | `KOYEB_SERVICE_ID` | No | services/ops/koyebMonitor.js:101 |
 | `KOYEB_SERVICE_NAME` | No | services/ops/koyebMonitor.js:101 |
-| `KOYEB_TOKEN` | No | services/ops/koyebMonitor.js:100<br>services/ops/koyebMonitor.js:233 |
+| `KOYEB_TOKEN` | No | services/ops/koyebMonitor.js:100<br>services/ops/koyebMonitor.js:236 |
 | `LOG_LEVEL` | Yes | logger.js:86<br>logger.js:92 |
 | `MAX_ITEMS_PER_FEED` | Yes | services/rss-feed-creator/utils/fetchFeeds.js:30 |
 | `MAX_POLLY_NATURAL_CHUNK_CHARS` | Yes | services/script/utils/chunkText.js:20 |

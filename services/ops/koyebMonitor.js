@@ -143,6 +143,7 @@ export async function checkKoyebServices({
         event: {
           event_id: current.activeIncidentId,
           source: "koyeb",
+          occurred_at: next.checkedAt,
           service: isAims ? "Jonathan-Harris1975/AIMS" : "Koyeb",
           environment: "production",
           severity: "critical",
@@ -166,6 +167,7 @@ export async function checkKoyebServices({
         event: {
           event_id: `${current.activeIncidentId}:recovered`.slice(0, 160),
           source: "koyeb",
+          occurred_at: next.checkedAt,
           service: isAims ? "Jonathan-Harris1975/AIMS" : "Koyeb",
           environment: "production",
           severity: "info",
@@ -191,6 +193,7 @@ export async function checkKoyebServices({
       event: {
         event_id: `koyeb:aims-service-not-found:${next.checkedAt}`.slice(0, 160),
         source: "koyeb",
+        occurred_at: next.checkedAt,
         service: "Jonathan-Harris1975/AIMS",
         environment: "production",
         severity: "critical",

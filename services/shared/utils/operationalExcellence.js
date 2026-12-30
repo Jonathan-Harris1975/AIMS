@@ -1,4 +1,4 @@
-import { flushStateWrites, readJsonState, readJsonStateFresh, writeJsonState } from "./stateFile.js";
+import { flushStateWrites, readJsonState, readJsonStateFresh, waitForRemoteStateHydration, writeJsonState } from "./stateFile.js";
 import { warn } from "../../../logger.js";
 
 const STATE_FILE = "professional-excellence.json";
@@ -6,6 +6,46 @@ const FAILURE_ALERT_THRESHOLD = Math.max(1, Number(process.env.AIMS_FAILURE_ALER
 const WEBHOOK_TIMEOUT_MS = Math.max(1000, Number(process.env.OPS_ALERT_TIMEOUT_MS || 8000));
 const OUTBOX_MAX_ATTEMPTS = 10;
 let outboxFlush;
+const SAGE_OPS_URL = "https://sage.jonathan-harris.online/v1/ops/events";
+const AIMS_SERVICE = "Jonathan-Harris1975/AIMS";
+const MONITOR_TYPES = new Set(["koyeb_service_unhealthy", "koyeb_service_recovered", "koyeb_service_inventory_mismatch"]);
+
+function sageOpsEnabled() {
+  return process.env.AIMS_SAGE_OPS_EVENTS_ENABLED === "true";
+}
+
+function sageOpsToken() {
+  const token = cleanEnv("OPS_EVENT_AIMS_TOKEN");
+  return /^[A-Za-z0-9_-]{43,128}$/.test(token) && token !== cleanEnv("OPS_ALERT_WEBHOOK_TOKEN") ? token : "";
+}
+
+// Retain the original observation identity, not a new delivery-attempt identity.
+function sageEvent(event) {
+  if (typeof event?.event_id !== "string" || !/^[A-Za-z0-9._:/+=-]{1,160}$/.test(event.event_id)
+      || typeof event.occurred_at !== "string" || !Number.isFinite(Date.parse(event.occurred_at))) return null;
+  const source = event.source || "aims_runtime";
+  const service = event.service || AIMS_SERVICE;
+  if (source === "aims_runtime" && [AIMS_SERVICE, "AIMS"].includes(service)) {
+    return { ...event, source: "aims_runtime", service: AIMS_SERVICE };
+  }
+  // The runtime producer may report only its own monitoring observations.
+  // It must not impersonate another repository or the GitHub/Koyeb publisher.
+  if (source !== "koyeb" || ![AIMS_SERVICE, "Koyeb"].includes(service)
+      || !MONITOR_TYPES.has(event.event_type) || !event.event_id.startsWith("koyeb:")) return null;
+  const details = event.details || {};
+  const bounded = {};
+  for (const key of ["service_id", "service_name", "service_status", "active_deployment_id", "repository_mapping"]) {
+    if (typeof details[key] === "string") bounded[key] = details[key].slice(0, 120);
+  }
+  if (typeof details.configured_service_present === "boolean") bounded.configured_service_present = details.configured_service_present;
+  if (Number.isSafeInteger(details.service_count) && details.service_count >= 0) bounded.service_count = details.service_count;
+  return {
+    event_id: event.event_id, occurred_at: event.occurred_at, source: "aims_runtime", service: AIMS_SERVICE,
+    environment: "production", severity: event.severity, event_type: event.event_type, status: "observed",
+    title: event.title, summary: event.summary, release_id: service === AIMS_SERVICE ? event.release_id : null,
+    details: { ...bounded, observation_only: true, monitored_source: "koyeb" },
+  };
+}
 
 function cleanEnv(name) {
   const value = String(process.env[name] || "").trim();
@@ -50,13 +90,20 @@ function saveState(state) {
 export async function flushOperationalEventOutbox({ now = new Date() } = {}) {
   if (outboxFlush) return outboxFlush;
   outboxFlush = (async () => {
+    const sage = sageOpsEnabled();
+    // SAGE sends from the existing sole runtime writer's hydrated snapshot.
+    // Capture before flushing its queued durable writes. A fresh remote read
+    // here could overwrite a newer in-process cache while another job records.
+    if (sage) await waitForRemoteStateHydration();
+    const ownedSnapshot = sage ? loadState() : null;
     await flushStateWrites({ throwOnError: true });
-    const state = await readJsonStateFresh(STATE_FILE, emptyState());
+    const state = ownedSnapshot || await readJsonStateFresh(STATE_FILE, emptyState());
     const pending = Array.isArray(state?.jobs?.pendingOperationalEvents)
       ? state.jobs.pendingOperationalEvents
       : [];
     if (!pending.length) return { attempted: 0, pending: 0 };
     const retained = [];
+    const outcomes = new Map();
     let attempted = 0;
     for (const item of pending) {
       if (item.attempts >= OUTBOX_MAX_ATTEMPTS || new Date(item.nextAttemptAt || 0) > now) {
@@ -65,22 +112,44 @@ export async function flushOperationalEventOutbox({ now = new Date() } = {}) {
       }
       attempted += 1;
       const result = await sendOperationalEvent(item.event);
-      if (result.ok) continue;
+      if (result.ok) {
+        if (sage) outcomes.set(JSON.stringify(item), null);
+        continue;
+      }
       const attempts = item.attempts + 1;
       const delayMs = Math.min(60 * 60 * 1000, 30_000 * (2 ** Math.min(attempts - 1, 7)));
-      retained.push({ ...item, attempts, nextAttemptAt: new Date(now.getTime() + delayMs).toISOString() });
+      const failed = { ...item, attempts, nextAttemptAt: new Date(now.getTime() + delayMs).toISOString() };
+      if (sage) outcomes.set(JSON.stringify(item), failed);
+      retained.push(failed);
     }
-    state.jobs.pendingOperationalEvents = retained;
-    writeJsonState(STATE_FILE, state);
+    // Merge only exact attempted items into the CURRENT writer's state,
+    // without an await between the synchronous read and write. Preserve new
+    // failures and provider/job counters recorded while the HTTP call awaited.
+    const latest = sage ? loadState() : state;
+    const nextPending = sage ? latest.jobs.pendingOperationalEvents.flatMap(item => {
+      const identity = JSON.stringify(item);
+      if (!outcomes.has(identity)) return [item];
+      const outcome = outcomes.get(identity);
+      return outcome ? [outcome] : [];
+    }) : retained;
+    latest.jobs.pendingOperationalEvents = nextPending;
+    const queued = writeJsonState(STATE_FILE, latest);
+    if (sage && !queued) throw new Error("SAGE operational event custody write failed");
     await flushStateWrites({ throwOnError: true });
-    return { attempted, pending: retained.length };
+    return { attempted, pending: nextPending.length };
   })().finally(() => { outboxFlush = undefined; });
   return outboxFlush;
 }
 
 export async function sendOperationalEvent(event, { verifyPersistence = false } = {}) {
-  const url = cleanEnv("OPS_ALERT_WEBHOOK_URL");
-  const token = cleanEnv("OPS_ALERT_WEBHOOK_TOKEN");
+  const sage = sageOpsEnabled();
+  const url = sage ? SAGE_OPS_URL : cleanEnv("OPS_ALERT_WEBHOOK_URL");
+  const token = sage ? sageOpsToken() : cleanEnv("OPS_ALERT_WEBHOOK_TOKEN");
+  if (sage) {
+    event = sageEvent(event);
+    if (!event) return { ok: false, skipped: true, reason: "sage-event-identity-unverified" };
+    verifyPersistence = true;
+  }
   if (!url || !token) return { ok: false, skipped: true };
   if (verifyPersistence) {
     try {
@@ -159,6 +228,7 @@ export function recordJobTransition(previous, next) {
     };
     const failureEvent = {
       event_id: `aims:${type}:${next.sessionId || next.updatedAt || next.finishedAt || "unknown"}:failed`,
+      occurred_at: next.finishedAt || next.updatedAt || new Date().toISOString(),
       severity: "critical",
       event_type: "scheduled_workflow_failed",
       status: "failure",
@@ -220,6 +290,6 @@ export function getOperationalExcellenceSnapshot() {
     service: "AIMS",
     releaseId: process.env.APP_VERSION || process.env.npm_package_version || null,
     failureAlertThreshold: FAILURE_ALERT_THRESHOLD,
-    alertsConfigured: Boolean(cleanEnv("OPS_ALERT_WEBHOOK_URL") && cleanEnv("OPS_ALERT_WEBHOOK_TOKEN")),
+    alertsConfigured: sageOpsEnabled() ? Boolean(sageOpsToken()) : Boolean(cleanEnv("OPS_ALERT_WEBHOOK_URL") && cleanEnv("OPS_ALERT_WEBHOOK_TOKEN")),
   };
 }
