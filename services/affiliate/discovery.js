@@ -75,15 +75,51 @@ function candidate(item, book, allowed) {
   return { campaign, catalog, id, title, overlap };
 }
 
+const identity = (item) => JSON.stringify([item.campaign,item.catalog,item.id]);
+function rank(a,b) {
+  return b.overlap.length-a.overlap.length || identity(a).localeCompare(identity(b)) || a.title.localeCompare(b.title);
+}
+async function rankCandidates(db, book, items, allowed) {
+  const dedup = new Map();
+  for (const item of items.map(raw=>candidate(raw,book,allowed)).filter(Boolean).sort(rank)) {
+    if (!dedup.has(identity(item))) dedup.set(identity(item),item);
+  }
+  const matches = [...dedup.values()];
+  if (!matches.length) return { matches: 0, selected: [] };
+  // Limit lookups to first-page IDs; full triple remains the identity.
+  const ids = [...new Set(matches.map(item=>item.id))];
+  const params = ids.map(()=>"?").join(",");
+  const known = rows(await db.query(`SELECT campaign_id,catalog_id,item_id,review_status,last_seen_at
+    FROM affiliate_discovery_candidates WHERE ebook_id=? AND item_id IN (${params})
+    UNION ALL SELECT campaign_id,catalog_id,item_id,'expired',last_seen_at
+    FROM affiliate_discovery_expirations WHERE ebook_id=? AND item_id IN (${params})`, [book.ebook_id,...ids,book.ebook_id,...ids]));
+  const history = new Map();
+  for (const row of known) {
+    const key = identity({campaign:row.campaign_id,catalog:row.catalog_id,id:row.item_id});
+    if (!history.has(key) || history.get(key).review_status === "expired") history.set(key,row);
+  }
+  const fresh = matches.filter(item=>!history.has(identity(item)));
+  const pending = matches.filter(item=>history.get(identity(item))?.review_status==="pending")
+    .sort((a,b)=>history.get(identity(a)).last_seen_at.localeCompare(history.get(identity(b)).last_seen_at)||rank(a,b));
+  // New IDs precede refresh; rotate oldest known pending. Never resurrect recent expiry.
+  const newLeads = fresh.slice(0,3);
+  // Refresh selected known rows before inserting new leads; otherwise the
+  // rotation trigger could evict a selected old row and immediately re-add it.
+  return { matches: matches.length, selected: [...pending.slice(0,3-newLeads.length),...newLeads] };
+}
+
 export async function discoveryStatus(db) {
   const counts = rows(await db.query(`SELECT
     (SELECT COUNT(*) FROM affiliate_discovery_programmes WHERE observation_status='observed_active') AS observed_active_programmes,
     (SELECT COUNT(*) FROM affiliate_discovery_programmes WHERE destination_status='review_required' AND observation_status='observed_active') AS programme_review_pending,
     (SELECT COUNT(*) FROM affiliate_discovery_books) AS books_observed,
     (SELECT COUNT(*) FROM affiliate_discovery_candidates WHERE review_status='pending') AS research_candidates,
-    (SELECT COALESCE(SUM(expired_pending_count),0) FROM affiliate_discovery_retention) AS expired_pending_candidates`))[0];
+    (SELECT COALESCE(SUM(expired_pending_count),0) FROM affiliate_discovery_retention) AS expired_pending_candidates,
+    (SELECT COUNT(*) FROM affiliate_courses WHERE link_status='uncertain') AS held_uncertain_links`))[0];
   return { ...counts, lastAttempt: await state(db, "discovery_last_attempt"),
-    lastSuccess: await state(db, "discovery_last_success"), result: await state(db, "discovery_result") };
+    lastSuccess: await state(db, "discovery_last_success"), result: await state(db, "discovery_result"),
+    catalogueHoldUntil: await state(db, "discovery_catalogue_hold_until"),
+    lastProgrammeSnapshot: await state(db, "discovery_programmes_last_checked") };
 }
 
 // All API methods used here are GETs. Existing shared sync lease covers this
@@ -106,6 +142,11 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
     // Only a validated complete active-programme snapshot can mark absence.
     await db.query(`UPDATE affiliate_discovery_programmes SET observation_status='not_observed_active',destination_status='review_required'
       WHERE snapshot_id!=? AND observation_status='observed_active'`, [runId]);
+    await save(db, "discovery_programmes_last_checked", iso(started));
+    if (Date.parse(await state(db, "discovery_catalogue_hold_until")) > now()) {
+      await save(db, "discovery_result", "catalogue_access_hold");
+      return { status: "catalogue_access_hold" };
+    }
     if (now() >= deadline) throw new AffiliateError("impact_discovery_time_limit");
     const allowed = catalogueInventory(await impact.listCatalogues(), joined);
     if (!allowed.size) {
@@ -116,14 +157,17 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
     const books = rows(await db.query(`SELECT e.ebook_id,e.title,COALESCE(d.attempts,0) AS attempts
       FROM affiliate_ebooks e LEFT JOIN affiliate_discovery_books d ON e.ebook_id=d.ebook_id
       WHERE e.active=1 ORDER BY COALESCE(d.checked_at,''),e.ebook_id LIMIT ?`, [BOOK_BATCH]));
+    let matched = 0;
+    let searches = 0;
     for (const book of books) {
       if (now() >= deadline) throw new AffiliateError("impact_discovery_time_limit");
       const keyword = continuation(book);
       const items = keyword ? await impact.searchCatalogue(keyword) : [];
-      const ranked = items.map(item => candidate(item, book, allowed)).filter(Boolean)
-        .sort((a,b) => b.overlap.length - a.overlap.length || a.id.localeCompare(b.id)).slice(0, 3);
+      if (keyword) searches++;
+      const ranked = await rankCandidates(db,book,items,allowed);
+      matched += ranked.matches;
       let count = 0;
-      for (const item of ranked) {
+      for (const item of ranked.selected) {
         if (now() >= deadline) throw new AffiliateError("impact_discovery_time_limit");
         const key = [book.ebook_id,item.campaign,item.catalog,item.id];
         // Existing pending rows may refresh; reviewed/dismissed rows never change.
@@ -143,15 +187,20 @@ export async function discoverAffiliateCatalogue({ db, impact, programmes, start
         candidate_count=excluded.candidate_count,coverage=excluded.coverage`,
       [book.ebook_id,iso(started),keyword,items.length,count,keyword ? "bounded_first_page" : "no_search_term"]);
     }
-    await save(db, "discovery_result", "bounded_observation_completed");
+    const status = !searches ? "bounded_observation_no_search_terms" :
+      matched ? "bounded_observation_candidates" : "bounded_observation_no_matches";
+    await save(db, "discovery_result", status);
     await save(db, "discovery_last_success", iso(started));
-    return { status: "bounded_observation_completed" };
+    return { status, matched, searches };
   } catch (error) {
     const code = error instanceof AffiliateError ? error.code : "impact_discovery_failed";
     await save(db, "discovery_result", code);
-    if ([401,403,429].includes(error.status)) {
-      const pause = error.status === 429 ? Math.max(3600000,error.retryAfterMs || 0) : DAY;
-      await save(db, "impact_paused_until", iso(started + pause));
+    // Catalogue permission failures do not disable the original link flow.
+    // Account throttling still protects both.
+    if ([401,403].includes(error.status)) {
+      await save(db, "discovery_catalogue_hold_until", iso(started + DAY));
+    } else if (error.status === 429) {
+      await save(db, "impact_paused_until", iso(started + Math.max(3600000,error.retryAfterMs || 0)));
     }
     return { status: "blocked", reason: code };
   }

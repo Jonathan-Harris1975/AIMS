@@ -142,7 +142,11 @@ export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetc
     let programme;
     try {
       const programmes = await impact.listActiveProgrammes();
-      if (discoveryEnabled && !pendingLinks && !rows(await db.query("SELECT course_id FROM affiliate_courses WHERE link_status='uncertain' LIMIT 1")).length) {
+      if (discoveryEnabled && !pendingLinks) {
+        // Never replay an unresolved POST, but keep independent read-only monitoring.
+        if (rows(await db.query("SELECT course_id FROM affiliate_courses WHERE link_status='uncertain' LIMIT 1")).length) {
+          result.linkGeneration = "held_uncertain_reconciliation";
+        }
         result.discovery = await discoverAffiliateCatalogue({ db, impact, programmes, started, runId, now,
           deadline: started + LEASE_MS - 120000 });
         if (Date.parse(await state(db, "impact_paused_until")) > now()) {

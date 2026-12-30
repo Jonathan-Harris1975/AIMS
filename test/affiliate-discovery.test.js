@@ -26,7 +26,8 @@ function fixture() {
     return {results:[],meta:{changes:st.run(...params).changes}};
   } };
 }
-function simulatedClient({programmes=[UD,OTHER], catalogues=[{Id:"10",CampaignId:"1"},{Id:"20",CampaignId:"2"}], items=[item], failSearch=false}={}) {
+function simulatedClient({programmes=[UD,OTHER], catalogues=[{Id:"10",CampaignId:"1"},{Id:"20",CampaignId:"2"}],
+  items=[item], failSearch=false, programmeStatus=200, catalogueStatus=200, searchStatus=200, retryAfter="0"}={}) {
   const requests=[];
   const impact=createImpactClient({sid:"fixture-sid",token:"fixture-token", fetchImpl:async(raw,init) => {
     const url=new URL(raw);
@@ -35,16 +36,16 @@ function simulatedClient({programmes=[UD,OTHER], catalogues=[{Id:"10",CampaignId
     assert.equal(init.method,"GET");
     assert.equal(init.redirect,"error");
     let body,status=200;
-    if (url.pathname.endsWith("/Campaigns")) body={Campaigns:programmes};
-    else if (url.pathname.endsWith("/Catalogs")) body={Catalogs:catalogues};
+    if (url.pathname.endsWith("/Campaigns")) { body={Campaigns:programmes}; status=programmeStatus; }
+    else if (url.pathname.endsWith("/Catalogs")) { body={Catalogs:catalogues}; status=catalogueStatus; }
     else if (url.pathname.endsWith("/ItemSearch")) {
       assert.equal(url.searchParams.get("PageSize"),"20");
       assert.equal(url.searchParams.get("Page"),"1");
       assert.ok(url.searchParams.get("Keyword"));
       body={Items:items};
-      if (failSearch) status=429;
+      status=failSearch ? 429 : searchStatus;
     } else assert.fail("Unexpected request");
-    return new Response(JSON.stringify(body),{status});
+    return new Response(JSON.stringify(body),{status,headers:{"Retry-After":retryAfter}});
   }});
   return {impact,requests};
 }
@@ -64,7 +65,7 @@ test("scheduled entry point uses bounded GETs, new partner snapshots, safe resea
   let {impact,requests}=simulatedClient({items:[item,{...item,Id:"foreign",CampaignId:"99"},
     {...item,Id:"wrong-cat",CatalogId:"20"}, {...item,Id:"not-course",Name:"Python cable",Description:"Cable"}]});
   const first=await run(db,impact,NOW,{discoveryEnabled:true});
-  assert.equal(first.discovery.status,"bounded_observation_completed");
+  assert.equal(first.discovery.status,"bounded_observation_candidates");
   assert.equal(requests.length,8);
   const summary=await discoveryStatus(db);
   assert.equal(summary.observed_active_programmes,2);
@@ -78,14 +79,14 @@ test("scheduled entry point uses bounded GETs, new partner snapshots, safe resea
   db.sqlite.exec("UPDATE affiliate_discovery_candidates SET review_status='reviewed' WHERE ebook_id=1");
   ({impact,requests}=simulatedClient({programmes:[UD],items:[{...item,Name:"Python course changed"}]}));
   const second=await run(db,impact,NOW+DAY,{discoveryEnabled:true});
-  assert.equal(second.discovery.status,"bounded_observation_completed");
+  assert.equal(second.discovery.status,"bounded_observation_candidates");
   assert.equal((await discoveryStatus(db)).books_observed,8);
   assert.equal(db.sqlite.prepare("SELECT observation_status FROM affiliate_discovery_programmes WHERE campaign_id='2'").get().observation_status,"not_observed_active");
   assert.equal(db.sqlite.prepare("SELECT title FROM affiliate_discovery_candidates WHERE ebook_id=1").get().title,item.Name);
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates").get().n,8);
 });
-test("pending or uncertain queue and protective pause prevent discovery",async()=>{
-  for (const status of ["pending","uncertain"]) {
+test("pending queue and shared protective pause prevent discovery",async()=>{
+  for (const status of ["pending","generating"]) {
     const db=fixture();
     db.sqlite.prepare(`INSERT INTO affiliate_courses(course_id,provider,canonical_url,title,creator,link_status,availability_checked_at)
       VALUES ('x','udemy','https://www.udemy.com/course/x/','x','x',?,?)`).run(status,new Date(NOW).toISOString());
@@ -198,4 +199,101 @@ test("42 pending courses use the existing bounded link queue, not discovery",asy
   assert.equal(requests.length,1);
   assert.equal((await discoveryStatus(db)).lastAttempt,"");
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_courses WHERE link_status='pending'").get().n,30);
+});
+
+test("historical uncertain link remains held without blocking read-only programme and catalogue monitoring",async()=>{
+  const db=fixture();
+  db.sqlite.prepare(`INSERT INTO affiliate_courses(course_id,provider,canonical_url,title,creator,link_status,availability_checked_at)
+    VALUES ('x','udemy','https://www.udemy.com/course/x/','x','x','uncertain',?)`).run(new Date(NOW).toISOString());
+  const {impact,requests}=simulatedClient();
+  impact.createCourseLink=async()=>assert.fail("Never replay uncertain link");
+  const result=await run(db,impact,NOW,{discoveryEnabled:true});
+  assert.equal(result.linkGeneration,"held_uncertain_reconciliation");
+  assert.equal(result.discovery.status,"bounded_observation_candidates");
+  assert.equal(requests.length,8);
+  assert.equal((await discoveryStatus(db)).held_uncertain_links,1);
+  assert.equal(db.sqlite.prepare("SELECT link_status FROM affiliate_courses WHERE course_id='x'").get().link_status,"uncertain");
+});
+
+test("catalogue/product 401/403 isolate discovery hold from original link generation",async()=>{
+  for (const options of [{catalogueStatus:403},{searchStatus:401}]) {
+    const db=fixture();
+    const {impact}=simulatedClient(options);
+    const result=await run(db,impact,NOW,{discoveryEnabled:true});
+    assert.equal(result.discovery.status,"blocked");
+    assert.equal(result.status,"completed");
+    const summary=await discoveryStatus(db);
+    assert.ok(Date.parse(summary.catalogueHoldUntil)>NOW);
+    assert.equal(summary.observed_active_programmes,2);
+    assert.equal(summary.lastProgrammeSnapshot,new Date(NOW).toISOString());
+    assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='impact_paused_until'").get(),undefined);
+    db.sqlite.prepare(`INSERT INTO affiliate_courses(course_id,provider,canonical_url,title,creator,availability_checked_at)
+      VALUES ('x','udemy','https://www.udemy.com/course/x/','x','x',?)`).run(new Date(NOW).toISOString());
+    const next=simulatedClient();
+    next.impact.createCourseLink=async()=>"https://trk.udemy.com/generated";
+    const queued=await run(db,next.impact,NOW+900000,{discoveryEnabled:true});
+    assert.equal(queued.generated,1);
+    assert.equal(next.requests.length,1);
+  }
+});
+
+test("new lower-score fourth candidate takes priority over repeating top three; duplicate and all-known refresh",async()=>{
+  const db=fixture();
+  const known=["a","b","c"].map(Id=>({...item,Id}));
+  let {impact}=simulatedClient({items:known});
+  await run(db,impact,NOW,{discoveryEnabled:true});
+  const fresh={...item,Id:"d",Name:"Python course"};
+  ({impact}=simulatedClient({items:[...known,known[0],fresh,fresh]}));
+  await run(db,impact,NOW+DAY,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='d'").get().n,1);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1").get().n,4);
+  ({impact}=simulatedClient({items:[...known,fresh]}));
+  await run(db,impact,NOW+2*DAY,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND last_seen_at=?").get(new Date(NOW+2*DAY).toISOString()).n,3);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1").get().n,4);
+});
+
+test("no active catalogue, no matching course and observed candidates have distinct evidence",async()=>{
+  for (const [options,expected] of [
+    [{catalogues:[]},"no_active_catalogues_observed"],
+    [{items:[{...item,Name:"Unrelated hardware",Description:"Cable"}]},"bounded_observation_no_matches"],
+    [{catalogues:[{Id:"10",CampaignId:"1",FTPLocations:["ftp://user:secret@invalid/"]}]},"bounded_observation_candidates"],
+  ]) {
+    const db=fixture(); const {impact}=simulatedClient(options);
+    const result=await run(db,impact,NOW,{discoveryEnabled:true});
+    assert.equal(result.discovery.status,expected);
+    assert.equal((await discoveryStatus(db)).result,expected);
+    const persisted=db.sqlite.prepare("SELECT * FROM affiliate_discovery_candidates").all();
+    assert.doesNotMatch(JSON.stringify(persisted),/ftp:\/\/|user:secret|tracker.invalid/);
+  }
+});
+
+test("account rate-limit honours Retry-After even in optional discovery",async()=>{
+  const db=fixture(); const {impact}=simulatedClient({failSearch:true,retryAfter:"7200"});
+  await run(db,impact,NOW,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='impact_paused_until'").get().state_value,new Date(NOW+7200000).toISOString());
+});
+
+test("known refresh precedes new insert at pending capacity to avoid expiry/reinsertion",async()=>{
+  const db=fixture(); let {impact}=simulatedClient();
+  await run(db,impact,NOW,{discoveryEnabled:true});
+  const add=db.sqlite.prepare(`INSERT INTO affiliate_discovery_candidates
+    (ebook_id,campaign_id,catalog_id,item_id,title,evidence_terms,first_seen_at,last_seen_at)
+    VALUES (1,'1','10',?,'Python course','[]',?,?)`);
+  const older=new Date(NOW-DAY).toISOString();
+  for(let i=0;i<19;i++) add.run("known-"+String(i).padStart(2,"0"),older,older);
+  ({impact}=simulatedClient({items:[{...item,Id:"known-00"},{...item,Id:"new"}]}));
+  await run(db,impact,NOW+DAY,{discoveryEnabled:true});
+  assert.equal(db.sqlite.prepare("SELECT expired_pending_count FROM affiliate_discovery_retention WHERE ebook_id=1").get().expired_pending_count,1);
+  assert.equal(db.sqlite.prepare("SELECT item_id FROM affiliate_discovery_expirations WHERE ebook_id=1").get().item_id,"known-01");
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_discovery_candidates WHERE ebook_id=1 AND item_id='known-00'").get().n,1);
+});
+
+test("joined programme 403 retains the original shared account hold",async()=>{
+  const db=fixture(); const {impact,requests}=simulatedClient({programmeStatus:403});
+  const result=await run(db,impact,NOW,{discoveryEnabled:true});
+  assert.equal(result.reason,"impact_http_403");
+  assert.equal(requests.length,1);
+  assert.equal(db.sqlite.prepare("SELECT state_value FROM affiliate_sync_state WHERE state_key='impact_paused_until'").get().state_value,new Date(NOW+DAY).toISOString());
+  assert.equal((await discoveryStatus(db)).catalogueHoldUntil,"");
 });

@@ -78,7 +78,12 @@ an independently authorised read-only catalogue response has been checked.
 The existing 15-minute worker and shared D1 lease are reused. No extra worker,
 cron, subscription, model, credential, or HTTP write. An attempted discovery
 is recorded before network access (at most daily); it defers during the existing
-Impact pause and while the original link queue is pending/generating/uncertain.
+Impact pause and while the original actionable link queue is pending/generating.
+Historical uncertain POSTs remain held without automatic replay; they do not
+prevent independent read-only programme/catalogue monitoring after that queue
+drains. Catalogue/product 401/403 produce a separate daily discovery hold;
+joined-programme failures retain the original shared hold and 429 honours
+the shared account pause and Retry-After.
 Complete active programme snapshots record newly joined partners, including
 unsupported ones, and distinguish absence from explicit cancellation. Discovery
 never applies to a programme. Only a unique active Udemy programme with
@@ -90,7 +95,9 @@ six oldest/unsearched active eBooks are searched per daily attempt. A non-generi
 title token rotates each time a book is checked. Each search reads one page of
 20 items. Results must belong to an observed active campaign and its catalogue.
 Course-like metadata and a shared non-generic title term produce up to three
-research leads per book, capped at 20 pending leads per book in addition to
+research leads per book. Deduplicated unseen IDs are prioritised before
+refreshing the oldest known pending IDs; recent expired and reviewed/dismissed
+IDs are not reintroduced. Leads are capped at 20 pending leads per book in addition to
 reviewed/dismissed records, which stay unchanged. When full, a genuinely new
 candidate atomically rotates the least-recently-seen pending observation, never
 a reviewed/dismissed record. D1 retains the last 20 expiry records per book
@@ -110,8 +117,9 @@ tracking URLs, invent course URLs, mark a candidate verified, copy it into
 affiliate_courses, generate its links, or publish it without independent
 course-specific evidence and partner terms/approved property validation.
 The existing reviewed records, original link queue, and website/branded release
-hold are unchanged. Provider rejection/rate limiting preserves the protective
-pause. Authenticated /affiliate/status exposes only aggregate discovery state,
+hold are unchanged. Provider rate limiting preserves the protective account pause. Results
+distinguish no active catalogue, no search terms, no matches in bounded
+pages and observed course-like candidates. Authenticated /affiliate/status exposes only aggregate discovery state,
 not provider credentials or individual candidate content.
 
 - https://integrations.impact.com/partner-api-reference/reference/catalogs/catalogs
