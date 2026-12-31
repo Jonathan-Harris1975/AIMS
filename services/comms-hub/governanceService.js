@@ -56,9 +56,9 @@ export class CommsHubGovernanceService {
     return policy;
   }
 
-  async attemptAutonomousReply({ conversationId, draftId, inboundMessageId }, identity = { actor: 'autonomous-worker', role: 'admin' }) {
+  async attemptAutonomousReply({ conversationId, draftId, inboundMessageId, scheduledDelivery = false }, identity = { actor: 'autonomous-worker', role: 'admin' }) {
     try {
-      return await this.attemptAssessedAutonomousReply({ conversationId, draftId, inboundMessageId }, identity);
+      return await this.attemptAssessedAutonomousReply({ conversationId, draftId, inboundMessageId, scheduledDelivery }, identity);
     } catch (error) {
       const reasons = {
         autonomous_replies_disabled: 'automation_disabled', autonomous_reply_human_assigned: 'approval_required',
@@ -77,7 +77,7 @@ export class CommsHubGovernanceService {
     }
   }
 
-  async attemptAssessedAutonomousReply({ conversationId, draftId, inboundMessageId }, identity) {
+  async attemptAssessedAutonomousReply({ conversationId, draftId, inboundMessageId, scheduledDelivery = false }, identity) {
     if (!this.context.config.autonomousRepliesEnabled) throw new CommsHubError(409, 'autonomous_replies_disabled', 'Autonomous replies are disabled.');
     const operationsPromise = this.context.operationsRepository?.getConversationOperations
       ? this.context.operationsRepository.getConversationOperations(conversationId)
@@ -126,14 +126,14 @@ export class CommsHubGovernanceService {
       rejection.holdReason = risk > maximumRisk ? 'safety_or_conduct' : confidence < minimumConfidence ? 'low_confidence' : 'missing_information';
       throw rejection;
     }
-    const sentSince = await this.context.operationsRepository.countAutonomousSendsSince(policy.policy_key, new Date(Date.now() - 3_600_000).toISOString());
-    if (sentSince >= Number(policy.maximum_per_hour)) throw new CommsHubError(429, 'autonomous_reply_rate_limited', 'Autonomous reply hourly limit has been reached.');
-    const result = await sendReplyDraft({ draftId, context: this.context, autonomous: true, inboundMessageId });
-    if (!result.scheduled && !result.duplicate && !result.skipped) await this.context.auditService.record({ actor: identity.actor, role: identity.role,
-      action: 'autonomous_reply_sent', objectType: 'reply_draft', objectId: draftId,
-       conversationId, details: { policyKey: policy.policy_key, channel: conversation.channel, risk, confidence, evidenceCount, responseReasons:
-          latestResponseIntelligence.reasons || [], answerability: latestResponseIntelligence.answerability || null, model: ai?.runs?.[0]?.model || ai?.runs?.[0]?.model_name ||
-             null, safeClarification, safeDeterministicResponse, safeFormDelivery, safeDirectResponse, automated: true } });
+    // The durable outbound claim enforces this policy atomically at provider
+    // handoff (including concurrent and delayed dispatch), not at scheduling.
+    const result = await sendReplyDraft({ draftId, context: this.context, autonomous: true, inboundMessageId, scheduledDelivery,
+      autonomousAudit: { actor: identity.actor, role: identity.role, policyKey: policy.policy_key,
+        details: { risk, confidence, evidenceCount, responseReasons: latestResponseIntelligence.reasons || [],
+          answerability: latestResponseIntelligence.answerability || null, model: ai?.runs?.[0]?.model || ai?.runs?.[0]?.model_name || null,
+          safeClarification, safeDeterministicResponse, safeFormDelivery, safeDirectResponse } },
+    });
     return { policy: policy.policy_key, ...result };
   }
 

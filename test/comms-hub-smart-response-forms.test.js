@@ -239,7 +239,9 @@ test("Smart form processing can carry a verified low-risk submission through ana
   };
   const context = {
     config: { formSmartProcessingEnabled: true, formAutoSendEnabled: false, aiEnabled: true },
+    auditService: { async record() {} },
     operationsRepository: {
+      async getAutonomousDeliveryReceipt() { return { id: "synthetic-form-receipt", completedAt: "2026-12-16T10:00:00Z" }; },
       async getFormProcessing() { return { conversation_id: "form-cnv", status: "digest_ready", digest: { attachmentReviewRequired: false } }; },
       async getConversationOperations() { return { operational_status: "open" }; },
       async updateFormProcessing(input) { transitions.push(input.status); return { ...input, digest: { attachmentReviewRequired: false } }; },

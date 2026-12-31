@@ -302,7 +302,7 @@ export class CommsHubEmailService {
   }
 
   async send({ conversationId, bodyText, bodyHtml = null, subject = '', recipients = [], cc = [], attachments = [], attachmentIds = [], idempotencyKey, scheduledDelivery =
-     false, manualReply = false, beforeProviderHandoff = null, outreachOperator = null }) {
+     false, manualReply = false, beforeProviderHandoff = null, outreachOperator = null, autonomousCustody = null }) {
     if (!this.context.config.emailEnabled) throw new CommsHubError(409, 'email_channel_disabled', 'Email channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const conversation = await this.context.repository.getConversation(conversationId);
@@ -368,7 +368,7 @@ export class CommsHubEmailService {
     const attachmentFingerprints = allAttachments.map((item) => ({ filename: item.filename, contentType: item.contentType, sha256: sha256Hex(item.buffer) }));
     const requestSha256 = sha256Hex(JSON.stringify({ ...request, attachments: attachmentFingerprints }));
     const claim = await this.context.operationsRepository.claimChannelOutboundAction({ id: stableId('coa', idempotencyKey), idempotencyKey, conversationId, channel: 'email',
-       actionType: 'reply', requestSha256 });
+       actionType: 'reply', requestSha256, autonomousCustody });
     if (!claim.acquired) {
       if (claim.duplicate) return { duplicate: true, providerMessageId: claim.existing.provider_message_id };
       throw new CommsHubError(409, 'email_send_in_progress', 'Email send is already in progress.');
@@ -397,7 +397,7 @@ export class CommsHubEmailService {
     }
   }
 
-  async sendFormResponse({ conversationId, bodyText, bodyHtml = null, subject = '', idempotencyKey, scheduledDelivery = false }) {
+  async sendFormResponse({ conversationId, bodyText, bodyHtml = null, subject = '', idempotencyKey, scheduledDelivery = false, autonomousCustody = null }) {
     if (!this.context.config.emailEnabled) throw new CommsHubError(409, 'email_channel_disabled', 'Email channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const conversation = await this.context.repository.getConversation(conversationId);
@@ -419,7 +419,7 @@ export class CommsHubEmailService {
     const request = { conversationId, bodyText, bodyHtml, subject: subject || `Re: ${conversation.subject || 'your submission'}`, to: [recipient] };
     const requestSha256 = sha256Hex(JSON.stringify(request));
     const claim = await this.context.operationsRepository.claimChannelOutboundAction({
-      id: stableId('coa', idempotencyKey), idempotencyKey, conversationId, channel: 'form', actionType: 'processed_reply', requestSha256,
+      id: stableId('coa', idempotencyKey), idempotencyKey, conversationId, channel: 'form', actionType: 'processed_reply', requestSha256, autonomousCustody,
     });
     if (!claim.acquired) {
       if (claim.duplicate) return { duplicate: true, providerMessageId: claim.existing.provider_message_id };

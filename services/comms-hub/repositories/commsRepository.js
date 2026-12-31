@@ -1,4 +1,5 @@
 import { CommsHubError } from "../errors.js";
+import { autonomousAdmissionSql, assertAutonomousClaimScope, autonomousAdmissionDenied } from "../domain/autonomousDeliveryCustody.js";
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from "../migrations/manifest.js";
 import { stableId } from "../domain/ids.js";
 
@@ -622,8 +623,17 @@ export class CommsHubRepository {
     ]);
   }
 
-  async claimOutboundAction({ id, idempotencyKey, conversationId, family, platform, actionType, requestSha256, now }) {
-    const inserted = await this.d1.query(
+  async claimOutboundAction({ id, idempotencyKey, conversationId, family, platform, actionType, requestSha256, now, autonomousCustody = null }) {
+    const admission = autonomousAdmissionSql(autonomousCustody?.policyKey, now);
+    const inserted = autonomousCustody ? await this.d1.query(
+      `INSERT INTO comms_hub_social_outbound_actions
+        (id, idempotency_key, conversation_id, credential_family, platform, action_type, request_sha256, status,
+         attempts, created_at, updated_at, autonomous_policy_key, autonomous_draft_id)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 'processing', 1, ?, ?, ?, ? WHERE ${admission.sql}
+       ON CONFLICT(idempotency_key) DO NOTHING RETURNING id`,
+      [id, idempotencyKey, conversationId, family, platform, actionType, requestSha256, now, now,
+        autonomousCustody.policyKey || null, autonomousCustody.draftId, ...admission.params],
+    ) : await this.d1.query(
       `INSERT INTO comms_hub_social_outbound_actions
         (id, idempotency_key, conversation_id, credential_family, platform, action_type,
          request_sha256, status, attempts, created_at, updated_at)
@@ -635,18 +645,19 @@ export class CommsHubRepository {
     if (rows(inserted).length) return { acquired: true, duplicate: false, existing: null };
 
     const existingResult = await this.d1.query(
-      `SELECT id, conversation_id, credential_family, platform, action_type, request_sha256,
-              status, provider_response_json, attempts, failure_class, error, updated_at
+      `SELECT *
          FROM comms_hub_social_outbound_actions WHERE idempotency_key = ?`,
       [idempotencyKey]
     );
     const existing = rows(existingResult)[0];
+    if (!existing && autonomousCustody) throw autonomousAdmissionDenied();
     if (!existing || existing.request_sha256 !== requestSha256 || existing.conversation_id !== conversationId || existing.action_type !== actionType) {
       throw new CommsHubError(409, "social_idempotency_conflict", "Idempotency key was already used for a different social action.", {
         failureClass: "permanent",
         publicMessage: "Idempotency key conflicts with an earlier request.",
       });
     }
+    assertAutonomousClaimScope(existing, autonomousCustody);
     if (existing.status === "complete") return { acquired: false, duplicate: true, existing };
     if (existing.status === "processing") {
       throw new CommsHubError(409, "social_action_in_progress", "An action with this idempotency key is already in progress.", {

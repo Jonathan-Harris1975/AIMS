@@ -35,6 +35,8 @@ function fixture(t) {
     replyDelivery:{async send(){sends+=1;return {response:{synthetic:true}};}},
   };
   const audit = new CommsHubAuditService({repository});
+  context.auditService = audit;
+  repository.getAutonomousDeliveryReceipt = async () => ({ id: "synthetic-receipt", completedAt: AT });
   const recordRelease = (incidentToken,reviewConfirmed)=>audit.record({
     actor:"synthetic-admin", role:"admin", action:"intelligence_breaker_released",
     objectType:"intelligence_breaker", objectId:"comms_hub/email", details:{incidentToken,reviewConfirmed},
@@ -46,7 +48,7 @@ function fixture(t) {
       VALUES (?,?,?,'operator','authoritative',?)`,[`ev-${id}`,id,code,AT]);
   };
   return {get:()=>repository.intelligenceCriticalHarm(CELL),addHarm,recordRelease, sends:()=>sends,
-    dispatch:()=>sendReplyDraft({context,draftId:draft.id,autonomous:true,scheduledDelivery:true,inboundMessageId:"msg_synthetic"}),
+    dispatch:()=>sendReplyDraft({context,draftId:draft.id,autonomous:true,scheduledDelivery:true,inboundMessageId:"msg_synthetic",autonomousAudit:{policyKey:"full-email-low-risk"}}),
     faultAggregate(result){aggregateFault=result;},faultReceipt(result){receiptFault=result;}};
 }
 

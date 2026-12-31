@@ -98,7 +98,9 @@ function formContext() {
   const draft = { id: 'draft', conversation_id: 'form', status: 'draft', requires_approval: 0, body_text: 'Response', evidence_ids_json: '[]' };
   const context = {
     config: { aiEnabled: true, formSmartProcessingEnabled: true, formAutoSendEnabled: true, intelligenceLedgerEnabled: true },
+    auditService: { async record() {} },
     operationsRepository: {
+      async getAutonomousDeliveryReceipt() { return { id: "synthetic-form-receipt", completedAt: "2026-12-16T10:00:00Z" }; },
       async getFormProcessing() { return state; },
       async listAttachmentReviewStates() { return [row]; },
       async getConversationOperations() { return { operational_status: 'open' }; },
@@ -198,8 +200,20 @@ test('real durable scheduler waits until the retained due time and dispatches on
     repository: { async getConversation() { return conversation; } },
     operationsRepository: new CommsOperationsRepository(d1), auditService: { async record() {} },
     aiRepository: { async getDraft() { return draft; }, async markDraftSent({ metadata }) { draft.status = 'sent'; draft.metadata = metadata; return draft; } },
-    replyDelivery: { async send() { sends += 1; return { messageId: 'receipt' }; } },
+    replyDelivery: { async send({ idempotencyKey, autonomousCustody }) {
+      const action = await context.operationsRepository.claimChannelOutboundAction({
+        id: 'synthetic-action', idempotencyKey, conversationId: 'c', channel: 'email',
+        actionType: 'reply', requestSha256: 'a'.repeat(64), autonomousCustody,
+      });
+      assert.equal(action.acquired, true);
+      sends += 1;
+      await context.operationsRepository.completeChannelOutboundAction({ idempotencyKey, providerMessageId: 'receipt' });
+      return { messageId: 'receipt' };
+    } },
   };
+  context.governanceService = { attemptAutonomousReply: (input) => sendReplyDraft({
+    ...input, context, autonomous: true, autonomousAudit: { policyKey: 'full-email-low-risk' },
+  }) };
   context.workflowEngineService = new CommsHubWorkflowEngineService({ context });
   const scheduled = await sendReplyDraft({ draftId: 'draft', context, autonomous: true });
   assert.equal(scheduled.scheduled, true);

@@ -161,7 +161,7 @@ export async function requestSocialActionApproval({ conversationId, action, body
   }
 }
 
-export async function executeSocialAction({ conversationId, action, body = {}, idempotencyKey, context }) {
+export async function executeSocialAction({ conversationId, action, body = {}, idempotencyKey, context, autonomousCustody = null }) {
   assertSocialWritesEnabled(context);
   const key = requireIdempotencyKey(idempotencyKey);
   const thread = await context.repository.getSocialThreadByConversation(conversationId);
@@ -207,6 +207,7 @@ export async function executeSocialAction({ conversationId, action, body = {}, i
     actionType: normalisedAction,
     requestSha256: hash,
     now,
+    autonomousCustody,
   });
   if (claimed.duplicate) {
     return { duplicate: true, response: parsedResponse(claimed.existing) };

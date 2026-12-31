@@ -84,7 +84,10 @@ function validateBatchResult(raw, inputs, batchOrdinal) {
       validation: "candidate_unverified", identityStatus: "unverified", contactStatus: "not_assessed" };
   });
   if (seen.size !== expectedIds.size) throw invalidOutput("omitted_candidate", batchOrdinal);
-  return rows;
+  // Preserve extraction priority: valid provider serialization order must not
+  // choose which candidates consume the downstream fixed research budget.
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return inputs.map(({ id }) => byId.get(id));
 }
 
 async function classifyBatch(inputs, batchOrdinal, { request = resilientRequest } = {}) {
