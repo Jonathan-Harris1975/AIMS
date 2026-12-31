@@ -14,7 +14,23 @@ import { assertFormAttachmentsSafe } from "./domain/attachmentReview.js";
 function parseArray(value) { try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; } }
 function parseObject(value) { try { const parsed = JSON.parse(value || "{}"); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; } }
 
-export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false, inboundMessageId = "" }) {
+async function recordAutonomousReplyAudit(context, conversationId, draftId, audit) {
+  if (!audit) return; // No backfilled historical receipt.
+  const receipt = await context.operationsRepository.getAutonomousDeliveryReceipt({
+    deliveryKey: audit.deliveryKey, conversationId, draftId, channel: audit.channel, policyKey: audit.policyKey,
+  });
+  if (receipt.id !== audit.providerReceiptId || receipt.completedAt !== audit.deliveryCompletedAt) {
+    throw new CommsHubError(409, "autonomous_delivery_receipt_changed", "Exact autonomous provider receipt has changed.");
+  }
+  return context.auditService.record({
+    actor: audit.actor, role: audit.role, action: "autonomous_reply_sent", objectType: "reply_draft",
+    objectId: draftId, conversationId, idempotencyKey: audit.deliveryKey,
+    details: { ...audit.details, policyKey: audit.policyKey, channel: audit.channel, deliveryKey: audit.deliveryKey,
+      providerReceiptId: audit.providerReceiptId, deliveryCompletedAt: audit.deliveryCompletedAt, automated: true },
+  });
+}
+
+export async function sendReplyDraft({ draftId, context, scheduledDelivery = false, autonomous = false, inboundMessageId = "", autonomousAudit = null }) {
   const draft = await context.aiRepository.getDraft(draftId);
   if (!draft) throw new CommsHubError(404, "reply_draft_not_found", "Reply draft was not found.");
   if (draft.status === "sent") {
@@ -29,6 +45,9 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
         riskBand: draft.risk_level,
         confidenceScore: context.config?.intelligenceShadowEnabled === true ? metadata.smartLayers?.responseIntelligence?.confidence : null,
         sourceRef: stableId("src", "comms-send", draft.conversation_id, inboundMessageId || draft.id, "sent") });
+    }
+    if (metadata.autonomousReceiptAudit) {
+      await recordAutonomousReplyAudit(context, draft.conversation_id, draft.id, metadata.autonomousReceiptAudit);
     }
     return { duplicate: true, draft };
   }
@@ -134,16 +153,26 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
     await recordHold("safety_or_conduct");
     return { skipped:true, sent:false, reason:"intelligence_circuit_breaker", breaker, draft };
   }
+  let custody = null;
+  if (autonomous) {
+    if (!context.auditService?.record || !context.operationsRepository?.getAutonomousDeliveryReceipt) {
+      throw new CommsHubError(503, "autonomous_delivery_custody_unavailable", "Durable autonomous delivery custody is unavailable.");
+    }
+    if (conversation.channel !== "form" && !autonomousAudit?.policyKey) {
+      throw new CommsHubError(409, "autonomous_delivery_policy_missing", "Current autonomous policy must admit a governed provider handoff.");
+    }
+    custody = { draftId: draft.id, policyKey: autonomousAudit?.policyKey || null };
+  }
   if (isSocialChannel(conversation.channel)) {
     delivery = await executeSocialAction({
       conversationId: conversation.id,
       action: "reply",
       body: { message: draft.body_text },
       idempotencyKey: deliveryKey,
-      context,
+      context, autonomousCustody: custody,
     });
   } else if (context.replyDelivery?.send) {
-    delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: deliveryKey, scheduledDelivery });
+    delivery = await context.replyDelivery.send({ conversation, draft, idempotencyKey: deliveryKey, scheduledDelivery, autonomousCustody: custody });
   } else {
     throw new CommsHubError(501, "reply_delivery_adapter_unavailable", "No delivery adapter is configured for this conversation channel.", {
       failureClass: "permanent",
@@ -152,34 +181,60 @@ export async function sendReplyDraft({ draftId, context, scheduledDelivery = fal
   }
 
   const sentAt = new Date().toISOString();
+  let receiptAudit = null;
+  if (custody) {
+    const receipt = await context.operationsRepository.getAutonomousDeliveryReceipt({
+      deliveryKey, conversationId: conversation.id, draftId: custody.draftId, channel: conversation.channel, policyKey: custody.policyKey,
+    });
+    receiptAudit = { deliveryKey, providerReceiptId: receipt.id, deliveryCompletedAt: receipt.completedAt,
+      channel: conversation.channel, policyKey: custody.policyKey,
+      actor: autonomousAudit?.actor || "form-processing-worker", role: autonomousAudit?.role || "admin",
+      details: autonomousAudit?.details || { authority: "verified_form_processing" } };
+  }
   const sent = await context.aiRepository.markDraftSent({
     id: draft.id,
     sentAt,
-    metadata: { ...draftMetadata, delivery: delivery?.response || delivery || {}, evidenceIds, autonomous },
+    metadata: { ...draftMetadata, delivery: delivery?.response || delivery || {}, evidenceIds, autonomous,
+      ...(receiptAudit ? { autonomousReceiptAudit: receiptAudit } : {}) },
   });
-  if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt,
-    ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
-    confidenceBand: draftMetadata.smartLayers?.responseIntelligence?.confidenceBand,
-    policyVersion: draftMetadata.smartLayers?.responseIntelligence?.version,
-    intentCode: draftMetadata.smartLayers?.responseIntelligence?.intentCode,
-    riskBand: draft.risk_level,
-    confidenceScore: context.config?.intelligenceShadowEnabled === true ? draftMetadata.smartLayers?.responseIntelligence?.confidence : null,
-    confidenceCandidateDecision: context.config?.intelligenceShadowEnabled === true ? cell.confidenceCandidateDecision : null,
-    sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
-  const formDecision = draftMetadata?.smartLayers?.formDecision || null;
   let formRequest = null;
-  if (formDecision?.selected && !formDecision?.withholdUrl && conversation.channel !== "form" && context.operationsRepository?.upsertFormRequestSent) {
-    const request = buildFormRequestRecord({
-      conversation,
-      draftId: draft.id,
-      decision: formDecision,
-      sentAt,
-      expiryHours: context.config?.formRequestExpiryHours || 336,
-    });
-    if (request) formRequest = await context.operationsRepository.upsertFormRequestSent(request);
-  }
-  if (conversation.channel === "form" && context.operationsRepository?.updateFormProcessing) {
-    await context.operationsRepository.updateFormProcessing({ conversationId: conversation.id, status: "replied", replyDraftId: draft.id, replySentAt: sentAt }).catch(() => null);
+  try {
+    if (autonomous) await context.operationsRepository?.recordAutonomyOutcome?.({ conversationId: conversation.id, channel: conversation.channel, outcome: 'auto_sent', at: sentAt,
+      ledgerEnabled: context.config?.intelligenceLedgerEnabled === true,
+      confidenceBand: draftMetadata.smartLayers?.responseIntelligence?.confidenceBand,
+      policyVersion: draftMetadata.smartLayers?.responseIntelligence?.version,
+      intentCode: draftMetadata.smartLayers?.responseIntelligence?.intentCode,
+      riskBand: draft.risk_level,
+      confidenceScore: context.config?.intelligenceShadowEnabled === true ? draftMetadata.smartLayers?.responseIntelligence?.confidence : null,
+      confidenceCandidateDecision: context.config?.intelligenceShadowEnabled === true ? cell.confidenceCandidateDecision : null,
+      sourceRef: stableId("src", "comms-send", conversation.id, inboundMessageId || draft.id, "sent") });
+    const formDecision = draftMetadata?.smartLayers?.formDecision || null;
+    if (formDecision?.selected && !formDecision?.withholdUrl && conversation.channel !== "form" && context.operationsRepository?.upsertFormRequestSent) {
+      const request = buildFormRequestRecord({
+        conversation,
+        draftId: draft.id,
+        decision: formDecision,
+        sentAt,
+        expiryHours: context.config?.formRequestExpiryHours || 336,
+      });
+      if (request) formRequest = await context.operationsRepository.upsertFormRequestSent(request);
+    }
+    if (conversation.channel === "form" && context.operationsRepository?.updateFormProcessing) {
+      await context.operationsRepository.updateFormProcessing({ conversationId: conversation.id, status: "replied", replyDraftId: draft.id, replySentAt: sentAt }).catch(() => null);
+    }
+    await recordAutonomousReplyAudit(context, conversation.id, draft.id, receiptAudit);
+  } catch (cause) {
+    if (receiptAudit && context.operationsRepository?.scheduleDelayedAction) {
+      const createdAt = new Date().toISOString();
+      const key = `autonomous-audit-repair:${draft.id}`;
+      await context.operationsRepository.scheduleDelayedAction({
+        id: stableId("dla", key), conversationId: conversation.id, actionType: "reply_draft",
+        payload: { draftId: draft.id, autonomous: true, inboundMessageId, auditReceiptRepair: true },
+        dueAt: new Date(Date.parse(createdAt) + 30_000).toISOString(), maxAttempts: 8,
+        idempotencyKey: key, actor: "autonomous-receipt-recovery", createdAt,
+      }).catch(() => null);
+    }
+    throw cause;
   }
   return { duplicate: delivery?.duplicate === true, draft: sent, delivery: delivery?.response || delivery, formRequest };
 }

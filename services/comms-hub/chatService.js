@@ -279,7 +279,8 @@ export class CommsHubChatService {
       conductAutomationBlocked: conversationConduct.automationBlocked,
     });
 
-    if (!requestHuman && !conversationConduct.automationBlocked && this.context.config.chatAiWorkflowEnabled && this.context.config.aiEnabled) {
+    if (!requestHuman && !conversationConduct.automationBlocked && this.context.config.chatAiWorkflowEnabled && this.context.config.aiEnabled &&
+        (!existingSession || existingSession.mode === 'automation')) {
       await this.scheduleAutomation(conversationId, messageId);
     }
 
@@ -402,8 +403,11 @@ export class CommsHubChatService {
 
   async runOptionalAutomation(conversationId, { triggerMessageId = '', scheduleRetry = true, rethrowRecoverable = false } = {}) {
     try {
-      const operations = await this.context.operationsRepository.getConversationOperations(conversationId);
-      if (operations?.owner_type === 'person') {
+      const [operations, session] = await Promise.all([
+        this.context.operationsRepository.getConversationOperations(conversationId),
+        this.context.operationsRepository.getChatSessionByConversation(conversationId),
+      ]);
+      if (!session || session.mode !== 'automation' || operations?.owner_type === 'person') {
         log.info('commsHub.chat.automationSkipped', { conversationId, reason: 'human_assigned' });
         return { skipped: true, reason: 'human_assigned' };
       }
@@ -416,6 +420,8 @@ export class CommsHubChatService {
       const current = await this.context.repository.getConversation(conversationId);
       const currentTurn = autonomousInboundTurn(current, turn.messageId);
       if (currentTurn.reason) return { skipped: true, reason: currentTurn.reason };
+      const currentSession = await this.context.operationsRepository.getChatSessionByConversation(conversationId);
+      if (currentSession?.mode !== 'automation') return { skipped: true, reason: 'human_assigned' };
       const humanRouting = await this.applyProactiveHumanRouting(conversationId, analysis, { triggerMessageId: turn.messageId });
       if (humanRouting.routed) return { skipped: true, reason: `human_routing:${humanRouting.mode}`, humanRouting, analysis };
       if (!this.context.config.autonomousRepliesEnabled || !analysis?.draft?.id || analysis.draft.requiresApproval) {
@@ -450,7 +456,7 @@ export class CommsHubChatService {
     }
   }
 
-  async send({ conversationId, message, idempotencyKey }) {
+  async send({ conversationId, message, idempotencyKey, autonomousCustody = null }) {
     if (!this.context.config.chatEnabled) throw new CommsHubError(409, 'chat_channel_disabled', 'Website chat channel is disabled.');
     if (!idempotencyKey) throw new CommsHubError(400, 'idempotency_key_required', 'Idempotency-Key is required.');
     const body = String(message ?? '').trim();
@@ -470,16 +476,22 @@ export class CommsHubChatService {
     ]);
     if (!session) throw new CommsHubError(404, 'chat_session_not_found', 'Chat session was not found.');
     if (!conversation || conversation.channel !== 'chat') throw new CommsHubError(404, 'chat_conversation_not_found', 'Website chat conversation was not found.');
+    if (autonomousCustody && session.mode !== 'automation') {
+      throw new CommsHubError(409, 'autonomous_reply_human_assigned', 'Chat takeover pauses autonomous delivery.');
+    }
     if (session.mode === 'closed') throw new CommsHubError(409, 'chat_session_closed', 'Chat session is closed.');
     assertConversationReplyAllowed({ conversation, operations });
     const requestSha256 = sha256Hex(body);
     const claim = await this.context.operationsRepository.claimChannelOutboundAction({ id: stableId('coa', idempotencyKey), idempotencyKey, conversationId, channel: 'chat',
-       actionType: 'reply', requestSha256 });
+       actionType: 'reply', requestSha256, autonomousCustody });
     if (!claim.acquired) {
       if (claim.duplicate) return { duplicate: true, providerMessageId: claim.existing.provider_message_id };
       throw new CommsHubError(409, 'chat_send_in_progress', 'Chat send is already in progress.');
     }
     try {
+      if (autonomousCustody && (await this.context.operationsRepository.getChatSessionByConversation(conversationId))?.mode !== 'automation') {
+        throw new CommsHubError(409, 'autonomous_reply_human_assigned', 'Chat takeover pauses autonomous delivery.', { failureClass: 'recoverable' });
+      }
       const localTransport = !this.context.config.coginPalApiBaseUrl;
       const response = localTransport
         ? { id: stableId('cpm', 'aims-first-party', idempotencyKey), transport: 'aims_first_party' }

@@ -1,4 +1,5 @@
 import { sanitiseUntrustedText } from "./domain/promptSecurity.js";
+import { selectSocialPostContextSource } from "./socialPostContextService.js";
 
 const WORD_RE = /[a-z0-9][a-z0-9'-]{2,}/gi;
 const STOP = new Set(["about","after","again","also","and","are","but","can","for","from","have","into","its","just","more","not","our","out","that","the","their","them",
@@ -39,7 +40,7 @@ function exactSocialPostContext(conversation) {
   if (!conversation?.socialThread) return null;
   const threadMeta = safeJson(conversation.socialThread.metadata_json);
   const messageMeta = safeJson(latestInbound(conversation)?.metadata_json);
-  const source = messageMeta?.postContext || threadMeta?.postContext || {};
+  const source = selectSocialPostContextSource(conversation) || {};
   const text = clean(source.text || source.content || source.caption || source.description || "", 2200);
   const title = clean(source.title || "", 300);
   const permalink = cleanMetadata(source.permalink || messageMeta?.permalink || threadMeta?.permalink || "", 1200);

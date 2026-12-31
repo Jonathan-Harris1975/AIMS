@@ -17,9 +17,12 @@ export class CommsHubAuditService {
     this.repository = repository;
   }
 
-  async record({ actor, role, action, objectType, objectId = null, conversationId = null, requestId = null, outcome = "success", before, after, details = {}, occurredAt = new Date().toISOString() }) {
+  async record({ actor, role, action, objectType, objectId = null, conversationId = null, requestId = null, outcome = "success",
+    before, after, details = {}, occurredAt = new Date().toISOString(), idempotencyKey = null }) {
     return this.repository.recordAuditEvent({
-      id: stableId("aud", occurredAt, actor, action, objectType, objectId || "", requestId || "", newCorrelationId()),
+      id: idempotencyKey ? stableId("aud", "durable-audit", action, objectType, objectId || "", idempotencyKey)
+        : stableId("aud", occurredAt, actor, action, objectType, objectId || "", requestId || "", newCorrelationId()),
+      idempotent: Boolean(idempotencyKey),
       occurredAt,
       actor,
       actorRole: role,

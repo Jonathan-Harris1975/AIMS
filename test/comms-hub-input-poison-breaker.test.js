@@ -25,7 +25,9 @@ function fixture({enabled=true,body=safe,security={},notificationFails=false,cha
       alerts.set(entry.idempotencySeed,entry);
     }},
   };
-  return {dispatch:(autonomous=true)=>sendReplyDraft({draftId:draft.id,context,scheduledDelivery:true,autonomous}),
+  context.auditService = { async record() {} };
+  context.operationsRepository.getAutonomousDeliveryReceipt = async () => ({ id: "synthetic", completedAt: "2026-12-16T10:00:00Z" });
+  return {dispatch:(autonomous=true)=>sendReplyDraft({draftId:draft.id,context,scheduledDelivery:true,autonomous,autonomousAudit:{policyKey:"full-email-low-risk"}}),
     alerts,holds,sends:()=>sends};
 }
 

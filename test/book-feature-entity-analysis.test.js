@@ -156,3 +156,28 @@ test("malformed later entity batch keeps bounded attempts and reports the batch 
   } }), { code: "BOOK_FEATURE_ENTITY_OUTPUT_INVALID", reason: "invalid_json", batchOrdinal: 2, rowOrdinal: null });
   assert.equal(calls, 3);
 });
+
+test("valid classifier reordering cannot change bounded organisation research allocation", async () => {
+  const { researchCandidateSources } = await import("../services/outreach/bookFeature/organizationResearch.js");
+  const ordered = Array.from({ length: 6 }, (_, index) => ({ name: `Fixture Organisation ${index + 1}`,
+    occurrences: [{ pdfPage: index + 1, offset: 0, passage: `Fixture Organisation ${index + 1} is a recommended organisation for the example.` }] }));
+  const candidatesFrom = async (reverse) => analyseCandidateContext(ordered, { request: async (_route, options) => {
+    const rows = JSON.parse(options.messages[1].content).entities.map(({ id }) => ({ id, entityType: "company",
+      sentiment: "positive", mentionType: "recommended", confidence: 90, rationale: "Evidence supports classification." }));
+    return { content: JSON.stringify({ entities: reverse ? rows.reverse() : rows }) };
+  } });
+  const select = async (reverse) => {
+    const { entities } = await candidatesFrom(reverse);
+    const searched = [];
+    const result = await researchCandidateSources(entities, { apiKey: "synthetic-only", readCache: async () => {
+      throw Object.assign(new Error("fixture miss"), { name: "NoSuchKey" });
+    }, writeCache: async () => {}, search: async ({ query }) => { searched.push(query); return []; } });
+    assert.equal(result.searched, 5);
+    assert.equal(result.deferred, 1);
+    return { searched, deferred: result.sources.find(row => row.status === "deferred")?.name };
+  };
+  const forward = await select(false);
+  const reverse = await select(true);
+  assert.equal(forward.deferred, ordered[5].name);
+  assert.deepEqual(reverse, forward);
+});

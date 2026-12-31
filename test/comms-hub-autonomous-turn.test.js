@@ -16,12 +16,17 @@ const inbound = (id) => ({ id, direction: "inbound", received_at: "2026-11-30T10
 function fixture(options = {}) {
   const conversation = { id: "cnv-1", channel: "email", status: "open", messages: [inbound("inbound-1")], metadata: { accountKey: "info" } };
   const calls = { ai: 0, governance: [], delivery: [], scheduled: [] };
-  const seenDeliveryKeys = new Set();
+  const seenDeliveryKeys = new Map();
   const context = {
     config: { aiEnabled: true, autonomousRepliesEnabled: true, emailInitialReplyDelayEnabled: options.delay === true },
     now: () => new Date("2026-11-30T10:01:00.000Z"),
     repository: { async getConversation() { return structuredClone(conversation); } },
-    operationsRepository: { async getConversationOperations() { return { operational_status: "open" }; } },
+    operationsRepository: { async getConversationOperations() { return { operational_status: "open" }; },
+      async getAutonomousDeliveryReceipt({ deliveryKey, draftId }) {
+        assert.equal(seenDeliveryKeys.get(deliveryKey), draftId);
+        return { id: "send-1", completedAt: "2026-11-30T10:01:00.000Z" };
+      } },
+    auditService: { async record() {} },
     aiWorkflowService: { async analyseConversation() {
       calls.ai += 1;
       options.whileAnalysing?.(conversation);
@@ -40,8 +45,11 @@ function fixture(options = {}) {
     },
     replyDelivery: {
       async send({ idempotencyKey, draft }) {
-        if (seenDeliveryKeys.has(idempotencyKey)) return { duplicate: true, providerMessageId: "send-1" };
-        seenDeliveryKeys.add(idempotencyKey);
+        if (seenDeliveryKeys.has(idempotencyKey)) {
+          if (seenDeliveryKeys.get(idempotencyKey) !== draft.id) throw Object.assign(new Error("scope conflict"), { code: "autonomous_delivery_scope_conflict" });
+          return { duplicate: true, providerMessageId: "send-1" };
+        }
+        seenDeliveryKeys.set(idempotencyKey, draft.id);
         calls.delivery.push({ idempotencyKey, draftId: draft.id });
         return { providerMessageId: "send-1" };
       },
@@ -101,9 +109,9 @@ test("a queued reply is not reported as sent and the delay worker never delivers
 
 test("separate drafts for one turn share one provider idempotency key, but a subsequent turn can reply normally", async () => {
   const { context, conversation, calls } = fixture();
-  const send = (draftId, inboundMessageId) => sendReplyDraft({ context, draftId, autonomous: true, inboundMessageId, scheduledDelivery: true });
+  const send = (draftId, inboundMessageId) => sendReplyDraft({ context, draftId, autonomous: true, inboundMessageId, scheduledDelivery: true, autonomousAudit: { policyKey: "full-email-low-risk" } });
   assert.equal((await send("first", "inbound-1")).duplicate, false);
-  assert.equal((await send("retried", "inbound-1")).duplicate, true);
+  await assert.rejects(send("retried", "inbound-1"), { code: "autonomous_delivery_scope_conflict" });
   assert.deepEqual(calls.delivery.map(({ draftId }) => draftId), ["first"]);
 
   conversation.messages.push({ id: "answer-1", direction: "outbound" }, inbound("inbound-2"));
@@ -140,7 +148,7 @@ test("enabled breaker fails closed on unavailable evidence; disabled breaker nev
   const { context, calls } = fixture();
   let reads = 0;
   context.operationsRepository.intelligenceCriticalHarm = async () => { reads += 1; throw new Error("D1 unavailable"); };
-  await sendReplyDraft({context,draftId:"baseline",autonomous:true,scheduledDelivery:true});
+  await sendReplyDraft({context,draftId:"baseline",autonomous:true,scheduledDelivery:true,autonomousAudit:{policyKey:"full-email-low-risk"}});
   assert.equal(reads,0);
   assert.equal(calls.delivery.length,1);
   context.config.intelligenceCircuitBreakerEnabled = true;

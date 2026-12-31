@@ -5,6 +5,7 @@ import { inspectGovernedLesson, listGovernedLessons, retireGovernedLesson, syncG
 import { recordOperatorAdjudication } from "../intelligence/operatorAdjudication.js";
 import { queuePageContext, queuePageResult } from "../domain/operatorQueue.js";
 import { CommsHubError } from "../errors.js";
+import { autonomousUsageSql, autonomousAdmissionSql, assertAutonomousClaimScope, autonomousAdmissionDenied } from "../domain/autonomousDeliveryCustody.js";
 import { sha256Hex, stableId } from "../domain/ids.js";
 import { channelFamily, COMMS_AUTONOMY_CHANNELS } from "../domain/channels.js";
 
@@ -506,6 +507,23 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   }
 
   async recordAuditEvent(event) {
+    const readIdempotent = async () => {
+      const existing = rows(await this.d1.query(
+        "SELECT * FROM comms_hub_audit_events WHERE id = ?", [event.id],
+      ))[0];
+      if (!existing) return null;
+      if (existing.actor !== event.actor || existing.actor_role !== event.actorRole || existing.action !== event.action ||
+          existing.object_type !== event.objectType || existing.object_id !== (event.objectId || null) ||
+          existing.conversation_id !== (event.conversationId || null) || existing.outcome !== event.outcome ||
+          existing.details_json !== json(event.details || {})) {
+        throw new CommsHubError(409, "audit_idempotency_conflict", "Durable audit identity conflicts with a different receipt.");
+      }
+      return { ...event, occurredAt: existing.occurred_at, chainPreviousSha256: existing.chain_previous_sha256, chainSha256: existing.chain_sha256, duplicate: true };
+    };
+    if (event.idempotent) {
+      const existing = await readIdempotent();
+      if (existing) return existing;
+    }
     const lastResult = await this.d1.query(
       `SELECT chain_sha256 FROM comms_hub_audit_events ORDER BY occurred_at DESC, id DESC LIMIT 1`
     );
@@ -535,17 +553,23 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       previous,
     });
     const chainSha256 = sha256Hex(canonical);
-    await this.d1.query(
+    const inserted = await this.d1.query(
       `INSERT INTO comms_hub_audit_events
         (id, occurred_at, actor, actor_role, action, object_type, object_id, conversation_id,
          request_id, outcome, before_sha256, after_sha256, details_json,
          chain_previous_sha256, chain_sha256)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ${event.idempotent ? "ON CONFLICT(id) DO NOTHING RETURNING id" : ""}`,
       [event.id, event.occurredAt, event.actor, event.actorRole, event.action, event.objectType,
         event.objectId || null, event.conversationId || null, event.requestId || null,
         event.outcome, event.beforeSha256 || null, event.afterSha256 || null,
         json(event.details || {}), previous, chainSha256]
     );
+    if (event.idempotent && !rows(inserted).length) {
+      const existing = await readIdempotent();
+      if (!existing) throw new CommsHubError(409, "audit_receipt_unverified", "Durable audit receipt could not be verified.");
+      return existing;
+    }
     return { ...event, chainPreviousSha256: previous, chainSha256 };
   }
 
@@ -976,13 +1000,8 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   }
 
   async countAutonomousSendsSince(policyKey, since) {
-    const result = await this.d1.query(
-      `SELECT COUNT(*) AS count FROM comms_hub_audit_events
-        WHERE action = 'autonomous_reply_sent'
-          AND occurred_at >= ?
-          AND json_extract(details_json, '$.policyKey') = ?`,
-      [since, policyKey]
-    );
+    const usage = autonomousUsageSql(policyKey, since);
+    const result = await this.d1.query(`SELECT ${usage.sql} AS count`, usage.params);
     return Number(rows(result)[0]?.count || 0);
   }
 
@@ -2364,45 +2383,71 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
     return rows(result)[0] || null;
   }
 
-  async claimChannelOutboundAction({ id, idempotencyKey, conversationId, channel, actionType, requestSha256, at = nowIso() }) {
-    const inserted = await this.d1.query(
+  async claimChannelOutboundAction({ id, idempotencyKey, conversationId, channel, actionType, requestSha256, at = nowIso(), autonomousCustody = null }) {
+    const admission = autonomousAdmissionSql(autonomousCustody?.policyKey, at);
+    if (autonomousCustody && channel === 'chat') {
+      admission.sql += " AND EXISTS (SELECT 1 FROM comms_hub_chat_sessions WHERE conversation_id = ? AND mode = 'automation')";
+      admission.params.push(conversationId);
+    }
+    const inserted = autonomousCustody ? await this.d1.query(
       `INSERT INTO comms_hub_channel_outbound_actions
-        (id, idempotency_key, conversation_id, channel, action_type, request_sha256,
-         status, attempts, created_at, updated_at)
+        (id, idempotency_key, conversation_id, channel, action_type, request_sha256, status, attempts, created_at, updated_at, autonomous_policy_key, autonomous_draft_id)
+       SELECT ?, ?, ?, ?, ?, ?, 'processing', 1, ?, ?, ?, ? WHERE ${admission.sql}
+       ON CONFLICT(idempotency_key) DO NOTHING RETURNING *`,
+      [id, idempotencyKey, conversationId, channel, actionType, requestSha256, at, at, autonomousCustody.policyKey || null, autonomousCustody.draftId, ...admission.params],
+    ) : await this.d1.query(
+      `INSERT INTO comms_hub_channel_outbound_actions
+        (id, idempotency_key, conversation_id, channel, action_type, request_sha256, status, attempts, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'processing', 1, ?, ?)
-       ON CONFLICT(idempotency_key) DO NOTHING
-       RETURNING *`,
-      [id, idempotencyKey, conversationId, channel, actionType, requestSha256, at, at]
+       ON CONFLICT(idempotency_key) DO NOTHING RETURNING *`,
+      [id, idempotencyKey, conversationId, channel, actionType, requestSha256, at, at],
     );
     if (rows(inserted)[0]) return { acquired: true, duplicate: false, action: rows(inserted)[0] };
     const existingResult = await this.d1.query(
-      `SELECT * FROM comms_hub_channel_outbound_actions WHERE idempotency_key = ?`,
-      [idempotencyKey]
+      `SELECT * FROM comms_hub_channel_outbound_actions WHERE idempotency_key = ?`, [idempotencyKey]
     );
     const existing = rows(existingResult)[0] || null;
-    if (!existing) return { acquired: false, duplicate: false, existing: null };
+    if (!existing) {
+      if (autonomousCustody) throw autonomousAdmissionDenied();
+      return { acquired: false, duplicate: false, existing: null };
+    }
     if (existing.request_sha256 !== requestSha256 || existing.conversation_id !== conversationId || existing.channel !== channel) {
       throw new CommsHubError(409, 'channel_idempotency_conflict', 'Idempotency key was already used for a different channel action.');
     }
+    assertAutonomousClaimScope(existing, autonomousCustody);
     if (existing.status === 'complete') return { acquired: false, duplicate: true, existing };
     if (existing.status === 'failed') {
       const reclaimed = await this.d1.query(
         `UPDATE comms_hub_channel_outbound_actions
             SET status = 'processing', attempts = attempts + 1, failure_class = NULL, error = NULL,
                 updated_at = ?
-          WHERE idempotency_key = ? AND status = 'failed'
-          RETURNING *`,
-        [at, idempotencyKey]
+          WHERE idempotency_key = ? AND status = 'failed' ${autonomousCustody ? `AND ${admission.sql}` : ''} RETURNING *`,
+        [at, idempotencyKey, ...(autonomousCustody ? admission.params : [])]
       );
       const action = rows(reclaimed)[0] || null;
       if (action) return { acquired: true, duplicate: false, action, retry: true };
     }
     const refreshedResult = await this.d1.query(
-      `SELECT * FROM comms_hub_channel_outbound_actions WHERE idempotency_key = ?`,
-      [idempotencyKey]
+      `SELECT * FROM comms_hub_channel_outbound_actions WHERE idempotency_key = ?`, [idempotencyKey]
     );
     const refreshed = rows(refreshedResult)[0] || existing;
+    if (autonomousCustody && refreshed.status === 'failed') throw autonomousAdmissionDenied();
     return { acquired: false, duplicate: refreshed.status === 'complete', existing: refreshed };
+  }
+
+  async getAutonomousDeliveryReceipt({ deliveryKey, conversationId, draftId, channel, policyKey = null }) {
+    const social = channelFamily(channel) === 'social';
+    const table = social ? 'comms_hub_social_outbound_actions' : 'comms_hub_channel_outbound_actions';
+    const receipt = rows(await this.d1.query(
+      `SELECT id, updated_at, status, autonomous_policy_key, autonomous_draft_id
+         FROM ${table}
+        WHERE idempotency_key = ? AND conversation_id = ? AND autonomous_draft_id = ?
+          AND autonomous_policy_key IS ? AND status = 'complete'
+          AND ${social ? "action_type = 'reply' AND provider_response_json IS NOT NULL" : "channel = ? AND provider_message_id IS NOT NULL"}`,
+      [deliveryKey, conversationId, draftId, policyKey, ...(social ? [] : [channel])],
+    ))[0] || null;
+    if (!receipt) throw new CommsHubError(409, 'autonomous_delivery_receipt_missing', 'Exact autonomous provider claim has no completed receipt.');
+    return { id: receipt.id, completedAt: receipt.updated_at };
   }
 
   async completeChannelOutboundAction({ idempotencyKey, providerMessageId, response, at = nowIso() }) {

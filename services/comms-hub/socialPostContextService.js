@@ -1,4 +1,5 @@
 import { sanitiseUntrustedText } from "./domain/promptSecurity.js";
+import { stableId } from "./domain/ids.js";
 
 function safeJson(value) {
   if (!value) return {};
@@ -33,12 +34,58 @@ function normalisePost(post = {}) {
   });
 }
 
-export function currentSocialPostContext(conversation) {
+function exactPostIdentity(context, postId) {
+  if (!context || typeof context !== "object" || Array.isArray(context) || context.postId !== postId) return false;
+  return ["id", "platformPostId", "providerPostId"].every((key) => !context[key] || context[key] === postId);
+}
+
+function sameStoredCommentScope(conversation, thread, message, messageMeta) {
+  if (conversation.provider !== "zernio" || conversation.channel !== "social_comment" ||
+      conversation.workflow !== "social_comment_moderation" || thread.thread_type !== "comment" ||
+      message?.direction !== "inbound") return false;
+  const family = thread.credential_family, platform = thread.platform, accountId = thread.account_id;
+  const postId = thread.provider_post_id, root = thread.root_comment_id, threadId = thread.provider_thread_id;
+  if (![family, platform, accountId, postId, root, threadId].every((value) => typeof value === "string" && value.trim()) ||
+      threadId !== `${postId}:${root}`) return false;
+  const meta = safeJson(conversation.metadata_json);
+  if (meta.provider !== "zernio" || meta.credentialFamily !== family || meta.platform !== platform ||
+      meta.accountId !== accountId || meta.threadType !== "comment" ||
+      conversation.source_reference !== `zernio:${family}:${platform}:comment:${accountId}:${threadId}` ||
+      conversation.id !== stableId("cnv", "zernio", family, platform, accountId, threadId) ||
+      thread.id !== stableId("sth", "zernio", family, platform, "comment", accountId, threadId)) return false;
+  const prefix = `zernio:${family}:${platform}:${accountId}:`;
+  if (typeof message.provider_message_id !== "string" || !message.provider_message_id.startsWith(prefix)) return false;
+  const comment = message.provider_message_id.slice(prefix.length);
+  return Boolean(comment && message.id === stableId("msg", "zernio", family, platform, accountId, comment) &&
+    (messageMeta.parentId ? messageMeta.parentId === root : comment === root));
+}
+
+/**
+ * A sparse message postContext can mask richer metadata already retained for
+ * the same comment thread. Recover only when the stored canonical identities
+ * agree; otherwise leave the existing bounded provider lookup/hold unchanged.
+ * Shared with model grounding so the gate and draft see the same source.
+ */
+export function selectSocialPostContextSource(conversation) {
   const thread = conversation?.socialThread;
-  if (!thread) return Object.freeze({ available: false, usable: false, context: null });
+  if (!thread) return null;
   const threadMeta = safeJson(thread.metadata_json);
-  const messageMeta = safeJson(latestInbound(conversation)?.metadata_json);
-  const source = messageMeta?.postContext || threadMeta?.postContext || null;
+  const message = latestInbound(conversation);
+  const messageMeta = safeJson(message?.metadata_json);
+  const newest = messageMeta?.postContext;
+  const stored = threadMeta?.postContext;
+  const source = newest || stored || null;
+  if (!newest || !stored || typeof newest !== "object" || typeof stored !== "object") return source;
+  const recent = normalisePost(newest);
+  const retained = normalisePost(stored);
+  if (recent.title || recent.text || !(retained.title || retained.text)) return source;
+  return sameStoredCommentScope(conversation, thread, message, messageMeta) &&
+    exactPostIdentity(newest, thread.provider_post_id) && exactPostIdentity(stored, thread.provider_post_id)
+    ? retained : source;
+}
+
+export function currentSocialPostContext(conversation) {
+  const source = selectSocialPostContextSource(conversation);
   if (!source || typeof source !== "object") return Object.freeze({ available: false, usable: false, context: null });
   const context = normalisePost(source);
   const available = Boolean(context.title || context.text || context.permalink || context.postId);

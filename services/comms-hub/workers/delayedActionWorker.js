@@ -3,6 +3,8 @@ import { log } from '../../../logger.js';
 import { safeErrorLog } from '../domain/redaction.js';
 import { CommsHubError } from '../errors.js';
 import { businessHoursPolicy, isWithinBusinessHours, nextBusinessOpening, acceptanceTestReply } from '../domain/businessHours.js';
+import { isRetiredCommsChannel } from '../domain/channels.js';
+import { autonomousInboundTurn } from '../domain/replySafety.js';
 import { sendReplyDraft } from '../replyDraftService.js';
 import { runInboundConversationAutomation } from '../inboundAutomationService.js';
 import { handleSocialDmHumanContact } from '../socialService.js';
@@ -167,10 +169,28 @@ export class CommsHubDelayedActionWorker {
       });
     }
     if (item.action_type === 'reply_draft') {
-      return sendReplyDraft({
-        draftId: payload.draftId, context: this.context, scheduledDelivery: true,
-        autonomous: payload.autonomous === true, inboundMessageId: payload.inboundMessageId || '',
-      });
+      const input = { draftId: payload.draftId, context: this.context, scheduledDelivery: true,
+        autonomous: payload.autonomous === true, inboundMessageId: payload.inboundMessageId || '' };
+      if (input.autonomous) {
+        const draft = await this.context.aiRepository.getDraft(input.draftId);
+        const conversation = draft && await this.context.repository.getConversation(draft.conversation_id);
+        if (payload.auditReceiptRepair === true && (draft?.status !== 'sent' ||
+            draft.conversation_id !== item.conversation_id || !(draft.metadata || parse(draft.metadata_json)).autonomousReceiptAudit)) {
+          throw new CommsHubError(409, 'autonomous_audit_repair_scope_invalid', 'Receipt recovery requires an exact already-sent draft.', { failureClass: 'permanent' });
+        }
+        // Already-sent retries reconcile only the exact persisted receipt/audit.
+        // A fresh governed dispatch must re-evaluate the current policy.
+        if (draft?.status !== 'sent' && conversation && conversation.channel !== 'form' && !isRetiredCommsChannel(conversation.channel)) {
+          if (input.inboundMessageId) {
+            const turn = autonomousInboundTurn(conversation, input.inboundMessageId);
+            if (turn.reason) return { skipped: true, reason: turn.reason, draft };
+          }
+          return this.context.governanceService.attemptAutonomousReply({
+            conversationId: conversation.id, draftId: input.draftId, inboundMessageId: input.inboundMessageId, scheduledDelivery: true,
+          }, { actor: 'delayed-action-worker', role: 'admin' });
+        }
+      }
+      return sendReplyDraft(input);
     }
     if (item.action_type === 'email_reply') {
       return this.context.emailService.send({ ...payload, scheduledDelivery: true });
