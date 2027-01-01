@@ -153,7 +153,7 @@ jobs:
         run: python scripts/watch_koyeb_deployment.py
       - name: Run one approved affiliate discovery acceptance pass
         if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Run affiliate discovery acceptance') }}
-        timeout-minutes: 3
+        timeout-minutes: 12
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
         run: |

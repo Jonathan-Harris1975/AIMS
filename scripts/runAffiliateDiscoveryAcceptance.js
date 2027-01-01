@@ -39,7 +39,6 @@ const result = await runAffiliateSync({
   impact,
   listBooks: listKdpEbooks,
   discoveryEnabled: true,
-  started,
   id: randomUUID,
 });
 const safe = {
@@ -51,5 +50,12 @@ const safe = {
   matched: Number.isSafeInteger(result.discovery?.matched) ? result.discovery.matched : null,
 };
 console.log(JSON.stringify(safe));
-if (result.discovery?.status === undefined || result.discovery.status === "blocked" ||
-    result.discovery.status === "cooldown") process.exitCode = 1;
+const allowedDiscoveryStatuses = new Set([
+  "bounded_observation_candidates",
+  "bounded_observation_no_matches",
+  "bounded_observation_no_search_terms",
+  "no_active_catalogues_observed",
+]);
+const ok = result.status === "completed" &&
+  allowedDiscoveryStatuses.has(result.discovery?.status);
+if (!ok) process.exitCode = 1;
