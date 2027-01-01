@@ -8,6 +8,7 @@ import {
 } from "../../services/shared/utils/requestSchemas.js";
 import { completeAuditRun, getAuditJob, startAuditRun } from "../utils/orchestrator.js";
 import { requireAuditCallbackAuth } from "../utils/callbackAuth.js";
+import { auditPublicStatusUrl } from "../utils/auditPublicStatusUrl.js";
 import { flushSeoAeoGeoAnalysisJobs, getSeoAeoGeoAnalysisJobFresh, startSeoAeoGeoAnalysisJob } from "../utils/auditAnalysisJobs.js";
 import { info } from "../../logger.js";
 import { resumeWebsiteAuditPipelineFromChild } from "../utils/websiteAuditPipeline.js";
@@ -43,9 +44,9 @@ router.post("/analysis", requireAuditCallbackAuth, asyncRoute(async (req, res) =
     return res.status(400).json({ ok: false, error: parsed.error });
   }
 
+  const statusUrl = auditPublicStatusUrl(req, AUDIT_TYPE, parsed.data.sessionId);
   const job = await startSeoAeoGeoAnalysisJob(parsed.data);
   const durableState = await flushSeoAeoGeoAnalysisJobs();
-  const statusUrl = `${req.protocol}://${req.get("host")}/audits/seo-aeo-geo/analysis/${encodeURIComponent(parsed.data.sessionId)}`;
 
   info("audit.seo-aeo-geo.analysis.accepted", {
     sessionId: parsed.data.sessionId,

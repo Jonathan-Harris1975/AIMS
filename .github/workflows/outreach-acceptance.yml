@@ -33,17 +33,20 @@ jobs:
       - name: Controlled dispatch and inbound dialogue
         run: node --test --test-concurrency=1 --test-timeout=60000 test/outreach-controlled-background-dispatch.test.js test/outreach-dialogue-handoff.test.js
       - name: Deployed outreach health (read only)
+        env:
+          AIMS_SAGE_HEALTH_TOKEN: ${{ secrets.AIMS_SAGE_HEALTH_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
           const config = readFileSync('config/production.defaults.env', 'utf8');
           const origin = new URL(config.match(/^COMMS_HUB_PUBLIC_BASE_URL=(.+)$/m)[1].trim());
-          assert.equal(origin.protocol, 'https:');
-          const response = await fetch(new URL('/outreach/health', origin), {redirect: 'error', signal: AbortSignal.timeout(20000)});
+          assert.equal(origin.href, 'https://sage.jonathan-harris.online/v1/ingress/aims');
+          assert.ok(process.env.AIMS_SAGE_HEALTH_TOKEN, 'Scoped SAGE health credential required');
+          const response = await fetch(new URL(origin.href + '/outreach/health'), {redirect: 'error', signal: AbortSignal.timeout(20000), headers: { authorization: 'Bearer ' + process.env.AIMS_SAGE_HEALTH_TOKEN }});
           assert.equal(response.status, 200);
           const body = await response.json();
           assert.equal(body.ok, true);
           assert.equal(body.service, 'outreach');
-          console.log('Public health only; no prospect or controlled delivery verified.');
+          console.log('Scoped health only; no prospect or controlled delivery verified.');
           JS

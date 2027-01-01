@@ -61,6 +61,13 @@ router.post("/subscribe", asyncRoute(async (req, res) => {
   return res.status(result.status === 'already_subscribed' ? 200 : 202).json({ ok: true, status: result.status, expiresAt: result.expiresAt });
 }));
 
+// Express otherwise auto-dispatches HEAD through GET. Link scanners must never
+// confirm, withdraw consent, query token storage or send mail on HEAD.
+router.head(["/confirm/:token", "/unsubscribe/:token"], (req, res) => {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(req.params.token || "")) return res.status(404).end();
+  return res.status(204).end();
+});
+
 router.get("/confirm/:token", asyncRoute(async (req, res) => {
   const result = await confirm(req.params.token);
   if (!result.ok) {

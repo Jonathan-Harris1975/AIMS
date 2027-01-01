@@ -1,4 +1,5 @@
 import "./config/loadEnv.js";
+import { assertAimsIngressContract } from "./config/aimsIngressContract.js";
 import { startOpenRouterSpendWorker, stopOpenRouterSpendWorker } from "./services/ops/openrouterSpendWorker.js";
 import { startKoyebMonitor, stopKoyebMonitor } from "./services/ops/koyebMonitor.js";
 import express from "express";
@@ -28,6 +29,7 @@ import { restorePinnedModelDefaults } from "./services/shared/utils/pinnedModelD
 import { probeCriticalDependencies } from "./services/shared/readiness/dependencyProbes.js";
 import { startRedactedMeshProbe } from "./services/redacted-analysis/meshProbe.js";
 import { startPaidRuntimeLaunch } from "./services/redacted-analysis/paidRuntimeLaunch.js";
+import { startLegacyUnsubscribeRedirect } from "./services/newsletter/legacyUnsubscribeRedirect.js";
 
 const require = createRequire(import.meta.url);
 const PACKAGE_VERSION = require("./package.json")?.version || "unknown";
@@ -514,9 +516,11 @@ const PORT = process.env.PORT || 3000;
 let server;
 let redactedMeshProbe;
 let paidRuntimeLaunch;
+let unsubscribeRedirect;
 let processHandlersBound = false;
 
 export function startServer(port = PORT, host = "0.0.0.0") {
+  assertAimsIngressContract(process.env, { productionStartup: true });
   if (server?.listening) {
     return server;
   }
@@ -548,6 +552,9 @@ export function startServer(port = PORT, host = "0.0.0.0") {
   paidRuntimeLaunch = startPaidRuntimeLaunch({
     publicPort: port,
     report: (outcome) => info("redacted.paidRuntime", { outcome }),
+  });
+  unsubscribeRedirect = startLegacyUnsubscribeRedirect({
+    report: (outcome) => info("newsletter.legacyUnsubscribeRedirect", { outcome }),
   });
   void restorePinnedModelDefaults()
     .catch((err) => error("model-defaults.startup-restore", { error: err?.message || String(err) }));
@@ -583,9 +590,11 @@ export function startServer(port = PORT, host = "0.0.0.0") {
 async function stopPrivateRedactedListeners() {
   const probe = redactedMeshProbe;
   const paid = paidRuntimeLaunch;
+  const redirect = unsubscribeRedirect;
   redactedMeshProbe = undefined;
   paidRuntimeLaunch = undefined;
-  await Promise.all([probe?.stop(), paid?.stop()]);
+  unsubscribeRedirect = undefined;
+  await Promise.all([probe?.stop(), paid?.stop(), redirect?.stop()]);
 }
 
 export async function stopServer() {

@@ -54,6 +54,13 @@ class WorkerWatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             production_monitor_config({'APP_URL': 'https://aims.example'})
 
+    def test_production_monitor_prefers_exact_comms_prefix_over_branding_origin(self):
+        url, expected = production_monitor_config({'APP_URL': 'https://jonathan-harris.online',
+            'COMMS_HUB_PUBLIC_BASE_URL': 'https://sage.jonathan-harris.online/v1/ingress/aims',
+            'COMMS_HUB_DELAYED_ACTION_WORKER_ENABLED': 'true'})
+        self.assertEqual(url, 'https://sage.jonathan-harris.online/v1/ingress/aims/comms-hub/workers/health')
+        self.assertEqual(expected, ['delayed_actions:default'])
+
     def test_inventory_and_health(self):
         self.assertIsNone(validate_health(self.payload, self.expected, self.now, self.revision))
         for mutate in [lambda p: p['health'].update(workers=[]), lambda p: p['health'].update(overall='stale'),

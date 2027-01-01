@@ -10,7 +10,7 @@ import { NewsletterDeliveryWorker } from '../services/comms-hub/workers/newslett
 import { CommsHubNotificationService } from '../services/comms-hub/notificationService.js';
 import { CommsOperationsRepository } from '../services/comms-hub/repositories/commsOperationsRepository.js';
 import { COMMS_HUB_REQUIRED_MIGRATIONS } from '../services/comms-hub/migrations/manifest.js';
-import { deliverTodaysIssueToSubscriber, getCampaignStatus, claimNewsletterRecipient } from '../services/newsletter/delivery/aimsDelivery.js';
+import { deliverTodaysIssueToSubscriber, getCampaignStatus, claimNewsletterRecipient, newsletterUnsubscribeBase } from '../services/newsletter/delivery/aimsDelivery.js';
 import { loadCommsHubConfig } from '../services/comms-hub/config.js';
 import { CommsHubWorkerHeartbeatService } from '../services/comms-hub/workerHeartbeatService.js';
 
@@ -122,11 +122,16 @@ test('dedicated mailbox monitor uses durable leases and cursors, survives failur
 });
 
 test('SMTP acceptance saves the provider response and never resends an accepted issue', async t => {
+  const priorBase = process.env.NEWSLETTER_CONFIRMATION_BASE_URL;
+  process.env.NEWSLETTER_CONFIRMATION_BASE_URL = 'https://confirm.jonathan-harris.online';
+  t.after(() => { if (priorBase === undefined) delete process.env.NEWSLETTER_CONFIRMATION_BASE_URL; else process.env.NEWSLETTER_CONFIRMATION_BASE_URL = priorBase; });
   const f = fixture(); t.after(f.close);
   f.db.exec('DELETE FROM newsletter_delivery_recipients');
   let sends = 0;
   const deps = { d1: f.d1, mail: { sendMessage: async args => {
     sends++; assert.equal(args.requestDeliveryStatus, true);
+    assert.match(args.bodyText, /https:\/\/confirm\.jonathan-harris\.online\/newsletter\/unsubscribe\/[A-Za-z0-9_-]{43}/);
+    assert.match(args.bodyHtml, /https:\/\/confirm\.jonathan-harris\.online\/newsletter\/unsubscribe\/[A-Za-z0-9_-]{43}/);
     return { messageId: args.messageId, response: '250 2.0.0 queued as queue-123', dsnRequested: true };
   } }, findSession: async () => 'issue', loadIssue: async () => ({ metadata: {}, newsletter: { subject: 'AI Edge' }, emailHtml: '<p>Issue</p>' }) };
   assert.equal((await deliverTodaysIssueToSubscriber({ subscriberId: 'reader', email: 'monitor@example.com' }, deps)).status, 'sent');
@@ -189,4 +194,12 @@ test('bounce arriving before acceptance persistence is durably reconciled after 
   assert.equal(await restarted.reconcilePending(new Date(later.getTime() + 300000)), 0);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM newsletter_delivery_reports').get().n, 1);
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM comms_hub_notifications').get().n, 1);
+});
+
+
+test('production unsubscribe URL cannot fall back to the public API or a foreign origin', () => {
+  const env = { NODE_ENV: 'production', COMMS_HUB_PUBLIC_BASE_URL: 'https://sage.jonathan-harris.online/v1/ingress/aims' };
+  assert.throws(() => newsletterUnsubscribeBase(env));
+  assert.throws(() => newsletterUnsubscribeBase({ ...env, NEWSLETTER_CONFIRMATION_BASE_URL: 'https://foreign.example' }));
+  assert.equal(newsletterUnsubscribeBase({ ...env, NEWSLETTER_CONFIRMATION_BASE_URL: 'https://confirm.jonathan-harris.online' }), 'https://confirm.jonathan-harris.online');
 });
