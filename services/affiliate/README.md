@@ -81,9 +81,14 @@ is recorded before network access (at most daily); it defers during the existing
 Impact pause and while the original actionable link queue is pending/generating.
 Historical uncertain POSTs remain held without automatic replay; they do not
 prevent independent read-only programme/catalogue monitoring after that queue
-drains. Catalogue/product 401/403 produce a separate daily discovery hold;
+drains. For an owner-approved, one-shot discovery acceptance pass, the runner
+may bypass only the normal sync cooldown when discovery is explicitly enabled,
+link generation is disabled, the queue is drained, and Impact is not paused.
+The discovery-specific daily limit and all other guards remain in force.
+Catalogue/product 401/403 produce a separate daily discovery hold;
 joined-programme failures retain the original shared hold and 429 honours
 the shared account pause and Retry-After.
+
 Complete active programme snapshots record newly joined partners, including
 unsupported ones, and distinguish absence from explicit cancellation. Discovery
 never applies to a programme. Only a unique active Udemy programme with
