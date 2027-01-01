@@ -98,6 +98,22 @@ test("sync stores generated link, queues new book, never promotes public release
   db.sqlite.close();
 });
 
+test("discovery-only sync cannot create pending tracking links", async () => {
+  const db = dbFixture();
+  let count = 0;
+  const impact = { listActiveProgrammes: async () => [PROGRAMME], createCourseLink: async () => {
+    count++; return "https://trk.udemy.com/generated";
+  } };
+  const result = await runAffiliateSync({
+    db, impact, listBooks: async () => [], fetchImpl: availability,
+    now: () => NOW, id: () => "discovery-only", linkGenerationEnabled: false,
+  });
+  assert.equal(result.generated, 0);
+  assert.equal(count, 0);
+  assert.equal((await affiliateStatus(db)).pending_links, 1);
+  db.sqlite.close();
+});
+
 test("missing credentials still queue new KDP books but make no affiliate request", async () => {
   const db = dbFixture();
   const result = await runAffiliateSync({ db, impact: null, listBooks: async () => [BOOK], now: () => NOW, id: () => "run-1" });
