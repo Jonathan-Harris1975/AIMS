@@ -140,6 +140,15 @@ jobs:
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
         run: npm run koyeb:min-instances:check
+      - name: Run one approved affiliate discovery acceptance pass
+        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Run affiliate discovery acceptance') }}
+        timeout-minutes: 3
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf -v exec_command 'koyeb services exec %q node -- scripts/runAffiliateDiscoveryAcceptance.js' "$KOYEB_SERVICE"
+          script -q -e -c "$exec_command" /dev/null < /dev/null
       - name: Watch production deployment
         id: production_deployment
         env:
