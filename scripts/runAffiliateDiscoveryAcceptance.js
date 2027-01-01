@@ -26,6 +26,14 @@ const impact = createImpactClient({
   sid: process.env.IMPACT_ACCOUNT_SID,
   token: process.env.IMPACT_AUTH_TOKEN,
 });
+const queue = await db.query(`SELECT course_id FROM affiliate_courses
+  WHERE provider='udemy' AND link_status IN ('pending','generating')
+  AND creator_status!='excluded' AND quality_status!='rejected'
+  AND availability_status!='unavailable' LIMIT 1`);
+if (Array.isArray(queue.results) && queue.results.length) {
+  console.log(JSON.stringify({ event: "affiliate.discovery.acceptance", status: "held_queue_not_drained" }));
+  process.exit(1);
+}
 const result = await runAffiliateSync({
   db,
   impact,
