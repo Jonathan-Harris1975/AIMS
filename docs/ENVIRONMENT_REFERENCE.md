@@ -286,8 +286,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `HEADROOM_TIMEOUT_MS` | Yes | services/shared/utils/headroom.js:292 |
 | `HUNTER_API_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:28 |
 | `HUNTER_DELAY_MS` | Yes | services/outreach/services/zeroBounceBatch.js:18 |
-| `IMPACT_ACCOUNT_SID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:23<br>services/affiliate/runtime.js:26 |
-| `IMPACT_AUTH_TOKEN` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:24<br>services/affiliate/runtime.js:27 |
+| `IMPACT_ACCOUNT_SID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:26<br>services/affiliate/runtime.js:26 |
+| `IMPACT_AUTH_TOKEN` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:27<br>services/affiliate/runtime.js:27 |
 | `INTERNAL_BASE_HOST` | Yes | routes/podcast-pipeline.js:15 |
 | `INTERNAL_BASE_PROTO` | Yes | routes/podcast-pipeline.js:16 |
 | `INTERNAL_ROUTE_TIMEOUT_MS` | Yes | routes/podcast-pipeline.js:11 |
