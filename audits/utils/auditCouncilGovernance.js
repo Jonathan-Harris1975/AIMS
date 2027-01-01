@@ -97,13 +97,26 @@ function boundedObservations(observedFacts) {
 }
 
 function reviewDocket(council, report, originals, observedFacts) {
-  const repairs = array(report.masterIssueLedger).filter(row => row.classification === "code_fix");
-  if (repairs.length > 8 || new Set(repairs.map(row => row.findingId)).size !== repairs.length ||
+  const ledger = array(report.masterIssueLedger);
+  const repairs = ledger.filter(row => row.classification === "code_fix");
+  const websiteOverflow = council === "website" && repairs.length > 8;
+  if ((!websiteOverflow && repairs.length > 8) || new Set(repairs.map(row => row.findingId)).size !== repairs.length ||
       repairs.some(row => !text(row.findingId) || row.sourceFindingIds?.length > 12 ||
         row.affectedPaths?.length > 12 || row.verificationMethod?.length > 400 || row.exactRemediation?.length > 400)) {
     throw new Error("The independent review docket exceeds its bounds or repair identifiers are ambiguous");
   }
-  return {
+  if (websiteOverflow && repairs.some(row => row.findingId !== text(row.findingId) ||
+      ledger.filter(other => text(other.findingId) === row.findingId).length !== 1)) {
+    throw new Error("The independent review docket exceeds its bounds or repair identifiers are ambiguous");
+  }
+  const rank = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+  const ordered = websiteOverflow ? [...repairs].sort((a, b) =>
+    (rank[a.severity] ?? 4) - (rank[b.severity] ?? 4) ||
+    (a.findingId < b.findingId ? -1 : a.findingId > b.findingId ? 1 : 0)) : repairs;
+  const selected = ordered.slice(0, 8);
+  const deferredFindingIds = ordered.slice(8).map(row => row.findingId);
+  const docket = {
+    ...(deferredFindingIds.length ? { deferredRepairCount: deferredFindingIds.length } : {}),
     summary: concise(report.executiveSummary, 1000),
     scores: Object.entries(report.scorecard || {}).filter(([, row]) => row.score != null)
       .map(([key, row]) => ({ key, score: row.score, basis: concise(row.basis, 200) })),
@@ -112,7 +125,7 @@ function reviewDocket(council, report, originals, observedFacts) {
       .map(({ seat, evidenceStatus, evidenceRefs, reviewNote }) => ({ seat, evidenceStatus, evidenceRefs, reviewNote: concise(reviewNote, 200) })),
     scope: AUDIT_COUNCILS.councils[council].scope,
     exclusions: AUDIT_COUNCILS.councils[council].exclusions,
-    proposedRepairs: repairs.map(row => ({
+    proposedRepairs: selected.map(row => ({
       findingId: row.findingId, exactRemediation: row.exactRemediation, verificationMethod: row.verificationMethod,
       affectedPaths: row.affectedPaths, acceptanceCriterion: concise(row.acceptanceCriterion),
       sourceFindings: array(row.sourceFindingIds).map(id => {
@@ -124,12 +137,17 @@ function reviewDocket(council, report, originals, observedFacts) {
       }),
     })),
   };
+  return { docket, deferredFindingIds };
 }
 
 export async function verifyCouncilIndependently(council, report, originals, observedFacts, request) {
   let proposedRepairs = [];
+  let deferredFindingIds = [];
+  const websiteOverflow = council === "website" && array(report.masterIssueLedger).filter(row => row.classification === "code_fix").length > 8;
   try {
-    const docket = reviewDocket(council, report, originals, observedFacts);
+    const review = reviewDocket(council, report, originals, observedFacts);
+    const { docket } = review;
+    deferredFindingIds = review.deferredFindingIds;
     proposedRepairs = docket.proposedRepairs;
     const payload = JSON.stringify(docket);
     if (payload.length > 24000) throw new Error("Independent review evidence exceeds its input bound");
@@ -156,22 +174,47 @@ export async function verifyCouncilIndependently(council, report, originals, obs
       throw new Error("Independent reviewer returned an invalid verdict");
     }
     return { status: decision.verdict === "pass" ? "verified" : "held", reason: concise(decision.reason),
-      reviewedFindingIds: [...proposed], approvedFindingIds: approved };
+      reviewedFindingIds: [...proposed], approvedFindingIds: approved,
+      ...(deferredFindingIds.length ? { deferredFindingIds } : {}), ...(websiteOverflow ? { websiteOverflow: true } : {}) };
   } catch (error) {
-    return { status: "unverified", reason: concise(error.message), reviewedFindingIds: proposedRepairs.map(row => row.findingId), approvedFindingIds: [] };
+    return { status: "unverified", reason: concise(error.message), reviewedFindingIds: proposedRepairs.map(row => row.findingId), approvedFindingIds: [],
+      ...(deferredFindingIds.length ? { deferredFindingIds } : {}), ...(websiteOverflow ? { websiteOverflow: true } : {}) };
   }
 }
 
 export function applyCouncilVerification(report, verification) {
   const approved = new Set(verification.approvedFindingIds);
-  const enforce = row => row?.classification === "code_fix" && !approved.has(row.findingId)
-    ? holdCouncilRepair(row, "Independent evidence verification did not approve this exact change.") : row;
+  const deferred = new Set(array(verification.deferredFindingIds));
+  const overflow = verification.websiteOverflow === true;
+  const repairIdentity = row => JSON.stringify([row.findingId, row.classification, row.confidence, row.fixClass, row.affectedPaths,
+    row.sourceFindingIds, row.exactRemediation, row.verificationMethod, row.acceptanceCriterion, row.evidence]);
+  const verifiedIdentities = new Map(overflow && verification.status === "verified"
+    ? array(report.masterIssueLedger).filter(row => row.classification === "code_fix" && approved.has(row.findingId))
+      .map(row => [row.findingId, repairIdentity(row)]) : []);
+  const enforce = row => {
+    if (row?.classification !== "code_fix") return row;
+    if (deferred.has(row.findingId)) return {
+      ...holdCouncilRepair(row, "Deferred to manual review: independent review docket capacity is eight; this repair was not reviewed or approved."),
+      deferredRepairEvidence: { affectedPaths: row.affectedPaths, fixClass: row.fixClass, confidence: row.confidence },
+    };
+    if (overflow && verifiedIdentities.get(row.findingId) !== repairIdentity(row)) {
+      return holdCouncilRepair(row, "Independent evidence verification did not approve this exact change.");
+    }
+    return !approved.has(row.findingId) ? holdCouncilRepair(row, "Independent evidence verification did not approve this exact change.") : row;
+  };
   const record = report.councilRecord;
   const unresolved = verification.status === "verified" ? [] : [`Independent verification ${verification.status}: ${verification.reason}`];
+  if (deferred.size) unresolved.push(`${deferred.size} repair(s) deferred to manual review because of independent review docket capacity; not approved.`);
   const ledger = array(report.masterIssueLedger).map(enforce);
   const reportSections = {};
-  for (const key of ["unifiedFindings", "topActions", "quickWins", "blockers"]) {
+  const sectionKeys = ["unifiedFindings", "topActions", "quickWins", "blockers"];
+  if (overflow) sectionKeys.push("funnelMap", "keywordOpportunities", "measurementPlan", "gapMatrix", "definitionOfDone");
+  for (const key of sectionKeys) {
     if (Array.isArray(report[key])) reportSections[key] = report[key].map(enforce);
+  }
+  if (overflow && report.implementationProgramme && typeof report.implementationProgramme === "object") {
+    reportSections.implementationProgramme = Object.fromEntries(Object.entries(report.implementationProgramme)
+      .map(([key, rows]) => [key, Array.isArray(rows) ? rows.map(enforce) : rows]));
   }
   if (report.evidenceIntegrity) {
     reportSections.evidenceIntegrity = { ...report.evidenceIntegrity, executableFindings: ledger.filter(row => row.classification === "code_fix").length };

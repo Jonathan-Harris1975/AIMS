@@ -15,10 +15,14 @@ test.afterEach(restoreEnv);
 
 test("Zernio reconciles a documented 409 duplicate only after verifying the existing post", async (t) => {
   const postBodies = [];
+  // A fixed calendar slot becomes past-due and exercises a different
+  // scheduling lane; keep this duplicate fixture safely in the future.
+  const slot = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16);
+  const scheduledDateTime = slot.replace("T", " ");
   const existingPost = {
     _id: "post_existing_409",
     status: "scheduled",
-    scheduledFor: "2027-01-01T12:00:00",
+    scheduledFor: slot + ":00",
     content: "The same generated post is already queued.",
     mediaItems: [{ type: "image", url: "https://images.jonathan-harris.online/zernio/generated.png" }],
     platforms: [
@@ -92,13 +96,13 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
       content: existingPost.content,
       imageUrl: existingPost.mediaItems[0].url,
     },
-    scheduledDateTime: "2027-01-01 12:00",
+    scheduledDateTime,
     profileName: "General",
     accountId: "ALL",
     dryRun: false,
     apiKey: "test-key",
     laneKey: "podcast-thursday-promo",
-    idempotencySeed: "podcast:thursday-promo|2027-01-01 12:00|general|all",
+    idempotencySeed: `podcast:thursday-promo|${scheduledDateTime}|general|all`,
   });
 
   assert.equal(postBodies.length, 1);
@@ -115,13 +119,13 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
   try {
     await scheduleToZernio({
       post: { content: existingPost.content, imageUrl: existingPost.mediaItems[0].url },
-      scheduledDateTime: "2027-01-01 12:00",
+      scheduledDateTime,
       profileName: "General",
       accountId: "ALL",
       dryRun: false,
       apiKey: "test-key",
       laneKey: "podcast-thursday-promo",
-      idempotencySeed: "podcast:thursday-promo|2027-01-01 12:00|general|all",
+      idempotencySeed: `podcast:thursday-promo|${scheduledDateTime}|general|all`,
     });
   } catch (error) {
     rejected = error;
