@@ -85,6 +85,8 @@ drains. For an owner-approved, one-shot discovery acceptance pass, the runner
 may bypass only the normal sync cooldown when discovery is explicitly enabled,
 link generation is disabled, the queue is drained, and Impact is not paused.
 The discovery-specific daily limit and all other guards remain in force.
+The protected Koyeb acceptance step is selected by the merged commit subject,
+which must begin with `Run affiliate discovery acceptance`.
 Catalogue/product 401/403 produce a separate daily discovery hold;
 joined-programme failures retain the original shared hold and 429 honours
 the shared account pause and Retry-After.
