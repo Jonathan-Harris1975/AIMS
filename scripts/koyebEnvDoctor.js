@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { productionHeadroomOriginAllowed } from "../services/shared/utils/headroomOrigin.js";
 
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SECRET_REFERENCE_PATTERN = /^\{\{\s*secret\.([A-Za-z0-9_-]+)\s*\}\}$/;
@@ -242,7 +243,7 @@ const VALID_YOUTUBE_PRIVACY = new Set(["public", "private", "unlisted"]);
 const VALID_RSS_PICK_MODES = new Set(["latest", "random"]);
 const VALID_HEADROOM_MODES = new Set(["cache", "token"]);
 const VALID_HEADROOM_SAVINGS_PROFILES = new Set(["coding", "balanced", "agent-90", "general"]);
-const VALID_HEADROOM_KOMPRESS_BACKENDS = new Set(["auto", "onnx", "onnx_cpu", "onnx_coreml", "pytorch", "pytorch_mps", "cpu", "coreml", "mps", "torch", "torch_mps"]);
+const VALID_HEADROOM_KOMPRESS_BACKENDS = new Set(["disabled", "auto", "onnx", "onnx_cpu", "onnx_coreml", "pytorch", "pytorch_mps", "cpu", "coreml", "mps", "torch", "torch_mps"]);
 
 function clean(value) {
   return String(value ?? "").trim();
@@ -419,7 +420,8 @@ function validateUrl({ key, value, line }, errors) {
       errors.push({ line, key, message: `${key} must use http or https` });
     }
 
-    if (parsed.hostname && !/^[A-Za-z0-9.-]+$/.test(parsed.hostname)) {
+    if (parsed.hostname && !/^[A-Za-z0-9.-]+$/.test(parsed.hostname)
+        && !(key === "HEADROOM_BASE_URL" && parsed.hostname === "[::1]")) {
       errors.push({ line, key, message: `${key} has an invalid URL hostname` });
     }
   } catch {
@@ -519,13 +521,27 @@ export function validateEnvEntries(entries) {
   if (headroomEnabled) {
     const enabledEntry = byKey.get("HEADROOM_ENABLED");
     const baseUrl = clean(byKey.get("HEADROOM_BASE_URL")?.value);
-    const proxyToken = clean(byKey.get("HEADROOM_API_KEY")?.value) || clean(byKey.get("HEADROOM_PROXY_TOKEN")?.value);
+    const production = !["development", "test"].includes(clean(byKey.get("NODE_ENV")?.value).toLowerCase());
+    const dedicatedToken = clean(byKey.get("HEADROOM_PROXY_TOKEN")?.value);
+    const proxyToken = dedicatedToken || clean(byKey.get("HEADROOM_API_KEY")?.value);
+    const aimsToken = clean(byKey.get("AIMS_API_KEY")?.value);
+    const secretIdentity = (value) => {
+      const ref = SECRET_REFERENCE_PATTERN.exec(value);
+      return ref ? `reference:${ref[1]}` : `literal:${value}`;
+    };
     if (!baseUrl) {
       errors.push({ line: enabledEntry?.line ?? null, key: "HEADROOM_BASE_URL", message: "HEADROOM_BASE_URL is required when HEADROOM_ENABLED=true" });
+    } else if (production) {
+      if (!productionHeadroomOriginAllowed(baseUrl)) {
+        errors.push({ line: enabledEntry?.line ?? null, key: "HEADROOM_BASE_URL", message: "Production Headroom must use the approved private companion origin on port 8787" });
+      }
+      if (!dedicatedToken || (aimsToken && secretIdentity(dedicatedToken) === secretIdentity(aimsToken))) {
+        errors.push({ line: enabledEntry?.line ?? null, key: "HEADROOM_PROXY_TOKEN", message: "Production Headroom requires a dedicated HEADROOM_PROXY_TOKEN, not HEADROOM_API_KEY or AIMS_API_KEY" });
+      }
     } else {
       try {
         const host = new URL(baseUrl).hostname.toLowerCase();
-        const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+        const loopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
         if (!loopback && !proxyToken) {
           errors.push({ line: enabledEntry?.line ?? null, key: "HEADROOM_PROXY_TOKEN", message: "HEADROOM_PROXY_TOKEN (or HEADROOM_API_KEY) is required for a non-loopback Headroom service" });
         }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseEnvLines, validateEnvEntries, validateEnvObject } from "../scripts/koyebEnvDoctor.js";
+import { parseEnvLines, validateEnvEntries, validateEnvObject, validateEnvFile } from "../scripts/koyebEnvDoctor.js";
 
 test("koyeb env doctor accepts Koyeb bulk-edit secret references", () => {
   const { entries } = parseEnvLines("BLOTATO_API_KEY={{ secret.BLOTATO_API_KEY }}\n");
@@ -187,4 +187,29 @@ test("koyeb env doctor rejects required Headroom when compression is disabled", 
     HEADROOM_REQUIRED: "true",
   });
   assert.ok(errors.some((error) => error.key === "HEADROOM_REQUIRED" && /requires HEADROOM_ENABLED=true/i.test(error.message)));
+});
+
+test("production Koyeb Headroom preflight enforces the same private origin and dedicated credential as runtime", () => {
+  const env = { HEADROOM_ENABLED: "true", HEADROOM_BASE_URL: "http://headroom.zeroth-kara.internal:8787",
+    HEADROOM_PROXY_TOKEN: "{{ secret.HEADROOM_PROXY_TOKEN }}", AIMS_API_KEY: "{{ secret.AIMS_API_KEY }}" };
+  assert.deepEqual(validateEnvObject(env), []);
+  assert.deepEqual(validateEnvObject({ ...env, HEADROOM_BASE_URL: "http://[::1]:8787" }), []);
+  for (const base of ["https://headroom.example:8787", "http://hive.liable-loreen.internal:8787",
+    "http://headroom.zeroth-kara.internal:8000", "http://headroom.zeroth-kara.internal:8787/admin",
+    "http://headroom.zeroth-kara.internal:8787/?x=1"]) {
+    assert.ok(validateEnvObject({ ...env, HEADROOM_BASE_URL: base }).some(e => e.key === "HEADROOM_BASE_URL"));
+  }
+  assert.ok(validateEnvObject({ ...env, HEADROOM_PROXY_TOKEN: "", HEADROOM_API_KEY: "legacy" })
+    .some(e => e.key === "HEADROOM_PROXY_TOKEN"));
+  assert.ok(validateEnvObject({ ...env, HEADROOM_PROXY_TOKEN: "{{secret.AIMS_API_KEY}}" })
+    .some(e => e.key === "HEADROOM_PROXY_TOKEN"));
+  assert.ok(validateEnvObject({ ...env, AIMS_API_KEY: "same", HEADROOM_PROXY_TOKEN: "same" })
+    .some(e => e.key === "HEADROOM_PROXY_TOKEN"));
+  assert.deepEqual(validateEnvObject({ ...env, NODE_ENV: "development", HEADROOM_BASE_URL: "https://headroom.example:8787",
+    HEADROOM_PROXY_TOKEN: "", HEADROOM_API_KEY: "legacy" }), []);
+});
+
+test("the existing private companion environment template passes Koyeb doctor", async () => {
+  const { errors } = await validateEnvFile(new URL("../config/headroom.koyeb.env.template", import.meta.url));
+  assert.deepEqual(errors, []);
 });
