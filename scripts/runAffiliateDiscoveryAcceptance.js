@@ -1,0 +1,47 @@
+import { randomUUID } from "node:crypto";
+import { D1Client } from "../services/comms-hub/clients/d1Client.js";
+import { listKdpEbooks } from "../services/kdp/catalogue.js";
+import { createImpactClient } from "../services/affiliate/impact.js";
+import { runAffiliateSync } from "../services/affiliate/catalogue.js";
+
+await import("../config/loadEnv.js");
+
+// This is a one-process acceptance run. It does not change Koyeb's persistent
+// environment. runAffiliateSync uses the normal shared D1 lease and queue guards.
+process.env.AFFILIATE_SYNC_ENABLED = "true";
+const started = Date.now();
+const db = new D1Client({
+  d1DatabaseId: process.env.AFFILIATE_D1_DATABASE_ID,
+  d1ApiToken: process.env.D1_API_KEY,
+  cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || process.env.CF_ACCOUNT_ID,
+  cloudflareApiBaseUrl: "https://api.cloudflare.com/client/v4",
+  d1TimeoutMs: 15000,
+  providerRetryAttempts: 2,
+  providerRetryBaseMs: 350,
+  providerRetryMaxMs: 1500,
+  d1ProxyUrl: "",
+  d1ProxyToken: "",
+});
+const impact = createImpactClient({
+  sid: process.env.IMPACT_ACCOUNT_SID,
+  token: process.env.IMPACT_AUTH_TOKEN,
+});
+const result = await runAffiliateSync({
+  db,
+  impact,
+  listBooks: listKdpEbooks,
+  discoveryEnabled: true,
+  started,
+  id: randomUUID,
+});
+const safe = {
+  event: "affiliate.discovery.acceptance",
+  runStatus: result.status,
+  runReason: result.reason || null,
+  discoveryStatus: result.discovery?.status || null,
+  searches: Number.isSafeInteger(result.discovery?.searches) ? result.discovery.searches : null,
+  matched: Number.isSafeInteger(result.discovery?.matched) ? result.discovery.matched : null,
+};
+console.log(JSON.stringify(safe));
+if (result.discovery?.status === undefined || result.discovery.status === "blocked" ||
+    result.discovery.status === "cooldown") process.exitCode = 1;
