@@ -105,7 +105,7 @@ export async function affiliateStatus(db) {
   return { ...rows(result)[0], programmes, lastRun, websiteReleaseEnabled: false };
 }
 
-export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID, discoveryEnabled = false }) {
+export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID, discoveryEnabled = false, linkGenerationEnabled = true }) {
   const started = now();
   const runId = id();
   const lease = iso(started + LEASE_MS) + "|" + runId;
@@ -170,9 +170,9 @@ export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetc
     await db.query(`UPDATE affiliate_programs SET approval_status='active',programme_id=?,tracking_url=?,
       deep_link_status='allowed',checked_at=?,last_error=NULL WHERE provider='udemy'`,
     [String(programme.CampaignId), programme.TrackingLink, iso(started)]);
-    const pending = rows(await db.query(`SELECT course_id FROM affiliate_courses WHERE provider='udemy'
+    const pending = linkGenerationEnabled ? rows(await db.query(`SELECT course_id FROM affiliate_courses WHERE provider='udemy'
       AND link_status='pending' AND affiliate_url IS NULL AND creator_status!='excluded'
-      AND quality_status!='rejected' AND availability_status!='unavailable' ORDER BY course_id LIMIT ?`, [LINK_BATCH]));
+      AND quality_status!='rejected' AND availability_status!='unavailable' ORDER BY course_id LIMIT ?`, [LINK_BATCH])) : [];
     for (const row of pending) {
       if (now() >= started + LEASE_MS - 30000) break;
       const claimed = await claimCourse(db, row.course_id, runId, now());
