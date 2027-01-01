@@ -105,7 +105,10 @@ export async function affiliateStatus(db) {
   return { ...rows(result)[0], programmes, lastRun, websiteReleaseEnabled: false };
 }
 
-export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID, discoveryEnabled = false, linkGenerationEnabled = true, discoveryAcceptance = false }) {
+export async function runAffiliateSync({
+  db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID,
+  discoveryEnabled = false, linkGenerationEnabled = true, discoveryAcceptance = false,
+}) {
   const started = now();
   const runId = id();
   const lease = iso(started + LEASE_MS) + "|" + runId;
