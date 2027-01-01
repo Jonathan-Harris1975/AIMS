@@ -10,7 +10,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 
 | Variable | Curated template | Production references |
 | --- | --- | --- |
-| `AFFILIATE_D1_DATABASE_ID` | Yes | services/affiliate/runtime.js:23 |
+| `AFFILIATE_D1_DATABASE_ID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:14<br>services/affiliate/runtime.js:23 |
 | `AFFILIATE_DISCOVERY_ENABLED` | Yes | services/affiliate/runtime.js:22 |
 | `AFFILIATE_SYNC_ENABLED` | Yes | services/affiliate/runtime.js:21 |
 | `AIMS_ALLOW_UNAUTHENTICATED_DEV` | Yes | services/shared/middleware/suiteAuth.js:91 |
@@ -204,11 +204,11 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `BRAND_INTELLIGENCE_NATIVE_COLLECTION_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:346 |
 | `BRAND_INTELLIGENCE_OUTREACH_REVIEW_ENABLED` | No | services/brand-intelligence/monthlyEvidence.js:347 |
 | `BRAND_SOCIAL_COUNCIL_RUN_AFTER_SOCIAL` | Yes | audits/utils/zernioSocialPerformance.js:806 |
-| `CF_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
+| `CF_ACCOUNT_ID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:16<br>services/kdp/catalogue.js:18 |
 | `CHROME_BIN` | No | audits/utils/socialThumbnailAudit.js:133 |
 | `CHROMIUM_PATH` | No | audits/utils/contentMasterCouncil.js:523<br>audits/utils/newsletterAuditReview.js:105<br>audits/utils/renderedContent/chromium.js:11<br>audits/utils/socialThumbnailAudit.js:132<br>audits/utils/websiteAuditCouncil.js:1267<br>services/artwork/utils/quizCardRenderer.js:20<br>+1 more |
 | `CIORO_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:325 |
-| `CLOUDFLARE_ACCOUNT_ID` | Yes | services/kdp/catalogue.js:18 |
+| `CLOUDFLARE_ACCOUNT_ID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:16<br>services/kdp/catalogue.js:18 |
 | `CLOUDFLARE_API_BASE_URL` | No | services/kdp/catalogue.js:19 |
 | `CLOUDFLARE_PURGE_ALLOW_PUBLIC` | Yes | services/shared/middleware/suiteAuth.js:81 |
 | `CLOUDFLARE_PURGE_SHARED_SECRET` | Yes | services/shared/middleware/suiteAuth.js:68 |
@@ -249,7 +249,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `COMMS_HUB_SMART_RESPONSE_ENABLED` | Yes | services/comms-hub/routes/index.js:182 |
 | `CORS_ORIGINS` | Yes | server.js:244 |
 | `CRAWGRAPH_API_KEY` | Yes | audits/utils/websiteDiscoveryProviderLedger.js:324 |
-| `D1_API_KEY` | Yes | services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
+| `D1_API_KEY` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:15<br>services/kdp/catalogue.js:7<br>services/kdp/catalogue.js:142<br>services/kdp/pageCountSync.js:210 |
 | `DEBUG_ROUTES` | Yes | logger.js:114 |
 | `DEPLOY_SMOKE_EXPECT_READY` | No | scripts/deploySmoke.js:8 |
 | `DIGITAL_GROWTH_AI_MAX_INPUT_CHARS` | Yes | audits/utils/digitalGrowthAnalysis.js:361 |
@@ -286,8 +286,8 @@ This inventory makes the runtime configuration contract auditable without duplic
 | `HEADROOM_TIMEOUT_MS` | Yes | services/shared/utils/headroom.js:292 |
 | `HUNTER_API_KEY` | Yes | services/outreach/bookFeature/contactEligibility.js:17<br>services/outreach/services/outreachCore.js:28 |
 | `HUNTER_DELAY_MS` | Yes | services/outreach/services/zeroBounceBatch.js:18 |
-| `IMPACT_ACCOUNT_SID` | Yes | services/affiliate/runtime.js:26 |
-| `IMPACT_AUTH_TOKEN` | Yes | services/affiliate/runtime.js:27 |
+| `IMPACT_ACCOUNT_SID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:23<br>services/affiliate/runtime.js:26 |
+| `IMPACT_AUTH_TOKEN` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:24<br>services/affiliate/runtime.js:27 |
 | `INTERNAL_BASE_HOST` | Yes | routes/podcast-pipeline.js:15 |
 | `INTERNAL_BASE_PROTO` | Yes | routes/podcast-pipeline.js:16 |
 | `INTERNAL_ROUTE_TIMEOUT_MS` | Yes | routes/podcast-pipeline.js:11 |
