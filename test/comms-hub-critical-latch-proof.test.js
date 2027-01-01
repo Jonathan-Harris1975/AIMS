@@ -16,6 +16,7 @@ function fixture(t) {
   for (const name of COMMS_HUB_REQUIRED_MIGRATIONS) {
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${name}.sql`,import.meta.url),"utf8"));
   }
+  db.exec("UPDATE comms_hub_audit_forward_head SET started_at='2026-12-15T00:00:00.000Z'");
   const run = (sql,params=[])=>({success:true,results:db.prepare(sql).all(...params)});
   let aggregateFault, receiptFault, sends=0;
   const repository = new CommsOperationsRepository({async query(sql,params) {

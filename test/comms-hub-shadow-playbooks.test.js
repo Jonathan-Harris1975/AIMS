@@ -65,9 +65,9 @@ test("Migrated audit lookup binds the exact playbook version and closed week and
     db.exec(readFileSync(new URL(`../services/comms-hub/migrations/${version}.sql`,import.meta.url),"utf8"));
   }
   const insert=db.prepare(`INSERT INTO comms_hub_audit_events
-    (id,occurred_at,actor,actor_role,action,object_type,object_id,outcome,details_json,chain_sha256)
+    (id,occurred_at,actor,actor_role,action,object_type,object_id,outcome,details_json,chain_sha256,chain_previous_sha256)
     VALUES (?,'2026-12-17T00:00:00.000Z','fixture-person',?,'intelligence_playbook_review_recorded',
-      'intelligence_playbook',?,'success',?,?)`);
+      'intelligence_playbook',?,'success',?,?,(SELECT chain_sha256 FROM comms_hub_audit_forward_head))`);
   const add=(id,kind,periodTo="2026-12-14T00:00:00.000Z",version="general-enquiry/v1",role="reviewer")=>{
     insert.run(id,role,version,JSON.stringify({periodTo,disposition:kind}),`chain-${id}`);
   };

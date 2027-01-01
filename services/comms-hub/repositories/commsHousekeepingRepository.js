@@ -328,8 +328,13 @@ export class CommsHousekeepingRepository {
   async listAuditEventsForArchive({ before, limit = 500 }) {
     const result = await this.d1.query(
       `SELECT * FROM comms_hub_audit_events
-        WHERE occurred_at < ? ORDER BY occurred_at ASC, id ASC LIMIT ?`,
-      [before, Math.min(Math.max(Number(limit) || 500, 1), 1000)]
+        WHERE occurred_at < ? AND (chain_sequence IS NULL OR (
+          NOT EXISTS(SELECT 1 FROM comms_hub_audit_events WHERE chain_sequence IS NULL)
+          AND chain_sequence < COALESCE((SELECT MIN(chain_sequence) FROM comms_hub_audit_events
+            WHERE chain_sequence IS NOT NULL AND occurred_at >= ?), 9223372036854775807)
+        ))
+        ORDER BY chain_sequence ASC, occurred_at ASC, id ASC LIMIT ?`,
+      [before, before, Math.min(Math.max(Number(limit) || 500, 1), 1000)]
     );
     return rows(result);
   }

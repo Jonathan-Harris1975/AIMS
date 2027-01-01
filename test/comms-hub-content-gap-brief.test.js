@@ -47,8 +47,8 @@ function fixture(t) {
     }
     if (factual) query("INSERT INTO comms_hub_operator_corrections VALUES (?,?,'factual','edited','reviewer',?)", [`factual-${id}`, id, later]);
     if (handoff) {
-      query(`INSERT INTO comms_hub_audit_events(id,occurred_at,actor,actor_role,action,object_type,object_id,conversation_id,outcome,details_json,chain_sha256)
-        VALUES (?,?,'staff','operator','chat_takeover_mode_changed','conversation',?,?,'success','{"mode":"human"}',?)`,
+      query(`INSERT INTO comms_hub_audit_events(id,occurred_at,actor,actor_role,action,object_type,object_id,conversation_id,outcome,details_json,chain_sha256,chain_previous_sha256)
+        VALUES (?,?,'staff','operator','chat_takeover_mode_changed','conversation',?,?,'success','{"mode":"human"}',?,(SELECT chain_sha256 FROM comms_hub_audit_forward_head))`,
       [`handoff-${id}`, later, cnv, cnv, `hash-${id}`]);
     }
   }

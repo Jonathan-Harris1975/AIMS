@@ -23,7 +23,10 @@ const actualDefaults=Object.fromEntries(readFileSync(new URL('../config/producti
   .split(/\r?\n/).map(s=>s.match(/^([A-Z_0-9]+)=(.*)$/)).filter(Boolean).map(x=>[x[1],x[2]]));
 class D1{
   db=new DatabaseSync(':memory:');
-  constructor(){for(const m of COMMS_HUB_REQUIRED_MIGRATIONS)this.db.exec(readFileSync(new URL('../services/comms-hub/migrations/'+m+'.sql',import.meta.url),'utf8'));}
+  constructor(){
+    for(const m of COMMS_HUB_REQUIRED_MIGRATIONS)this.db.exec(readFileSync(new URL('../services/comms-hub/migrations/'+m+'.sql',import.meta.url),'utf8'));
+    this.db.exec("UPDATE comms_hub_audit_forward_head SET started_at='2026-12-30T00:00:00.000Z'");
+  }
   query(sql,params=[]){return {success:true,results:this.db.prepare(validateStatement({sql,params}).sql).all(...params)}}
   batch(items){this.db.exec('BEGIN');try{const out=items.map(i=>this.query(i.sql,i.params||[]));this.db.exec('COMMIT');return out}catch(error){this.db.exec('ROLLBACK');throw error}}
 }
