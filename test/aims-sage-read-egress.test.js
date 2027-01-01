@@ -41,3 +41,20 @@ test("published podcast parser uses selected fixed SAGE feed, rejects custom URL
  assert.equal(blog,"<rss/>");
  await assert.rejects(readSageOwnFeed("social_blog",{source:OWN_FEEDS.social_blog,cacheBustKey:"https://evil.invalid",env,fetcher:()=>assert.fail("network")}));
 });
+
+test("legacy podcast RSS uses only the fixed owned feed and refuses redirects", async () => {
+ const env={AIMS_PUBLIC_FEED_EGRESS_MODE:"legacy"};
+ let calls=0;
+ const fetchImpl=async (url,opts)=>{
+   calls++;
+   assert.equal(url,OWN_FEEDS.podcast);
+   assert.equal(opts.redirect,"manual");
+   return new Response("<rss/>",{status:302,headers:{location:"https://evil.invalid/feed"}});
+ };
+ for(const feedUrl of ["http://127.0.0.1/feed","https://evil.invalid/feed","https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml?x=1"]){
+   await assert.rejects(fetchLatestPodcastEpisode({env,feedUrl,fetchImpl}));
+   assert.equal(calls,0,"unapproved URL must not reach the fetch implementation");
+ }
+ await assert.rejects(fetchLatestPodcastEpisode({env,feedUrl:OWN_FEEDS.podcast,fetchImpl}));
+ assert.equal(calls,1);
+});

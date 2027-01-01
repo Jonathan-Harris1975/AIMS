@@ -9,7 +9,7 @@ test("podcast RSS helper selects latest episode metadata", async () => {
   <item><title>Older</title><pubDate>Fri, 17 Jul 2026 08:00:00 GMT</pubDate><link>https://example.com/older</link><description>Old.</description></item>
   <item><title>New Episode</title><pubDate>Fri, 24 Jul 2026 08:00:00 GMT</pubDate><link>https://example.com/new</link><description>AI agents meet the boring reality of deployment.</description></item>
   </channel></rss>`;
-  const episode = await fetchLatestPodcastEpisode({ feedUrl: "https://example.com/feed.xml", fetchImpl: async () => ({ ok: true, text: async () => xml }) });
+  const episode = await fetchLatestPodcastEpisode({ feedUrl: "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml", fetchImpl: async () => ({ ok: true, text: async () => xml }) });
   assert.equal(episode.title, "New Episode");
   assert.equal(episode.link, "https://example.com/new");
 });
@@ -30,7 +30,7 @@ test("Thursday podcast promotion selects last week's verified transcript, not to
     "episode-41.txt": "Turing's Torch discusses why agents require scoped tool permissions. We cover monitoring and the consequences of excessive access.".repeat(10),
   };
   const episode = await fetchPodcastPromoEpisode({
-    publishDate: "2026-07-30", feedUrl: "https://example.com/feed.xml",
+    publishDate: "2026-07-30", feedUrl: "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml",
     listKeysImpl: async () => ["episode-42.json", "episode-41.json"],
     getObjectAsTextImpl: async (_bucket, key) => entries[key],
     fetchImpl: async () => { throw new Error("RSS should not be needed when a real transcript exists"); },
@@ -46,7 +46,7 @@ test("Thursday podcast promotion uses published RSS fallback without pretending 
     '<item><title>Unreleased</title><pubDate>Fri, 31 Jul 2026 13:00:00 GMT</pubDate><description>Future</description></item>' +
     '<item><title>Published</title><pubDate>Fri, 24 Jul 2026 13:00:00 GMT</pubDate><description>Verified</description></item></channel></rss>';
   const episode = await fetchPodcastPromoEpisode({
-    publishDate: "2026-07-30", feedUrl: "https://example.com/feed.xml",
+    publishDate: "2026-07-30", feedUrl: "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml",
     listKeysImpl: async () => [],
     getObjectAsTextImpl: async () => "",
     fetchImpl: async () => ({ ok: true, text: async () => xml }),
@@ -111,7 +111,7 @@ test("verified upcoming Friday metadata uses the previous week's transcript only
     "episode-41.txt": "Turing's Torch examines scoped agent permissions and evidence. ".repeat(30),
   };
   const episode = await fetchPodcastPromoEpisode({
-    publishDate: "2026-07-30", feedUrl: "https://example.com/feed.xml",
+    publishDate: "2026-07-30", feedUrl: "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml",
     listKeysImpl: async () => ["episode-41.json", "episode-42.json"],
     getObjectAsTextImpl: async (_bucket, key) => entries[key],
     fetchImpl: async () => { throw new Error("A verified preview should not need RSS."); },

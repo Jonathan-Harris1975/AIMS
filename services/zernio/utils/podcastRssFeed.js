@@ -58,7 +58,13 @@ export async function fetchLatestPodcastEpisode({
   if (selectedMode(env, "AIMS_PUBLIC_FEED_EGRESS_MODE")) {
     xml = await readSageOwnFeed("podcast", { source: feedUrl, env, fetcher: fetchImpl });
   } else {
-    const response = await fetchImpl(feedUrl, { headers: { accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1" } });
+    if (feedUrl !== "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml") {
+      throw new Error("Unapproved podcast RSS feed identity.");
+    }
+    const response = await fetchImpl("https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml", {
+      headers: { accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1" },
+      redirect: "manual",
+    });
     if (!response.ok) throw new Error("Podcast RSS fetch failed with HTTP " + response.status + ".");
     xml = await response.text();
   }

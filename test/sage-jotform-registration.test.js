@@ -52,7 +52,7 @@ test('explicit apply adds only missing canonical registrations after cohort pref
   assert.deepEqual(result.forms.map(x => x.canonical), [1,1,1,1]);
   assert.deepEqual(f.calls.slice(1,5), ids.map(id => ['GET',id]));
   assert.deepEqual(f.calls.filter(([method]) => method === 'POST').map(x => x[1]), ids.slice(1));
-  assert.ok(Object.values(f.rows).every(urls => urls.includes(legacy) && urls.length === 3));
+  assert.ok(Object.values(f.rows).every(urls => urls.some(url => url === legacy) && urls.length === 3));
   const count = f.calls.filter(([method]) => method === 'POST').length;
   await reconcileSageJotformRegistrations({ ...params, apply: true, fetchImpl: f.fetchImpl });
   assert.equal(f.calls.filter(([method]) => method === 'POST').length, count);
