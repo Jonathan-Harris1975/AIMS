@@ -140,15 +140,6 @@ jobs:
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
         run: npm run koyeb:min-instances:check
-      - name: Run one approved affiliate discovery acceptance pass
-        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Run affiliate discovery acceptance') }}
-        timeout-minutes: 3
-        env:
-          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
-        run: |
-          set -euo pipefail
-          printf -v exec_command 'koyeb services exec %q node -- scripts/runAffiliateDiscoveryAcceptance.js' "$KOYEB_SERVICE"
-          script -q -e -c "$exec_command" /dev/null < /dev/null
       - name: Watch production deployment
         id: production_deployment
         env:
@@ -160,6 +151,15 @@ jobs:
           EXPECTED_DEPLOYMENT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           EXPECTED_DEPLOYMENT_AFTER: ${{ (github.event.workflow_run.event == 'push' && github.event.workflow_run.created_at) || '' }}
         run: python scripts/watch_koyeb_deployment.py
+      - name: Run one approved affiliate discovery acceptance pass
+        if: ${{ github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'Run affiliate discovery acceptance') }}
+        timeout-minutes: 3
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf -v exec_command 'koyeb services exec %q node -- scripts/runAffiliateDiscoveryAcceptance.js' "$KOYEB_SERVICE"
+          script -q -e -c "$exec_command" /dev/null < /dev/null
       - name: Recover the original 11 December podcast once
         if: ${{ github.event_name == 'workflow_run' &&
                 startsWith(github.event.workflow_run.head_commit.message, 'Recover the 11 December podcast once') }}
