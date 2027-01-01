@@ -507,14 +507,31 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
   }
 
   async recordAuditEvent(event) {
+    const fingerprint = event.idempotent ? sha256Hex(JSON.stringify({
+      actor: event.actor, actorRole: event.actorRole, action: event.action, objectType: event.objectType,
+      objectId: event.objectId || null, conversationId: event.conversationId || null, requestId: event.requestId || null,
+      outcome: event.outcome, beforeSha256: event.beforeSha256 || null, afterSha256: event.afterSha256 || null, details: event.details || {},
+    })) : null;
     const readIdempotent = async () => {
       const existing = rows(await this.d1.query(
         "SELECT * FROM comms_hub_audit_events WHERE id = ?", [event.id],
       ))[0];
-      if (!existing) return null;
+      if (!existing) {
+        const marker = rows(await this.d1.query(
+          "SELECT * FROM comms_hub_audit_receipt_dedup WHERE id=?", [event.id],
+        ))[0];
+        if (!marker) return null;
+        if (!fingerprint || marker.fingerprint !== fingerprint) {
+          throw new CommsHubError(409, "audit_idempotency_conflict", "Archived durable audit identity conflicts with a different receipt.");
+        }
+        return { ...event, occurredAt: marker.occurred_at, chainPreviousSha256: marker.chain_previous_sha256,
+          chainSha256: marker.chain_sha256, duplicate: true };
+      }
       if (existing.actor !== event.actor || existing.actor_role !== event.actorRole || existing.action !== event.action ||
           existing.object_type !== event.objectType || existing.object_id !== (event.objectId || null) ||
           existing.conversation_id !== (event.conversationId || null) || existing.outcome !== event.outcome ||
+          existing.request_id !== (event.requestId || null) || existing.before_sha256 !== (event.beforeSha256 || null) ||
+          existing.after_sha256 !== (event.afterSha256 || null) ||
           existing.details_json !== json(event.details || {})) {
         throw new CommsHubError(409, "audit_idempotency_conflict", "Durable audit identity conflicts with a different receipt.");
       }
@@ -524,53 +541,61 @@ export class CommsOperationsRepository extends CommsIdentityArchiveRepository {
       const existing = await readIdempotent();
       if (existing) return existing;
     }
-    const lastResult = await this.d1.query(
-      `SELECT chain_sha256 FROM comms_hub_audit_events ORDER BY occurred_at DESC, id DESC LIMIT 1`
-    );
-    let previous = rows(lastResult)[0]?.chain_sha256 || null;
-    if (!previous) {
-      const checkpoint = await this.d1.query(
-        `SELECT last_chain_sha256
-           FROM comms_hub_audit_archive_segments
-          ORDER BY last_occurred_at DESC, id DESC LIMIT 1`
+    // A D1 statement admits an event only against the currently committed
+    // singleton head; a database trigger advances it in the same transaction.
+    // A bounded retry re-hashes against a fresh head only after a definite CAS miss.
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const heads = rows(await this.d1.query(
+        "SELECT chain_sha256,chain_sequence,started_at FROM comms_hub_audit_forward_head WHERE singleton=1"
+      ));
+      if (heads.length !== 1 || !Number.isSafeInteger(heads[0].chain_sequence) || heads[0].chain_sequence < 0) {
+        throw new CommsHubError(503, "audit_forward_head_unavailable", "Audit append checkpoint is unavailable.");
+      }
+      if (event.idempotent) {
+        const sourceAt = Date.parse(event.idempotencySourceAt || event.occurredAt);
+        const startedAt = Date.parse(heads[0].started_at);
+        if (!Number.isFinite(sourceAt) || !Number.isFinite(startedAt) ||
+            sourceAt <= startedAt || (event.action === "autonomous_reply_sent" && !event.idempotencySourceAt)) {
+          // A legacy receipt may already be in an archive with no lookup
+          // marker. Only an exact retained record may be reused in that case.
+          throw new CommsHubError(409, "audit_legacy_receipt_reconciliation_required", "Legacy audit receipt needs explicit reconciliation; no historical event appended.");
+        }
+      }
+      const previous = heads[0].chain_sha256;
+      if (previous === null ? heads[0].chain_sequence !== 0 : typeof previous !== "string" || !/^[a-f0-9]{64}$/.test(previous)) {
+        throw new CommsHubError(503, "audit_forward_head_invalid", "Audit append checkpoint is malformed.");
+      }
+      const canonical = JSON.stringify({
+        id: event.id, occurredAt: event.occurredAt, actor: event.actor, actorRole: event.actorRole,
+        action: event.action, objectType: event.objectType, objectId: event.objectId || null,
+        conversationId: event.conversationId || null, requestId: event.requestId || null, outcome: event.outcome,
+        beforeSha256: event.beforeSha256 || null, afterSha256: event.afterSha256 || null,
+        details: event.details || {}, previous,
+      });
+      const chainSha256 = sha256Hex(canonical);
+      const inserted = await this.d1.query(
+        `INSERT INTO comms_hub_audit_events
+          (id, occurred_at, actor, actor_role, action, object_type, object_id, conversation_id,
+           request_id, outcome, before_sha256, after_sha256, details_json, chain_previous_sha256, chain_sha256, idempotency_fingerprint)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE EXISTS (SELECT 1 FROM comms_hub_audit_forward_head WHERE singleton=1 AND chain_sha256 IS ? AND chain_sequence = ?)
+            AND NOT EXISTS (SELECT 1 FROM comms_hub_audit_receipt_dedup WHERE id=?)
+         ON CONFLICT(id) DO NOTHING RETURNING id`,
+        [event.id, event.occurredAt, event.actor, event.actorRole, event.action, event.objectType,
+          event.objectId || null, event.conversationId || null, event.requestId || null, event.outcome,
+          event.beforeSha256 || null, event.afterSha256 || null, json(event.details || {}), previous, chainSha256, fingerprint,
+          previous, heads[0].chain_sequence, event.id]
       );
-      previous = rows(checkpoint)[0]?.last_chain_sha256 || null;
-    }
-    const canonical = JSON.stringify({
-      id: event.id,
-      occurredAt: event.occurredAt,
-      actor: event.actor,
-      actorRole: event.actorRole,
-      action: event.action,
-      objectType: event.objectType,
-      objectId: event.objectId || null,
-      conversationId: event.conversationId || null,
-      requestId: event.requestId || null,
-      outcome: event.outcome,
-      beforeSha256: event.beforeSha256 || null,
-      afterSha256: event.afterSha256 || null,
-      details: event.details || {},
-      previous,
-    });
-    const chainSha256 = sha256Hex(canonical);
-    const inserted = await this.d1.query(
-      `INSERT INTO comms_hub_audit_events
-        (id, occurred_at, actor, actor_role, action, object_type, object_id, conversation_id,
-         request_id, outcome, before_sha256, after_sha256, details_json,
-         chain_previous_sha256, chain_sha256)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ${event.idempotent ? "ON CONFLICT(id) DO NOTHING RETURNING id" : ""}`,
-      [event.id, event.occurredAt, event.actor, event.actorRole, event.action, event.objectType,
-        event.objectId || null, event.conversationId || null, event.requestId || null,
-        event.outcome, event.beforeSha256 || null, event.afterSha256 || null,
-        json(event.details || {}), previous, chainSha256]
-    );
-    if (event.idempotent && !rows(inserted).length) {
+      if (rows(inserted)[0]?.id === event.id) return { ...event, chainPreviousSha256: previous, chainSha256 };
       const existing = await readIdempotent();
-      if (!existing) throw new CommsHubError(409, "audit_receipt_unverified", "Durable audit receipt could not be verified.");
-      return existing;
+      if (existing) {
+        if (event.idempotent) return existing;
+        throw new CommsHubError(409, "audit_event_duplicate", "Audit event identity was already used.");
+      }
     }
-    return { ...event, chainPreviousSha256: previous, chainSha256 };
+    throw new CommsHubError(503, "audit_forward_head_contended", "Audit append checkpoint was contended; no event was admitted.", {
+      failureClass: "recoverable", retryable: true,
+    });
   }
 
   async listAuditEvents({ conversationId = "", objectType = "", objectId = "", limit = 200 } = {}) {

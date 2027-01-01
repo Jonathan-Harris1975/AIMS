@@ -39,6 +39,7 @@ export const COMMS_HUB_REQUIRED_MIGRATIONS = Object.freeze([
   "0038_outreach_reply_shadow_observations",
   "0039_intelligence_confidence_candidate_decision",
   "0040_autonomous_delivery_custody",
+  "0041_audit_forward_chain",
 ]);
 
 export default COMMS_HUB_REQUIRED_MIGRATIONS;

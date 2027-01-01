@@ -24,7 +24,7 @@ async function recordAutonomousReplyAudit(context, conversationId, draftId, audi
   }
   return context.auditService.record({
     actor: audit.actor, role: audit.role, action: "autonomous_reply_sent", objectType: "reply_draft",
-    objectId: draftId, conversationId, idempotencyKey: audit.deliveryKey,
+    objectId: draftId, conversationId, idempotencyKey: audit.deliveryKey, idempotencySourceAt: audit.deliveryCompletedAt,
     details: { ...audit.details, policyKey: audit.policyKey, channel: audit.channel, deliveryKey: audit.deliveryKey,
       providerReceiptId: audit.providerReceiptId, deliveryCompletedAt: audit.deliveryCompletedAt, automated: true },
   });

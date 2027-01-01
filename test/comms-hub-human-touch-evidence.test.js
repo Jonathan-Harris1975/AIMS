@@ -61,8 +61,8 @@ test("Exact mature recorded-send cohort counts each conversation once and only r
   correction("tombstoned", "deleted-correction", "2026-12-02T00:00:00.000Z");
   query("INSERT INTO comms_hub_intelligence_subject_tombstones VALUES ('comms_conversation','subject-f','2026-12-20')", []);
   const addNotice = (id, conversation, action, type, actor, at) => query(`INSERT INTO comms_hub_audit_events
-    (id,occurred_at,actor,actor_role,action,object_type,conversation_id,outcome,chain_sha256)
-    VALUES (?, ?, ?, 'admin', ?, ?, ?, 'success', ?)`, [id, at, actor, action, type, conversation, id]);
+    (id,occurred_at,actor,actor_role,action,object_type,conversation_id,outcome,chain_sha256,chain_previous_sha256)
+    VALUES (?, ?, ?, 'admin', ?, ?, ?, 'success', ?, (SELECT chain_sha256 FROM comms_hub_audit_forward_head))`, [id, at, actor, action, type, conversation, id]);
   for (const [id, conv, action] of [
     ["verified-a", "subject-a", "manual_reply"], ["verified-b", "subject-b", "human_takeover"],
     ["verified-b-again", "subject-b", "approval_decision"],

@@ -235,6 +235,7 @@ test("upgrade from migration 0020 preserves communication state and backfills pe
     "0038_outreach_reply_shadow_observations",
     "0039_intelligence_confidence_candidate_decision",
     "0040_autonomous_delivery_custody",
+    "0041_audit_forward_chain",
   ]);
 
   const message = adapter.db.prepare(
@@ -308,6 +309,7 @@ test("attested legacy 0013 checksum does not block forward production migrations
     "0038_outreach_reply_shadow_observations",
     "0039_intelligence_confidence_candidate_decision",
     "0040_autonomous_delivery_custody",
+    "0041_audit_forward_chain",
   ]);
   assert.equal(
     adapter.db.prepare("SELECT checksum FROM comms_hub_schema_migrations WHERE version = ?")
@@ -381,6 +383,7 @@ test("a failed migration is not recorded and a retry resumes from the last commi
     "0038_outreach_reply_shadow_observations",
     "0039_intelligence_confidence_candidate_decision",
     "0040_autonomous_delivery_custody",
+    "0041_audit_forward_chain",
   ]);
 
   const finalPass = await runCommsHubMigrations({ env: migrationEnv(), d1: adapter });
@@ -398,7 +401,7 @@ test("production migration runner restores the missing default autonomy policies
     "0032_intelligence_decision_ledger", "0033_intelligence_attribution_deadlines", "0034_intelligence_subject_deletion_tombstones",
     "0035_intelligence_reflection_reports", "0036_intelligence_confidence_score", "0037_intelligence_governed_lessons",
     "0038_outreach_reply_shadow_observations",
-    "0039_intelligence_confidence_candidate_decision", "0040_autonomous_delivery_custody"]);
+    "0039_intelligence_confidence_candidate_decision", "0040_autonomous_delivery_custody", "0041_audit_forward_chain"]);
   const rows = adapter.db.prepare("SELECT policy_key, status FROM comms_hub_autonomous_reply_policies ORDER BY policy_key").all();
   assert.equal(rows.length, 4);
   assert.equal(rows.every((row) => row.status === "active"), true);

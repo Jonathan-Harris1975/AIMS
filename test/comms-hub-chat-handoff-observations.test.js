@@ -40,8 +40,9 @@ test("Migrated D1 only associates staff takeovers with qualified, mature, non-ov
       VALUES (?,'chat','coginpal','chat','open',?,'sample',?,?,?,?, '{}')`, [id, contactId, `src-${id}`, opened, opened, opened]);
   };
   const audit = (id, conversationId, action, { time = opened, actor = "visitor", role = "external", outcome = "success", details = "{}" } = {}) => query(
-    `INSERT INTO comms_hub_audit_events(id,occurred_at,actor,actor_role,action,object_type,object_id,conversation_id,outcome,details_json,chain_sha256)
-      VALUES (?,?,?,?,?,'conversation',?,?,?,?,?)`, [id, time, actor, role, action, conversationId, conversationId, outcome, details, `hash-${id}`]);
+    `INSERT INTO comms_hub_audit_events(id,occurred_at,actor,actor_role,action,object_type,object_id,conversation_id,outcome,details_json,chain_sha256,chain_previous_sha256)
+      VALUES (?,?,?,?,?,'conversation',?,?,?,?,?,(SELECT chain_sha256 FROM comms_hub_audit_forward_head))`, [
+    id, time, actor, role, action, conversationId, conversationId, outcome, details, `hash-${id}`]);
   const start = (id, action = "chat_takeover_requested", options) => audit(`start-${id}`, id, action, options);
   const takeover = (id, options) => audit(`human-${id}`, id, "chat_takeover_mode_changed",
     { time: accepted, actor: "staff", role: "operator", details: '{"mode":"human"}', ...options });
