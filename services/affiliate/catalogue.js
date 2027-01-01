@@ -105,7 +105,10 @@ export async function affiliateStatus(db) {
   return { ...rows(result)[0], programmes, lastRun, websiteReleaseEnabled: false };
 }
 
-export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID, discoveryEnabled = false, linkGenerationEnabled = true }) {
+export async function runAffiliateSync({
+  db, impact, listBooks, fetchImpl = fetch, now = Date.now, id = randomUUID,
+  discoveryEnabled = false, linkGenerationEnabled = true, discoveryAcceptance = false,
+}) {
   const started = now();
   const runId = id();
   const lease = iso(started + LEASE_MS) + "|" + runId;
@@ -113,7 +116,8 @@ export async function runAffiliateSync({ db, impact, listBooks, fetchImpl = fetc
   const pendingLinks = impact && rows(await db.query(`SELECT course_id FROM affiliate_courses WHERE provider='udemy'
     AND link_status IN ('pending','generating') AND creator_status!='excluded' AND quality_status!='rejected' AND availability_status!='unavailable' LIMIT 1`)).length > 0;
   const paused = impact && Date.parse(await state(db, "impact_paused_until")) > started;
-  if (Date.parse(lastRun) > started - (pendingLinks && !paused ? COOLDOWN_MS : BOOK_INTERVAL_MS)) return { status: "cooldown" };
+  const skipSyncCooldown = discoveryAcceptance && discoveryEnabled && !linkGenerationEnabled && !pendingLinks && !paused;
+  if (!skipSyncCooldown && Date.parse(lastRun) > started - (pendingLinks && !paused ? COOLDOWN_MS : BOOK_INTERVAL_MS)) return { status: "cooldown" };
   const entered = rows(await db.query(`INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('sync_lease',?)
     ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value,updated_at=CURRENT_TIMESTAMP
     WHERE affiliate_sync_state.state_value < ? RETURNING state_value`, [lease, iso(started)]));

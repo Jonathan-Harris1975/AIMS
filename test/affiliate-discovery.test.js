@@ -60,6 +60,20 @@ test("default-off worker leaves new discovery untouched; phase 1 still reconcile
   assert.equal((await discoveryStatus(db)).research_candidates,0);
   assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_ebooks").get().n,8);
 });
+test("one-shot discovery acceptance bypasses only the sync cooldown while keeping discovery and link guards", async()=>{
+  const db=fixture();
+  const {impact,requests}=simulatedClient();
+  await db.query("INSERT INTO affiliate_sync_state(state_key,state_value) VALUES ('last_run',?)",
+    [new Date(NOW-DAY).toISOString()]);
+  const result=await run(db,impact,NOW,{discoveryEnabled:true,linkGenerationEnabled:false,discoveryAcceptance:true});
+  assert.equal(result.status,"completed");
+  assert.equal(result.discovery.status,"bounded_observation_candidates");
+  assert.equal(result.generated,0);
+  assert.equal(requests.length,8);
+  assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM affiliate_courses").get().n,0);
+  assert.equal((await discoveryStatus(db)).research_candidates,6);
+});
+
 test("scheduled entry point uses bounded GETs, new partner snapshots, safe research observations and rotates books",async()=>{
   const db=fixture();
   let {impact,requests}=simulatedClient({items:[item,{...item,Id:"foreign",CampaignId:"99"},

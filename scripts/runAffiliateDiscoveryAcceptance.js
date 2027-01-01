@@ -40,6 +40,7 @@ const result = await runAffiliateSync({
   listBooks: listKdpEbooks,
   discoveryEnabled: true,
   linkGenerationEnabled: false,
+  discoveryAcceptance: true,
   id: randomUUID,
 });
 const safe = {
