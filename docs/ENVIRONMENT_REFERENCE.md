@@ -12,7 +12,7 @@ This inventory makes the runtime configuration contract auditable without duplic
 | --- | --- | --- |
 | `AFFILIATE_D1_DATABASE_ID` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:14<br>services/affiliate/runtime.js:23 |
 | `AFFILIATE_DISCOVERY_ENABLED` | Yes | services/affiliate/runtime.js:22 |
-| `AFFILIATE_SYNC_ENABLED` | Yes | services/affiliate/runtime.js:21 |
+| `AFFILIATE_SYNC_ENABLED` | Yes | scripts/runAffiliateDiscoveryAcceptance.js:11<br>services/affiliate/runtime.js:21 |
 | `AIMS_ALLOW_UNAUTHENTICATED_DEV` | Yes | services/shared/middleware/suiteAuth.js:91 |
 | `AIMS_API_KEY` | Yes | scripts/collectCommsWorkerHealth.js:1<br>scripts/collectPublishingOutcomeEvidence.js:88<br>scripts/recoverDec11Podcast.js:56<br>scripts/recoverWebsiteSeo.js:68<br>server.js:209<br>services/ops/index.js:467<br>+1 more |
 | `AIMS_BUSY_CONCURRENCY_THRESHOLD` | No | services/shared/utils/lifecycle.js:15 |
