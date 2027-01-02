@@ -37,15 +37,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           MANUAL_PHASE: ${{ inputs.phase || '' }}
           SCHEDULE_EXPR: ${{ github.event.schedule || '' }}
+          PRIVATE_DAST_ENABLED: ${{ vars.AIMS_PRIVATE_DAST_ENABLED || 'false' }}
         shell: bash
         run: |
           set -euo pipefail
-          phase=""; workflow=""
+          phase=""; workflow=""; private_scan="false"
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             phase="$MANUAL_PHASE"
             case "$phase" in
               ci) workflow="ci.yml" ;;
-              dast) workflow="dast.yml" ;;
+              dast) workflow="ci.yml"; private_scan="true" ;;
               council) workflow="council.yml" ;;
               *) echo "::error::Unsupported phase $phase"; exit 1 ;;
             esac
@@ -57,7 +58,12 @@ jobs:
               "0 9 * * 6:+0100"|"0 10 * * 6:+0000")
                 phase="ci"; workflow="ci.yml" ;;
               "17 21 1 * *:+0100"|"17 22 1 * *:+0000")
-                phase="dast"; workflow="dast.yml" ;;
+                phase="dast"; workflow="dast.yml"
+                case "$PRIVATE_DAST_ENABLED" in
+                  true) workflow="ci.yml"; private_scan="true" ;;
+                  false) ;;
+                  *) echo "::error::Invalid AIMS private DAST selector"; exit 1 ;;
+                esac ;;
             esac
           fi
           if [ -z "$phase" ]; then
@@ -69,6 +75,7 @@ jobs:
             echo "run=true"
             echo "phase=$phase"
             echo "workflow=$workflow"
+            echo "private_scan=$private_scan"
           } >> "$GITHUB_OUTPUT"
 
       - name: Dispatch phase workflow
@@ -77,15 +84,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           WORKFLOW: ${{ steps.slot.outputs.workflow }}
+          PRIVATE_SCAN: ${{ steps.slot.outputs.private_scan }}
         shell: bash
         run: |
           set -euo pipefail
-          gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
+          if [ "$PRIVATE_SCAN" = true ]; then
+            gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" -f private_security_scan=true
+          else
+            gh workflow run "$WORKFLOW" --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"
+          fi
 
       - name: Record allocated windows
         if: always()
         run: |
           echo "CI: Sat 10:00–Sat 12:30"
-          echo "DAST: monthly on the 1st at 22:00 Europe/London"
+          echo "DAST: monthly on the 1st at 22:00 Europe/London (private isolated scan after owner acceptance)"
           echo "Repository Council: on demand (Run workflow → phase=council)"
           echo "Weekend operating envelope: Friday 20:00 to Monday 04:00 Europe/London"

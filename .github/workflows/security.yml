@@ -35,6 +35,7 @@ jobs:
       - name: Verify automation ownership and Council-freeze lifecycle
         run: |
           python3 .github/scripts/test_autonomy_lifecycle.py
+          python3 .github/scripts/test_emit_lifecycle_evidence.py
           python3 .github/scripts/test_empty_branch_pr.py
           python3 .github/scripts/test_audit_remediation_worker.py
       - name: Repository secret policy scan

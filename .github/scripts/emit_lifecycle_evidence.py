@@ -16,12 +16,15 @@ FINAL = {"GREEN", "RECOVERING", "REVIEW_REQUIRED", "SERVICE_BLOCKED", "UNKNOWN"}
 FIELDS = [
     "repository", "pr_number", "head_sha", "merge_sha", "trigger_actor",
     "ci_gate", "autofix_used", "socket_status", "codeql_status",
-    "gitleaks_status", "trivy_status", "codecov_status", "dast_status",
+    "gitleaks_status", "trivy_status", "codecov_status", "dast_status", "security_coverage_status", "private_api_security",
     "kilo_triggered", "kilo_trigger_reason", "repair_provider", "fallback_used",
     "fallback_reason", "repair_attempts",
     "merged", "deployment_status", "deployed_sha", "deployment_verified",
     "human_hold", "failure_class", "final_state", "started_at", "completed_at",
 ]
+
+STATUS_FIELDS = ("ci_gate", "socket_status", "codeql_status", "gitleaks_status",
+                 "trivy_status", "codecov_status", "security_coverage_status", "deployment_status")
 
 def iso(value: str | None) -> str | None:
     if not value:
@@ -59,6 +62,116 @@ def combine_statuses(values):
     if "running" in values:
         return "running"
     return "pass" if values and all(value == "pass" for value in values) else "unknown"
+
+
+def private_api_security_status(boundary, full_scan, evidence_run_id=None):
+    run_id = str(evidence_run_id) if evidence_run_id is not None else None
+    return {
+        "boundary": boundary if boundary in STATUSES else "unknown",
+        "isolatedFullScan": full_scan if full_scan in STATUSES else "unknown",
+        "evidenceRunId": run_id,
+        "scope": "isolated fixture; not live ingress evidence" if run_id is not None else "not collected",
+    }
+
+
+def empty_private_api_security():
+    return private_api_security_status("unknown", "unknown")
+
+
+def security_coverage_status(dast_status, private_api_security):
+    """Require public DAST or both traceable private checks; never conflate their scope."""
+    if dast_status in {"pass", "fail", "running"}:
+        return dast_status
+    if dast_status != "not_applicable" or not isinstance(private_api_security, dict):
+        return "unknown"
+    boundary = private_api_security.get("boundary", "unknown")
+    scan = private_api_security.get("isolatedFullScan", "unknown")
+    run_id = private_api_security.get("evidenceRunId")
+    if boundary == "pass" and scan == "pass" and not (
+        isinstance(run_id, str) and re.fullmatch(r"[0-9]+", run_id)
+    ):
+        return "unknown"
+    return combine_statuses([boundary, scan])
+
+
+def private_api_evidence_from_runs(target_sha, slug, branch, runs, jobs_for_run):
+    """Read same-SHA CI evidence; a newer failed scan overrides older passes."""
+    if not isinstance(runs, list) or any(not isinstance(row, dict) for row in runs):
+        raise EvidenceUnavailable()
+    rows = [row for row in runs if row.get("head_sha") == target_sha
+            and row.get("head_branch") == branch
+            and isinstance(row.get("head_repository"), dict)
+            and row["head_repository"].get("full_name") == slug
+            and str(row.get("path", "")).split("@", 1)[0] == ".github/workflows/ci.yml"
+            and row.get("name") == "AIMS CI"
+            and row.get("event") == "workflow_dispatch"
+            and row.get("status") == "completed"]
+    rows = sorted(rows, key=lambda row: (int(row.get("run_number") or 0),
+                   int(row.get("run_attempt") or 0), int(row.get("id") or 0)), reverse=True)[:10]
+    latest_observation = None
+    for run in rows:
+        run_id = run.get("id")
+        if not (isinstance(run_id, int) or isinstance(run_id, str) and run_id.isdigit()):
+            raise EvidenceUnavailable()
+        payload = jobs_for_run(run)
+        if not isinstance(payload, dict):
+            raise EvidenceUnavailable()
+        jobs = payload.get("jobs")
+        if not isinstance(jobs, list) or len(jobs) >= 100 or any(not isinstance(job, dict) for job in jobs):
+            raise EvidenceUnavailable()
+        matching = [job for job in jobs if job.get("name") == "docker"
+                    and job.get("head_sha") == target_sha]
+        job = max(matching, key=lambda item: int(item.get("id") or 0), default=None)
+        steps = job.get("steps", []) if job else []
+        if not isinstance(steps, list) or any(not isinstance(item, dict) for item in steps):
+            raise EvidenceUnavailable()
+        scan_step = next((item for item in steps
+            if item.get("name") == "Run isolated AIMS ZAP full scan"), None)
+        scan = result_status(scan_step)
+        # This exact step starts the real API, verifies the authenticated boundary,
+        # then runs isolated ZAP. Only successful overall CI and job outcomes prove both.
+        if scan == "fail":
+            return private_api_security_status("unknown", "fail", run_id)
+        if scan == "pass" and result_status(run) == "pass" and result_status(job) == "pass":
+            return private_api_security_status("pass", "pass", run_id)
+        # An attempted but cancelled/incomplete scan, or a successful step in an
+        # unsuccessful job/run, cannot fall back to an older exact-SHA pass.
+        if scan_step and scan_step.get("conclusion") != "skipped":
+            return private_api_security_status("unknown", "unknown", run_id)
+        # A later normal CI run with no scan or an explicitly skipped scan may
+        # still use older positive same-SHA evidence; the target bytes are identical.
+        if latest_observation is None:
+            latest_observation = private_api_security_status("unknown", "unknown", run_id)
+    return latest_observation or empty_private_api_security()
+
+
+def lifecycle_complete(record):
+    return all(record.get(field) == "pass" for field in STATUS_FIELDS)
+
+
+def lifecycle_final_state(record, fields=None, security_status="unknown"):
+    """Keep lifecycle GREEN fail-closed across public or private security coverage.
+
+    ``fields`` is accepted for callers of the previous signature. The canonical
+    ``STATUS_FIELDS`` tuple is authoritative for every transition so
+    ``lifecycle_complete`` and the persisted ``final_state`` cannot drift;
+    ``dast_status`` is folded into ``security_coverage_status``.
+    """
+    coverage = record.get("security_coverage_status", "unknown")
+    failed = [field for field in STATUS_FIELDS if record.get(field) == "fail"]
+    if security_status == "fail":
+        failed.append("Trivy, Gitleaks and actionlint")
+    record["failed_check"] = ", ".join(failed) or None
+    if failed:
+        record["final_state"] = "SERVICE_BLOCKED"
+        record["failure_class"] = "check_failed"
+    elif all(record.get(field) == "pass" for field in STATUS_FIELDS) and coverage == "pass":
+        record["final_state"] = "GREEN"
+        record["failure_class"] = None
+    elif coverage == "running" or any(record.get(field) == "running" for field in STATUS_FIELDS):
+        record["final_state"] = "RECOVERING"
+        record["failure_class"] = "incomplete_evidence"
+    return record["final_state"]
 
 
 def collect_current_evidence(record):
@@ -153,8 +266,7 @@ def collect_current_evidence(record):
                 statuses.append(result_status(next((item for item in steps if item.get("name") in step), None)))
         return combine_statuses(statuses)
 
-    fields = ("ci_gate", "socket_status", "codeql_status", "gitleaks_status",
-              "trivy_status", "codecov_status", "dast_status", "deployment_status")
+    fields = (*STATUS_FIELDS, "dast_status")
     try:
         repository = read("")
         branch = repository.get("default_branch")
@@ -204,39 +316,46 @@ def collect_current_evidence(record):
             record["deployment_status"] = workflow(deployment[0], branch, deployment[1], artifact=artifact)
         except EvidenceUnavailable:
             record["deployment_status"] = "unknown"
-        try:
-            record["dast_status"] = workflow("dast.yml", branch,
-                ["OWASP ZAP full active scan", "Persist evidence with R2 environment credentials"],
-                step=("Run OWASP ZAP full scan", "Run authorised ZAP full scan"))
-        except EvidenceUnavailable:
-            record["dast_status"] = "unknown"
+        if record["repository"] == "AIMS" and os.environ.get("AIMS_PRIVATE_DAST_ENABLED") == "true":
+            record["dast_status"] = "not_applicable"
+            record["not_applicable_reasons"]["dast_status"] = (
+                "Public-origin DAST retired; exact-main isolated API boundary and ZAP evidence is required."
+            )
+            try:
+                query = urllib.parse.urlencode({"head_sha": record["head_sha"], "branch": branch, "per_page": 100})
+                runs = read(f"/actions/workflows/ci.yml/runs?{query}").get("workflow_runs")
+                if not isinstance(runs, list) or len(runs) >= 100:
+                    raise EvidenceUnavailable()
+                record["private_api_security"] = private_api_evidence_from_runs(
+                    record["head_sha"], slug, branch, runs,
+                    lambda run: read(f"/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"))
+            except EvidenceUnavailable:
+                record["private_api_security"] = empty_private_api_security()
+        elif os.environ.get("AIMS_PRIVATE_DAST_ENABLED", "false") == "false":
+            try:
+                record["dast_status"] = workflow("dast.yml", branch,
+                    ["OWASP ZAP full active scan", "Persist evidence with R2 environment credentials"],
+                    step=("Run OWASP ZAP full scan", "Run authorised ZAP full scan"))
+            except EvidenceUnavailable:
+                record["dast_status"] = "unknown"
         # Recheck after the snapshot so a branch move cannot produce current green evidence.
         if read(head_path).get("sha") != record["head_sha"]:
             for field in fields:
                 record[field] = "unknown"
+            record["private_api_security"] = empty_private_api_security()
             record["failure_class"] = "stale_automation_state"
             return
     except (EvidenceUnavailable, TypeError, KeyError, AttributeError):
         for field in fields:
             record[field] = "unknown"
+        record["private_api_security"] = empty_private_api_security()
         record["failure_class"] = "evidence_unavailable"
         return
     record["completed_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     record["deployed_sha"] = record["head_sha"] if record["deployment_status"] == "pass" else None
     record["deployment_verified"] = record["deployment_status"] == "pass"
-    failed = [field for field in fields if record[field] == "fail"]
-    if security_status == "fail":
-        failed.append("Trivy, Gitleaks and actionlint")
-    record["failed_check"] = ", ".join(failed) or None
-    if failed:
-        record["final_state"] = "SERVICE_BLOCKED"
-        record["failure_class"] = "check_failed"
-    elif all(record[field] == "pass" for field in fields):
-        record["final_state"] = "GREEN"
-        record["failure_class"] = None
-    elif any(record[field] == "running" for field in fields):
-        record["final_state"] = "RECOVERING"
-        record["failure_class"] = "incomplete_evidence"
+    record["security_coverage_status"] = security_coverage_status(record["dast_status"], record["private_api_security"])
+    lifecycle_final_state(record, security_status=security_status)
 
 
 def main() -> None:
@@ -272,6 +391,8 @@ def main() -> None:
         trivy_status="unknown",
         codecov_status="unknown",
         dast_status="unknown",
+        security_coverage_status="unknown",
+        private_api_security=empty_private_api_security(),
         kilo_triggered=None,
         kilo_trigger_reason=None,
         repair_provider=None,
@@ -303,10 +424,7 @@ def main() -> None:
     args.output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({"record": "written", "repository": args.repository,
                       "final_state": record["final_state"],
-                      "complete": all(record[field] == "pass" for field in (
-                          "ci_gate", "socket_status", "codeql_status", "gitleaks_status",
-                          "trivy_status", "codecov_status", "dast_status", "deployment_status",
-                      ))}))
+                      "complete": lifecycle_complete(record)}))
 
 
 if __name__ == "__main__":
