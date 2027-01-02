@@ -1,5 +1,5 @@
-const UPSTREAM_ORIGIN = "https://zeroth-kara-jonathanharris-3296ed37.koyeb.app";
-const CONFIRM_PATH = /^\/newsletter\/confirm\/[A-Za-z0-9_-]{43}$/;
+const UPSTREAM_ORIGIN = "https://aims.sage.binding.internal/ingress/aims/newsletter";
+const CONFIRM_PATH = /^\/newsletter\/(?:confirm|unsubscribe)\/[A-Za-z0-9_-]{43}$/;
 const SOURCE_SHA_PATTERN = /^[0-9a-f]{40}$/;
 
 function log(outcome, status, fields = {}) {
@@ -58,24 +58,35 @@ export default {
       });
     }
 
-    const upstream = new URL(UPSTREAM_ORIGIN);
-    upstream.pathname = incoming.pathname;
-    upstream.search = incoming.search;
+    if (request.method === "HEAD") return new Response(null, { status: 204, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 
-    const headers = new Headers(request.headers);
-    headers.delete("host");
+    const token = env?.AIMS_NEWSLETTER_SAGE_BINDING_TOKEN;
+    if (!/^[A-Za-z0-9_-]{43,128}$/.test(token || "") || typeof env?.AIMS_SAGE?.fetch !== "function") {
+      return new Response("Upstream unavailable", { status: 503, headers: { "cache-control": "no-store" } });
+    }
+    // Keep the original token path only. Never forward visitor credentials,
+    // referrers, tracking query strings or arbitrary headers to the private role.
+    const upstream = UPSTREAM_ORIGIN + incoming.pathname;
+    const headers = new Headers({ "x-sage-aims-newsletter-binding-token": token, accept: "text/html" });
 
     try {
-      const response = await fetch(new Request(upstream.href, {
+      const response = await env.AIMS_SAGE.fetch(new Request(upstream, {
         method: request.method,
         headers,
         redirect: "manual",
       }));
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => {});
+        return new Response("Upstream unavailable", { status: 502, headers: { "cache-control": "no-store" } });
+      }
       log("forwarded", response.status, {
         method: request.method,
         upstream_status: response.status,
       });
-      return response;
+      const safe = new Headers({ "cache-control": "no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" });
+      const type = response.headers.get("content-type");
+      if (type) safe.set("content-type", type);
+      return new Response(response.body, { status: response.status, headers: safe });
     } catch {
       // Do not log exception text; platform errors can include the confirmation URL.
       log("upstream_error", 502, { method: request.method });

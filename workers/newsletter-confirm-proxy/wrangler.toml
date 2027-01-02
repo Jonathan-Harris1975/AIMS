@@ -20,3 +20,8 @@ enabled = false
 [[routes]]
 pattern = "confirm.jonathan-harris.online"
 custom_domain = true
+
+# Dedicated internal role; no public-origin fallback.
+[[services]]
+binding = "AIMS_SAGE"
+service = "aims-sage"

@@ -1,4 +1,5 @@
 import { fetchWithTimeout } from '../../shared/http-client.js';
+import { readSageGithub, selectedMode } from '../../shared/sage-read-egress.js';
 
 export const MAINTENANCE_REPOSITORIES = Object.freeze([
   'AIMS', 'MAST', 'jonathan-harris-website', 'RAMS', 'IRS', 'HIVE-UI', 'HIVE', 'AIMS-UI',
@@ -9,11 +10,15 @@ const MAINTENANCE_WORKFLOWS = new Set([
 ]);
 let busyCache = null;
 export async function checkWeekendMaintenance({ fetcher = fetchWithTimeout, now = new Date(),
-  token = String(process.env.GITHUB_TOKEN_WEBSITE_AUDITS || "").trim() } = {}) {
+  token = String(process.env.GITHUB_TOKEN_WEBSITE_AUDITS || "").trim(), env = process.env } = {}) {
   // Cache only busy results, never a clearance. Bounds unauthenticated GitHub reads on recovery ticks.
   if (fetcher === fetchWithTimeout && busyCache?.until > now.getTime()) return busyCache.result;
   const checks = await Promise.all(MAINTENANCE_REPOSITORIES.map(async repository => {
     try {
+      let data;
+      if (selectedMode(env, "AIMS_GITHUB_READ_EGRESS_MODE")) {
+        data = await readSageGithub("maintenance", { repository, env, fetcher });
+      } else {
       let response = await fetcher(`https://api.github.com/repos/Jonathan-Harris1975/${repository}/actions/runs?status=in_progress&per_page=100`, {
         timeout: 10000, headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
@@ -24,7 +29,8 @@ export async function checkWeekendMaintenance({ fetcher = fetchWithTimeout, now 
         });
       }
       if (!response.ok) throw new Error(`GitHub HTTP ${response.status}`);
-      const data = await response.json();
+      data = await response.json();
+      }
       if (!Array.isArray(data.workflow_runs) || data.total_count > 100) throw new Error('Incomplete GitHub workflow evidence');
       return { repository, ok: true, busy: data.workflow_runs.filter(run =>
         MAINTENANCE_WORKFLOWS.has(String(run.path || '').split('/').pop())

@@ -8,6 +8,7 @@ import {
 } from "../../services/shared/utils/requestSchemas.js";
 import { completeAuditRun, getAuditJob, startAuditRun } from "../utils/orchestrator.js";
 import { requireAuditCallbackAuth } from "../utils/callbackAuth.js";
+import { auditPublicStatusUrl } from "../utils/auditPublicStatusUrl.js";
 import {
   flushDigitalGrowthAnalysisJobs,
   getDigitalGrowthAnalysisJobFresh,
@@ -40,9 +41,9 @@ router.post("/run", requestDedupe("audits:digital-growth:run"), asyncRoute(async
 router.post("/analysis", requireAuditCallbackAuth, asyncRoute(async (req, res) => {
   const parsed = validateBody(auditAnalysisBodySchema, req.body);
   if (!parsed.ok) return res.status(400).json({ ok: false, error: parsed.error });
+  const statusUrl = auditPublicStatusUrl(req, AUDIT_TYPE, parsed.data.sessionId);
   const job = await startDigitalGrowthAnalysisJob({ ...parsed.data, auditType: AUDIT_TYPE });
   const durableState = await flushDigitalGrowthAnalysisJobs();
-  const statusUrl = `${req.protocol}://${req.get("host")}/audits/digital-growth/analysis/${encodeURIComponent(parsed.data.sessionId)}`;
   info("audit.digital-growth.analysis.accepted", { sessionId: parsed.data.sessionId, status: job.status, statusUrl });
   return res.status(202).json({ ok: true, auditType: AUDIT_TYPE, sessionId: parsed.data.sessionId, status: job.status, statusUrl, durableState, job });
 }));

@@ -7,6 +7,7 @@
 // then scheduled through the normal Zernio posting path in
 // socialScheduler.js. Public and origin reads never rewrite the feed.
 import Parser from "rss-parser";
+import { readSageOwnFeed, selectedMode } from "../../shared/sage-read-egress.js";
 import { getObjectAsText } from "../../shared/utils/r2-client.js";
 import { buildSocialBlogRssXml } from "../../blog/social/publishSocialBlogRssFeed.js";
 import { fetchWithTimeout } from "../../shared/http-client.js";
@@ -86,6 +87,10 @@ export async function fetchBlogRssItems({ timeoutMs, cacheBustKey = "" } = {}) {
   const requestUrl = new URL(url);
   if (trim(cacheBustKey)) requestUrl.searchParams.set("_aims", trim(cacheBustKey));
 
+  if (selectedMode(process.env, "AIMS_PUBLIC_FEED_EGRESS_MODE")) {
+    const xml = await readSageOwnFeed("social_blog", { source: url, cacheBustKey: trim(cacheBustKey), fetcher: fetchWithTimeout });
+    return parseBlogRssXml(xml, url);
+  }
   const response = await fetchWithTimeout(requestUrl, {
     timeout,
     cache: "no-store",

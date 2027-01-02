@@ -38,7 +38,7 @@ def enabled(defaults, key):
 
 
 def production_monitor_config(defaults):
-    base = (defaults.get('APP_URL') or defaults.get('COMMS_HUB_PUBLIC_BASE_URL') or '').strip().rstrip('/')
+    base = (defaults.get('COMMS_HUB_PUBLIC_BASE_URL') or defaults.get('APP_URL') or '').strip().rstrip('/')
     parsed = urllib.parse.urlsplit(base)
     if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise ValueError('Invalid production APP_URL')
@@ -421,11 +421,12 @@ def main():
     else:
         failure = (check_health_file(health_file, expected, now, expected_revision, recovery_evidence,
                                     diagnostics_out=failure_evidence) if health_file
+                   else 'health_probe_failed' if url.startswith('https://sage.jonathan-harris.online/v1/ingress/aims/')
                    else check_health(url, os.getenv('AIMS_API_KEY', ''), expected, now,
                                      expected_revision=expected_revision, evidence_out=recovery_evidence))
     alert_url = os.getenv('OPS_ALERT_WEBHOOK_URL', '')
     webhook_independent = bool(alert_url and os.getenv('OPS_ALERT_WEBHOOK_TOKEN') and urllib.parse.urlsplit(alert_url).scheme == 'https'
-                               and urllib.parse.urlsplit(alert_url).netloc != urllib.parse.urlsplit(url).netloc)
+                               and (probe_outcome or health_file or urllib.parse.urlsplit(alert_url).netloc != urllib.parse.urlsplit(url).netloc))
     state = advance_incident(state, failure, now, lambda event: webhook_independent and send_event(event),
                              recovery_evidence if not failure else None,
                              incident_scope={'service': 'AIMS Comms Hub',

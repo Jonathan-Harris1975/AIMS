@@ -95,3 +95,23 @@ test('test recovery skips a recorded confirmation and rejects ambiguous or absen
     await assert.rejects(replayNewsletterTest({ ...args, submissions }), { code: 'newsletter_test_submission_not_unique' });
   }
 });
+
+test('SAGE callback registration preserves prefix, demands scoped health auth and never forwards it to Jotform', async () => {
+  const baseUrl = 'https://sage.jonathan-harris.online/v1/ingress/aims';
+  const healthToken = 'H'.repeat(43);
+  const params = { baseUrl, formId: '123', apiBaseUrl: 'https://api.jotform.example', apiKey: 'provider-key' };
+  await assert.rejects(reconcileNewsletterWebhook({ ...params, fetchImpl: async () => { throw new Error('unexpected request'); } }), { code: 'newsletter_health_token_missing' });
+  const calls = [];
+  const result = await reconcileNewsletterWebhook({ ...params, healthToken, fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    if (url === baseUrl + '/comms-hub/health') {
+      assert.equal(init.headers.authorization, 'Bearer ' + healthToken);
+      return Response.json({ ok: true, service: 'comms-hub' });
+    }
+    assert.equal(init.headers.authorization, undefined);
+    assert.equal(init.headers.APIKEY, 'provider-key');
+    return Response.json({ responseCode: 200, content: { existing: baseUrl + '/comms-hub/intake/jotform' } });
+  } });
+  assert.deepEqual(result, { ok: true, status: 'already_registered' });
+  assert.equal(calls.length, 2);
+});

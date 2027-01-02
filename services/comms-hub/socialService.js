@@ -5,6 +5,8 @@ import { executeSocialAction } from './socialActionsService.js';
 import { humanContactOffer, humanContactRequested, humanHandoffStatus, notifyHumanHandoff } from './humanContactService.js';
 import { safeErrorLog } from './domain/redaction.js';
 import { scheduleInboundConversationAutomation } from './inboundAutomationService.js';
+import { SAGE_AIMS_PUBLIC_BASE } from "../../config/aimsIngressContract.js";
+import { inspectZernioRegistration } from "./domain/sageZernioRegistration.js";
 import { log } from '../../logger.js';
 
 function text(value) {
@@ -536,10 +538,25 @@ export async function reconcileZernioWebhook({ family, context }) {
 
   const url = `${context.config.publicBaseUrl}/comms-hub/intake/zernio/${family}`;
   const events = zernioWebhookEventsForFamily(family).filter((event) => event !== "webhook.test");
+  const sageTarget = context.config.publicBaseUrl === SAGE_AIMS_PUBLIC_BASE;
+  if (context.config.sagePrivateIngressEnabled && !sageTarget) {
+    throw new CommsHubError(503, "zernio_registration_origin_invalid", "Selected SAGE ingress requires its exact canonical origin.");
+  }
   const listing = await client.listWebhooks();
   const webhooks = Array.isArray(listing?.webhooks) ? listing.webhooks : [];
-  const existing = webhooks.find((entry) => text(entry?.name) === familyConfig.webhookName)
-    || webhooks.find((entry) => text(entry?.url) === url);
+  let existing, unrelatedBefore;
+  if (sageTarget || context.config.sagePrivateIngressEnabled) {
+    const { candidate, projection, unrelated } = inspectZernioRegistration(family, listing);
+    unrelatedBefore = unrelated;
+    if (!context.config.sagePrivateIngressEnabled) return { family, operation: "held_pending_sage_cutover", registrationPlan: projection };
+    if (projection.ambiguous || familyConfig.webhookName !== projection.name) {
+      throw new CommsHubError(409, "zernio_registration_ambiguous", "Named Zernio registration requires operator review before cutover.");
+    }
+    existing = candidate;
+  } else {
+    existing = webhooks.find((entry) => text(entry?.name) === familyConfig.webhookName)
+      || webhooks.find((entry) => text(entry?.url) === url);
+  }
 
   const desired = {
     name: familyConfig.webhookName,
@@ -548,6 +565,17 @@ export async function reconcileZernioWebhook({ family, context }) {
     events,
     isActive: true,
   };
+  if (sageTarget && context.config.sagePrivateIngressEnabled) {
+    if (existing) await client.updateWebhook({ _id: existing._id || existing.id, ...desired });
+    else await client.createWebhook(desired);
+    const verified = inspectZernioRegistration(family, await client.listWebhooks());
+    const receipt = verified.projection;
+    if (receipt.ambiguous || receipt.sageCanonicalCount !== 1 || receipt.oldCanonicalCount !== 0 || !receipt.namedActive ||
+        JSON.stringify(verified.unrelated) !== JSON.stringify(unrelatedBefore)) {
+      throw new CommsHubError(409, "zernio_registration_readback_required", "Zernio SAGE registration must be reconciled before another mutation.");
+    }
+    return { family, operation: existing ? "updated" : "created", registrationReceipt: receipt };
+  }
   if (!existing) {
     const created = await client.createWebhook(desired);
     return { family, operation: "created", webhook: created?.webhook || null, desired: { name: desired.name, url, events } };

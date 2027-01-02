@@ -1,4 +1,5 @@
 import Parser from "rss-parser";
+import { readSageOwnFeed, selectedMode } from "../../shared/sage-read-egress.js";
 
 const parser = new Parser({
   customFields: { item: [["itunes:episode", "episodeNumber"], ["itunes:summary", "itunesSummary"], ["itunes:image", "itunesImage"], ["content:encoded", "contentEncoded"]] },
@@ -50,11 +51,24 @@ export async function fetchLatestPodcastEpisode({
   feedUrl = process.env.ZERNIO_PODCAST_RSS_FEED_URL || process.env.PODCAST_RSS_FEED_URL || "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml",
   fetchImpl = globalThis.fetch,
   beforeDate = null,
+  env = process.env,
 } = {}) {
   if (typeof fetchImpl !== "function") throw new Error("Podcast RSS fetch requires fetch.");
-  const response = await fetchImpl(feedUrl, { headers: { accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1" } });
-  if (!response.ok) throw new Error("Podcast RSS fetch failed with HTTP " + response.status + ".");
-  const feed = await parser.parseString(await response.text());
+  let xml;
+  if (selectedMode(env, "AIMS_PUBLIC_FEED_EGRESS_MODE")) {
+    xml = await readSageOwnFeed("podcast", { source: feedUrl, env, fetcher: fetchImpl });
+  } else {
+    if (feedUrl !== "https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml") {
+      throw new Error("Unapproved podcast RSS feed identity.");
+    }
+    const response = await fetchImpl("https://podcast-rss-feeds.jonathan-harris.online/turing-torch.xml", {
+      headers: { accept: "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.1" },
+      redirect: "manual",
+    });
+    if (!response.ok) throw new Error("Podcast RSS fetch failed with HTTP " + response.status + ".");
+    xml = await response.text();
+  }
+  const feed = await parser.parseString(xml);
   const items = Array.isArray(feed.items) ? feed.items : [];
   const cutoff = beforeDate ? Date.parse(beforeDate + "T00:00:00Z") : Infinity;
   const episode = items.map((item) => ({

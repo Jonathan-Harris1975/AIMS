@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getWebsiteAuditPolicy } from "./websiteAuditPolicy.js";
+import { readSageGithub, selectedMode } from "../../services/shared/sage-read-egress.js";
 
 const ISSUE_URL = "https://github.com/Jonathan-Harris1975/jonathan-harris-website/issues/170";
 const ISSUE_API = "https://api.github.com/repos/Jonathan-Harris1975/jonathan-harris-website/issues/170";
@@ -21,11 +22,16 @@ export function extractIssue170Checklist(body) {
 }
 
 async function fetchIssue170(fetchImpl, token) {
+  let payload;
+  if (selectedMode(process.env, "AIMS_GITHUB_READ_EGRESS_MODE")) {
+    payload = await readSageGithub("issue170", { fetcher: fetchImpl });
+  } else {
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "aims-monthly-website-audit", "X-GitHub-Api-Version": "2022-11-28" };
   if (token) headers.Authorization = "Bearer " + token;
   const response = await fetchImpl(ISSUE_API, { headers, signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error("github-issue-http-" + response.status);
-  const payload = await response.json();
+  payload = await response.json();
+  }
   if (payload?.number !== 170 || typeof payload.body !== "string") throw new Error("github-issue-invalid");
   return { checked: extractIssue170Checklist(payload.body), state: payload.state, updatedAt: payload.updated_at || null };
 }
