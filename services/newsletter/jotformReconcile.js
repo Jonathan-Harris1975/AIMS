@@ -11,14 +11,17 @@ export function newsletterRepairScope(args) {
   return { replayOnly, email, date };
 }
 
-export async function reconcileNewsletterWebhook({ baseUrl, formId, apiBaseUrl, apiKey, fetchImpl = fetch }) {
+export async function reconcileNewsletterWebhook({ baseUrl, formId, apiBaseUrl, apiKey, healthToken, fetchImpl = fetch }) {
   const base = new URL(baseUrl);
-  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || !['', '/'].includes(base.pathname)) {
+  const sage = base.href === 'https://sage.jonathan-harris.online/v1/ingress/aims';
+  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash || (!sage && !['', '/'].includes(base.pathname))) {
     throw failure('newsletter_target_invalid');
   }
-  const target = new URL('/comms-hub/intake/jotform', base.origin);
-  const health = await fetchImpl(new URL('/comms-hub/health', base.origin).href, {
+  if (sage && !/^[A-Za-z0-9_-]{43,128}$/.test(healthToken || '')) throw failure('newsletter_health_token_missing');
+  const target = new URL((sage ? base.href : base.origin) + '/comms-hub/intake/jotform');
+  const health = await fetchImpl((sage ? base.href : base.origin) + '/comms-hub/health', {
     method: 'GET', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    ...(sage ? { headers: { authorization: `Bearer ${healthToken}` } } : {}),
   });
   const state = await health.json();
   if (!health.ok || state.ok !== true || state.service !== 'comms-hub') throw failure('newsletter_target_not_ready');

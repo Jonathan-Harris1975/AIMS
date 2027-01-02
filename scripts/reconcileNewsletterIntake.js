@@ -16,7 +16,7 @@ try {
   const formId = NEWSLETTER_JOTFORM_FORM_ID;
   const report = {};
   if (!replayOnly) report.registration = await reconcileNewsletterWebhook({ baseUrl: config.publicBaseUrl, formId,
-    apiBaseUrl: config.jotformApiBaseUrl, apiKey: config.jotformApiKey });
+    apiBaseUrl: config.jotformApiBaseUrl, apiKey: config.jotformApiKey, healthToken: process.env.AIMS_SAGE_HEALTH_TOKEN });
   if (email && date) {
     const query = new URLSearchParams({ limit: '100', filter: JSON.stringify({ 'created_at:gt': `${date} 00:00:00`, 'created_at:lt': `${date} 23:59:59` }) });
     const response = await fetch(`${config.jotformApiBaseUrl}/form/${formId}/submissions?${query}`, {

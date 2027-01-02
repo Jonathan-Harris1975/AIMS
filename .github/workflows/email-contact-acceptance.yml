@@ -33,14 +33,17 @@ jobs:
       - name: Contact routing, contextual accuracy and business hours
         run: node --test --test-concurrency=1 --test-timeout=60000 test/comms-hub-smart-response-forms.test.js test/comms-hub-smart-context.test.js test/comms-hub-business-hours-contact.test.js test/comms-hub-phase1-domain.test.js test/comms-hub-content-automation.test.js test/comms-autonomy-newsletter-verification.test.js
       - name: Deployed email and contact capability checks
+        env:
+          AIMS_SAGE_HEALTH_TOKEN: ${{ secrets.AIMS_SAGE_HEALTH_TOKEN }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
           const config = readFileSync('config/production.defaults.env', 'utf8');
           const origin = new URL(config.match(/^COMMS_HUB_PUBLIC_BASE_URL=(.+)$/m)[1].trim());
-          assert.equal(origin.protocol, 'https:');
-          const response = await fetch(new URL('/comms-hub/health', origin), { redirect: 'error', signal: AbortSignal.timeout(20000) });
+          assert.equal(origin.href, 'https://sage.jonathan-harris.online/v1/ingress/aims');
+          assert.ok(process.env.AIMS_SAGE_HEALTH_TOKEN, 'Scoped SAGE health credential required');
+          const response = await fetch(new URL(origin.href + '/comms-hub/health'), { redirect: 'error', signal: AbortSignal.timeout(20000), headers: { authorization: 'Bearer ' + process.env.AIMS_SAGE_HEALTH_TOKEN } });
           assert.equal(response.status, 200);
           const body = await response.json();
           assert.equal(body.service, 'comms-hub');

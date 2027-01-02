@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      private_security_scan:
+        description: Run isolated full AIMS security scan without production access
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -62,7 +68,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2
@@ -100,6 +106,13 @@ jobs:
           exit-code: '1'
           severity: CRITICAL,HIGH
           scanners: vuln,secret
+      - name: Run isolated AIMS ZAP full scan
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.private_security_scan == true) ||
+          (github.event_name == 'pull_request' &&
+           github.event.pull_request.head.repo.full_name == github.repository &&
+           github.event.pull_request.head.ref == 'feat/aims-private-security-acceptance-20270102')
+        run: bash scripts/verify_isolated_aims_zap.sh
   headroom:
     name: Build and scan Headroom companion image
     # GitHub's ubuntu-26.04 migration currently has Ubuntu mirror/network failures.

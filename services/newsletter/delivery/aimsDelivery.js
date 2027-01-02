@@ -7,6 +7,7 @@ import { listEligibleSubscribers, getAudienceReadiness, createUnsubscribeToken }
 import { buildIssueKeyPrefix, findLatestIssueSessionId, recordCampaignDelivery, readCampaignDelivery } from "../engine/storage.js";
 import { getObjectAsText } from "../../shared/utils/r2-client.js";
 import { getNewsletterProfile } from "../config/profiles.js";
+import { trustedNewsletterBase } from "../confirmationDelivery.js";
 
 function runtime() {
   const config = loadCommsHubConfig(process.env, { requireEnabled: true });
@@ -28,8 +29,11 @@ export function issueDeliveryDue(metadata = {}, now = new Date()) {
   return Number.isFinite(scheduled) && scheduled <= now.getTime();
 }
 
-function publicBaseUrl() {
-  return String(process.env.COMMS_HUB_PUBLIC_BASE_URL || "").replace(/\/$/, "");
+export function newsletterUnsubscribeBase(env = process.env) {
+  const production = String(env.NODE_ENV || "").toLowerCase() === "production";
+  const value = trustedNewsletterBase(env.NEWSLETTER_CONFIRMATION_BASE_URL || (!production && env.COMMS_HUB_PUBLIC_BASE_URL));
+  if (production && value !== "https://confirm.jonathan-harris.online") throw new Error("Newsletter unsubscribe origin must be the branded confirmation origin");
+  return value;
 }
 
 function withUnsubscribe(html, url) {
@@ -73,7 +77,7 @@ async function sendIssueToRecipient({ profile, sessionId, recipient, buildResult
   let acceptedByProvider = false;
   try {
     const unsubscribeToken = await createUnsubscribeToken(recipient.id, profile.id, { d1 });
-    const unsubscribeUrl = `${publicBaseUrl()}/newsletter/unsubscribe/${encodeURIComponent(unsubscribeToken)}`;
+    const unsubscribeUrl = `${newsletterUnsubscribeBase()}/newsletter/unsubscribe/${encodeURIComponent(unsubscribeToken)}`;
     const result = await mail.sendMessage({
       to: [recipient.email],
       requestDeliveryStatus: true,

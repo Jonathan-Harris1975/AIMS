@@ -47,16 +47,18 @@ export class CommsHubWebhookReconcileWorker {
           });
         }
       }
-      const succeeded = Object.keys(results);
+      const held = Object.keys(results).filter(family => results[family]?.operation === "held_pending_sage_cutover");
+      const succeeded = Object.keys(results).filter(family => !held.includes(family));
       const failed = Object.keys(failures);
-      await this.writeLog(failed.length ? "warn" : "info", "commsHub.webhooks.reconciled", {
+      await this.writeLog(failed.length || held.length ? "warn" : "info", "commsHub.webhooks.reconciled", {
         workerId: this.workerId,
         families,
         succeeded,
         failed,
+        ...(held.length ? { held } : {}),
         operations: Object.fromEntries(Object.entries(results).map(([family, item]) => [family, item?.operation || "unknown"])),
       });
-      return { skipped: false, enabledFamilies: families, families: results, failures, succeeded, failed };
+      return { skipped: false, enabledFamilies: families, families: results, failures, succeeded, failed, ...(held.length ? { held } : {}) };
     } finally {
       this.running = false;
     }

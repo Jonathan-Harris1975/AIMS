@@ -1,5 +1,6 @@
 import { PARAMETER_REGISTRY } from "../shared/intelligence/parameterRegistry.js";
 import { CommsHubError } from "./errors.js";
+import { assertAimsIngressContract } from "../../config/aimsIngressContract.js";
 
 export const COMMS_HUB_FORM_ROUTES = Object.freeze({
   "262733359026055": Object.freeze({
@@ -350,6 +351,7 @@ export function getCommsHubReadiness(env = process.env) {
 }
 
 export function loadCommsHubConfig(env = process.env, { requireEnabled = false } = {}) {
+  assertAimsIngressContract(env);
   const readiness = getCommsHubReadiness(env);
   if (requireEnabled && !readiness.enabled) {
     throw new CommsHubError(503, "comms_hub_disabled", "Comms Hub is disabled.", {
@@ -505,6 +507,7 @@ export function loadCommsHubConfig(env = process.env, { requireEnabled = false }
     zernioApiBaseUrl: normaliseBaseUrl(env.ZERNIO_API_BASE_URL, "https://zernio.com/api/v1"),
     zernioFamilies: Object.freeze(zernioFamilies),
     publicBaseUrl: normaliseBaseUrl(env.COMMS_HUB_PUBLIC_BASE_URL, ""),
+    sagePrivateIngressEnabled: env.AIMS_SAGE_PRIVATE_INGRESS_ENABLED === "true",
     r2BucketAlias: "commsHub",
     r2BucketName: usableEnvValue(env.R2_BUCKET_COMMS_HUB) || "comms-hub",
     r2PrivateBucketName: usableEnvValue(env.R2_BUCKET_COMMS_HUB_PRIVATE),
