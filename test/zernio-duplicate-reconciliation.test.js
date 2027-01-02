@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 
+import { DEFAULT_TIMEZONE } from "../services/zernio/utils/config.js";
+import { toScheduledDateTime, zonedDateString } from "../services/zernio/utils/date.js";
+
 const ORIGINAL_ENV = { ...process.env };
 
 function restoreEnv() {
@@ -14,15 +17,20 @@ function restoreEnv() {
 test.afterEach(restoreEnv);
 
 test("Zernio reconciles a documented 409 duplicate only after verifying the existing post", async (t) => {
+  // Keep the slot in the future. The scheduler deliberately recovers a past
+  // slot to a new time, which would make the existing post's original
+  // timestamp no longer match the requested slot and reject reconciliation.
+  const scheduledSlot = toScheduledDateTime(
+    zonedDateString(new Date(Date.now() + 48 * 60 * 60 * 1000), DEFAULT_TIMEZONE),
+    "12:00",
+  );
+  const scheduledSlotIso = `${scheduledSlot.replace(" ", "T")}:00`;
+  const idempotencySeed = `podcast:thursday-promo|${scheduledSlot}|general|all`;
   const postBodies = [];
-  // A fixed calendar slot becomes past-due and exercises a different
-  // scheduling lane; keep this duplicate fixture safely in the future.
-  const slot = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16);
-  const scheduledDateTime = slot.replace("T", " ");
   const existingPost = {
     _id: "post_existing_409",
     status: "scheduled",
-    scheduledFor: slot + ":00",
+    scheduledFor: scheduledSlotIso,
     content: "The same generated post is already queued.",
     mediaItems: [{ type: "image", url: "https://images.jonathan-harris.online/zernio/generated.png" }],
     platforms: [
@@ -96,13 +104,13 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
       content: existingPost.content,
       imageUrl: existingPost.mediaItems[0].url,
     },
-    scheduledDateTime,
+    scheduledDateTime: scheduledSlot,
     profileName: "General",
     accountId: "ALL",
     dryRun: false,
     apiKey: "test-key",
     laneKey: "podcast-thursday-promo",
-    idempotencySeed: `podcast:thursday-promo|${scheduledDateTime}|general|all`,
+    idempotencySeed,
   });
 
   assert.equal(postBodies.length, 1);
@@ -119,13 +127,13 @@ test("Zernio reconciles a documented 409 duplicate only after verifying the exis
   try {
     await scheduleToZernio({
       post: { content: existingPost.content, imageUrl: existingPost.mediaItems[0].url },
-      scheduledDateTime,
+      scheduledDateTime: scheduledSlot,
       profileName: "General",
       accountId: "ALL",
       dryRun: false,
       apiKey: "test-key",
       laneKey: "podcast-thursday-promo",
-      idempotencySeed: `podcast:thursday-promo|${scheduledDateTime}|general|all`,
+      idempotencySeed,
     });
   } catch (error) {
     rejected = error;
