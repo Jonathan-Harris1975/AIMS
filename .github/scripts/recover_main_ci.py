@@ -236,7 +236,14 @@ def missing_downstream(sha, inventory):
     latest = [max(rows, key=lambda row: row["id"]) for rows in inventory.values()]
     if any(row.get("status") != "completed" or row.get("conclusion") != "success" for row in latest):
         return False
-    if recorded_runs(workflow, sha, downstream=True):
+    downstream_runs = recorded_runs(workflow, sha, downstream=True)
+    if downstream_runs:
+        # A skipped automatic consumer did not execute. This version has no
+        # reviewed direct verification path; do not re-emit production CI merely
+        # because the consumer was skipped.
+        if all(row.get("event") == "workflow_run" and row.get("status") == "completed"
+               and row.get("conclusion") == "skipped" for row in downstream_runs):
+            print(f"Main {sha}: only skipped automatic deployment records; exact verification remains held")
         return False
     # Give the native workflow_run consumer time to appear. Existing schedules
     # reconcile later; no polling loop or fresh schedule is introduced.
