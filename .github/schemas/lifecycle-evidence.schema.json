@@ -43,7 +43,9 @@
     "proposed_solution",
     "repair_prompt",
     "risk_impact",
-    "repository_slug"
+    "repository_slug",
+    "private_api_security",
+    "security_coverage_status"
   ],
   "properties": {
     "repository": {
@@ -370,6 +372,110 @@
           "type": "string"
         }
       }
+    },
+    "private_api_security": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "boundary",
+        "isolatedFullScan",
+        "evidenceRunId",
+        "scope"
+      ],
+      "properties": {
+        "boundary": {
+          "$ref": "#/$defs/status"
+        },
+        "isolatedFullScan": {
+          "$ref": "#/$defs/status"
+        },
+        "evidenceRunId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "isolated fixture; not live ingress evidence",
+            "not collected"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "boundary",
+              "isolatedFullScan"
+            ],
+            "properties": {
+              "boundary": {
+                "const": "pass"
+              },
+              "isolatedFullScan": {
+                "const": "pass"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9]+$"
+              },
+              "scope": {
+                "const": "isolated fixture; not live ingress evidence"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "scope": {
+                "const": "not collected"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "const": null
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "scope"
+            ],
+            "properties": {
+              "scope": {
+                "const": "isolated fixture; not live ingress evidence"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidenceRunId": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[0-9]+$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "security_coverage_status": {
+      "$ref": "#/$defs/status"
     }
   },
   "$defs": {
